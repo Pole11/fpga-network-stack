@@ -30,6 +30,21 @@
 #include "rocev2_config.hpp"
 #include "rocev2.hpp"
 
+void set_tx_dst_port(
+	hls::stream<ipUdpMeta>& in,
+	hls::stream<ipUdpMeta>& out,
+	ap_uint<16> local_udp_port
+) {
+#pragma HLS PIPELINE II=1
+#pragma HLS INLINE off
+
+	if (!in.empty()) {
+		ipUdpMeta meta = in.read();
+		meta.their_port = local_udp_port;
+		out.write(meta);
+	}
+}
+
 template <int WIDTH>
 void rocev2(
 	hls::stream<net_axis<WIDTH> >& s_axis_rx_data, // from gap enforcer
@@ -53,6 +68,7 @@ void rocev2(
 	hls::stream<qpContext>&	s_axis_qp_interface,
 	hls::stream<ifConnReq>&	s_axis_qp_conn_interface,
 	ap_uint<128> local_ip_address,
+	ap_uint<16> local_udp_port,
 
 	//Debug output
 #ifdef DBG_IBV
@@ -93,6 +109,9 @@ void rocev2(
 	#pragma HLS STREAM depth=2 variable=rx_ip2udpFifo
 	#pragma HLS STREAM depth=2 variable=tx_udp2ipMetaFifo
 	#pragma HLS STREAM depth=2 variable=tx_udp2ipFifo
+
+	static stream<ipUdpMeta>	tx_ipUdpMetaPortFifo("tx_ipUdpMetaPortFifo");
+	#pragma HLS STREAM depth=2 variable=tx_ipUdpMetaPortFifo
 
     /*
      * CRC
@@ -140,13 +159,15 @@ void rocev2(
 		rx_ip2udpFifo,
 		rx_ipUdpMetaFifo,
 		rx_udp2ibFifo,
-		tx_ipUdpMetaFifo,
+		tx_ipUdpMetaPortFifo,    // was tx_ipUdpMetaFifo
 		tx_ib2udpFifo,
 		tx_udp2ipMetaFifo,
 		tx_udp2ipFifo,
 		local_ip_address,
-		RDMA_DEFAULT_PORT
+		local_udp_port           // was RDMA_DEFAULT_PORT
 	);
+
+	set_tx_dst_port(tx_ipUdpMetaFifo, tx_ipUdpMetaPortFifo, local_udp_port);
 
 	// here is the instantiation of the transport, chosen by ROCE_TRANSPORT
 #ifdef ROCE_TRANSPORT_mrc
@@ -202,6 +223,7 @@ void rocev2_top(
 	stream<qpContext>& s_axis_qp_interface,
 	stream<ifConnReq>& s_axis_qp_conn_interface,
 	ap_uint<128> local_ip_address,
+	ap_uint<16> local_udp_port,
 
 	//Debug output
 #ifdef DBG_IBV
@@ -247,7 +269,8 @@ void rocev2_top(
 	#pragma HLS aggregate  variable=s_axis_qp_conn_interface compact=bit
 
 	#pragma HLS INTERFACE ap_none register port=local_ip_address
-
+	#pragma HLS INTERFACE ap_none register port=local_udp_port
+	
 	//DEBUG
 #ifdef DBG_IBV
 	#pragma HLS INTERFACE axis register port=m_axis_dbg_0
@@ -292,6 +315,7 @@ void rocev2_top(
 		s_axis_qp_interface,
 		s_axis_qp_conn_interface,
 		local_ip_address,
+		local_udp_port,
 
 #ifdef DBG_IBV
 		m_axis_dbg_0,
@@ -325,6 +349,7 @@ void rocev2_top(
 	stream<qpContext>& s_axis_qp_interface,
 	stream<ifConnReq>& s_axis_qp_conn_interface,
 	ap_uint<128> local_ip_address,
+	ap_uint<16> local_udp_port,
 
 	//Debug output
 #ifdef DBG_IBV
@@ -370,7 +395,7 @@ void rocev2_top(
 	#pragma HLS DATA_PACK variable=s_axis_qp_conn_interface
 
 	#pragma HLS INTERFACE ap_none register port=local_ip_address
-
+	#pragma HLS INTERFACE ap_none register port=local_udp_port
 	//DEBUG
 #ifdef DBG_IBV
 	#pragma HLS INTERFACE axis register port=m_axis_dbg_0
@@ -399,6 +424,7 @@ void rocev2_top(
 		s_axis_qp_interface,
 		s_axis_qp_conn_interface,
 		local_ip_address,
+		local_udp_port,
 
 #ifdef DBG_IBV
 		m_axis_dbg_0,

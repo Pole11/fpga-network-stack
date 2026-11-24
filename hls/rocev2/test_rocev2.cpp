@@ -42,6 +42,8 @@ using namespace hls;
 #include "newFakeDram.hpp"
 #include "simSwitch.hpp"
 
+static const ap_uint<16> local_udp_port = RDMA_DEFAULT_PORT; // RoCE UDP port the stack listens on and sends to
+
 
 class fakeDRAM {
 public:
@@ -354,6 +356,7 @@ private:
 				s_axis_tx_pcmeta,
 #endif
 				rev_ip_address,
+				local_udp_port,
 				regCrcDropPkgCount,
 				regInvalidPsnDropCount);
 		count++;
@@ -483,6 +486,7 @@ private:
 				s_axis_tx_pcmeta,
 #endif
 					rev_ip_address,
+					local_udp_port,
 					regCrcDropPkgCount,
 					regInvalidPsnDropCount);
 
@@ -602,6 +606,7 @@ int test_rx(fakeDRAM* memory, std::ifstream& inputFile, std::ofstream& outputFil
 				s_axis_tx_pcmeta,
 #endif
 				local_ip_address,
+				local_udp_port,
 				regCrcDropPkgCount,
 				regInvalidPsnDropCount);
 		count++;
@@ -631,6 +636,7 @@ int test_rx(fakeDRAM* memory, std::ifstream& inputFile, std::ofstream& outputFil
 				s_axis_tx_pcmeta,
 #endif
 				local_ip_address,
+				local_udp_port,
 				regCrcDropPkgCount,
 				regInvalidPsnDropCount);
 	}
@@ -655,6 +661,7 @@ int test_rx(fakeDRAM* memory, std::ifstream& inputFile, std::ofstream& outputFil
 				s_axis_tx_pcmeta,
 #endif
 				local_ip_address,
+				local_udp_port,
 				regCrcDropPkgCount,
 				regInvalidPsnDropCount);
 
@@ -754,6 +761,7 @@ int test_tx_host(fakeDRAM* memory, std::ifstream& inputFile, std::ofstream& outp
 #else
 				ip_address(127,96),
 #endif
+				local_udp_port,
 				regCrcDropPkgCount,
 				regInvalidPsnDropCount);
 		count++;
@@ -798,6 +806,7 @@ int test_tx_host(fakeDRAM* memory, std::ifstream& inputFile, std::ofstream& outp
 #else
 				ip_address(127,96),
 #endif
+				local_udp_port,
 				regCrcDropPkgCount,
 				regInvalidPsnDropCount);
 
@@ -903,6 +912,7 @@ int test_tx_latency(std::ifstream& inputFile, std::ofstream& outputFile, ap_uint
 #else
 				ip_address(127,96),
 #endif
+				local_udp_port,
 				regCrcDropPkgCount,
 				regInvalidPsnDropCount);
 		count++;
@@ -971,6 +981,7 @@ int test_tx_latency(std::ifstream& inputFile, std::ofstream& outputFile, ap_uint
 #else
 				ip_address(127,96),
 #endif
+				local_udp_port,
 				regCrcDropPkgCount,
 				regInvalidPsnDropCount);
 
@@ -1095,6 +1106,7 @@ int test_tx_nak(std::ifstream& inputFile, std::ofstream& outputFile, ap_uint<128
 #else
 				ip_address(127,96),
 #endif
+				local_udp_port,
 				regCrcDropPkgCount,
 				regInvalidPsnDropCount);
 		count++;
@@ -1162,6 +1174,7 @@ int test_tx_nak(std::ifstream& inputFile, std::ofstream& outputFile, ap_uint<128
 #else
 				ip_address(127,96),
 #endif
+				local_udp_port,
 				regCrcDropPkgCount,
 				regInvalidPsnDropCount);
 
@@ -1276,6 +1289,7 @@ int test_rx_nak(fakeDRAM* memory, std::ifstream& inputFile, std::ofstream& outpu
 				s_axis_tx_pcmeta,
 #endif
 				local_ip_address,
+				local_udp_port,
 				regCrcDropPkgCount,
 				regInvalidPsnDropCount);
 		count++;
@@ -1303,6 +1317,7 @@ int test_rx_nak(fakeDRAM* memory, std::ifstream& inputFile, std::ofstream& outpu
 				s_axis_tx_pcmeta,
 #endif
 				local_ip_address,
+				local_udp_port,
 				regCrcDropPkgCount,
 				regInvalidPsnDropCount);
 	}
@@ -1328,6 +1343,7 @@ int test_rx_nak(fakeDRAM* memory, std::ifstream& inputFile, std::ofstream& outpu
 				s_axis_tx_pcmeta,
 #endif
 				local_ip_address,
+				local_udp_port,
 				regCrcDropPkgCount,
 				regInvalidPsnDropCount);
 
@@ -1437,6 +1453,7 @@ int test_tx_debug(std::ifstream& inputFile, std::ofstream& outputFile, ap_uint<1
 #else
 				ip_address(127,96),
 #endif
+				local_udp_port,
 				regCrcDropPkgCount,
 				regInvalidPsnDropCount);
 		count++;
@@ -1518,6 +1535,7 @@ int test_tx_debug(std::ifstream& inputFile, std::ofstream& outputFile, ap_uint<1
 #else
 				ip_address(127,96),
 #endif
+				local_udp_port,
 				regCrcDropPkgCount,
 				regInvalidPsnDropCount);
 
@@ -1640,6 +1658,7 @@ int test_tx_read(std::ifstream& inputFile, std::ofstream& outputFile, ap_uint<12
 #else
 				ip_address(127,96),
 #endif
+				local_udp_port,
 				regCrcDropPkgCount,
 				regInvalidPsnDropCount);
 		count++;
@@ -1697,6 +1716,7 @@ int test_tx_read(std::ifstream& inputFile, std::ofstream& outputFile, ap_uint<12
 #else
 				ip_address(127,96),
 #endif
+				local_udp_port,
 				regCrcDropPkgCount,
 				regInvalidPsnDropCount);
 
