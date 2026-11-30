@@ -54,7 +54,7 @@ void process_ipv4(	stream<net_axis<WIDTH> >&		dataIn,
 			{
 				std::cout << "IP HEADER: src address: " << header.getSrcAddr() << ", length: " << header.getLength() << std::endl;
 				process2dropLengthFifo.write(header.getHeaderLength() - headerWordsDropped);
-				MetaOut.write(ipv4Meta(header.getSrcAddr(), header.getLength()));
+				MetaOut.write(ipv4Meta(header.getSrcAddr(), header.getLength(), header.getTos()));
 				metaWritten = true;
 			}
 		}
@@ -102,7 +102,7 @@ void generate_ipv4( stream<ipv4Meta>&		txEng_ipMetaDataFifoIn,
 			header.setProtocol(protocol);
 
 			// Set ECN and flags accordingly 
-			header.setECN(2);
+			header.setTos(meta.tos);
 			header.setFlags(2);
 
 			if (IPV4_HEADER_SIZE >= WIDTH)
@@ -192,7 +192,7 @@ void ipv4_generate_ipv4( stream<ipv4Meta>&		txEng_ipMetaDataFifoIn,
 			header.setProtocol(protocol);
 
 			// Set ECN and flags accordingly 
-			header.setECN(1);
+			header.setTos(meta.tos);
 			header.setFlags(1);
 
 			if (IPV4_HEADER_SIZE >= WIDTH)

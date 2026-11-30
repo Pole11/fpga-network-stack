@@ -30,6 +30,7 @@
 #include "../packet.hpp"
 
 const uint32_t IPV6_HEADER_SIZE = 320;
+const ap_uint<8> IPV6_DEFAULT_TC = 0x02; // DSCP 0, ECN = ECT(0), same default as IPV4_DEFAULT_TOS
 
 
 struct ipv6Meta
@@ -37,15 +38,16 @@ struct ipv6Meta
 	ap_uint<128> their_address;
 	ap_uint<16> length;
 	ap_uint<8>  next_header;
-	ipv6Meta() {}
-	ipv6Meta(ap_uint<128> addr, ap_uint<16> len, ap_uint<8> next)
-		:their_address(addr), length(len), next_header(next) {}
+	ap_uint<8>  tos;    // Traffic Class: DSCP[7:2] | ECN[1:0], same layout as the IPv4 TOS byte
+	ipv6Meta() :tos(IPV6_DEFAULT_TC) {}
+	ipv6Meta(ap_uint<128> addr, ap_uint<16> len, ap_uint<8> next, ap_uint<8> tc = IPV6_DEFAULT_TC)
+		:their_address(addr), length(len), next_header(next), tos(tc) {}
 };
 
 
 /**
- * version = w(3,0);
- * traffic_class = w(11,4);
+ * version = w(7,4);
+ * traffic_class = (w(3,0), w(15,12)); // TC[7:4] low nibble of byte 0, TC[3:0] high nibble of byte 1
  * flow_label = w(31,12);
  * payload_length = w(47,32);
  * next_header = w(55,48);
@@ -87,6 +89,15 @@ public:
 	ap_uint<128> getDstAddress()
 	{
 		return header(319,192);
+	}
+	ap_uint<8> getTrafficClass()
+	{
+		return (header(3,0), header(15,12));
+	}
+	void setTrafficClass(const ap_uint<8> tc)
+	{
+		header(3,0)   = tc(7,4);
+		header(15,12) = tc(3,0);
 	}
 	void setNextHeader(ap_uint<8> next)
 	{

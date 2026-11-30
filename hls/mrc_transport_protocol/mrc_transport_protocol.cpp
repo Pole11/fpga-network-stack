@@ -217,9 +217,11 @@ void mrc_transport_protocol(
 	static stream<ap_uint<16> >	tx_ibhconnTable_req("tx_ibhconnTable_req");
 	//static stream<ifConnReq>		qpi2connTable_req("qpi2connTable_req");
 	static stream<connTableEntry>	tx_connTable2ibh_rsp("tx_connTable2ibh_rsp");
+	static stream<ap_uint<8> >	tx_tosFifo("tx_tosFifo");
 	//static stream<connTableEntry> connTable2qpi_rsp("connTable2qpi_rsp");
 	#pragma HLS STREAM depth=2 variable=tx_ibhconnTable_req
 	#pragma HLS STREAM depth=8 variable=tx_connTable2ibh_rsp
+	#pragma HLS STREAM depth=16 variable=tx_tosFifo
 #if defined( __VITIS_HLS__)
 	//#pragma HLS aggregate  variable=tx_connTable2qpi_rsp compact=bit
 #else
@@ -644,7 +646,7 @@ void mrc_transport_protocol(
 	stream_merger(tx_split2rethMerge, tx_appDataFifo, tx_rethMerge2rethShift);
 #endif
 	//merges and orders event going to TX path
-	meta_merger<INSTID>(rx_ackEventFifo, rx_ibhSackFifo, tx_appMetaFifo, tx_ibhconnTable_req, tx_ibhMetaFifo, tx_exhMetaFifo, tx_sackMetaFifo);
+   	meta_merger<INSTID>(rx_ackEventFifo, rx_ibhSackFifo, tx_appMetaFifo, tx_ibhconnTable_req, tx_tosFifo, tx_ibhMetaFifo, tx_exhMetaFifo, tx_sackMetaFifo);
 	
 	//Shift playload by 4 bytes for AETH (data from memory)
 	lshiftWordByOctet<WIDTH, 12, ((AETH_SIZE%WIDTH)/8), INSTID>(tx_split2aethShift, tx_aethShift2payFifo);
@@ -687,8 +689,8 @@ void mrc_transport_protocol(
 	prepend_ibh_header<WIDTH, INSTID>(tx_ibhHeaderFifo, tx_shift2ibhFifo, m_axis_tx_data, regIbvCountTx);
 
 	//Get Meta data for UDP & IP layer
-	tx_ipUdpMetaMerger(tx_connTable2ibh_rsp, tx_lengthFifo, m_axis_tx_meta, tx_dstQpFifo);
-
+	tx_ipUdpMetaMerger(tx_connTable2ibh_rsp, tx_lengthFifo, tx_tosFifo, m_axis_tx_meta, tx_dstQpFifo);
+	
 	//merge read requests
    	mem_cmd_merger<WIDTH>(tx_localMemCmdFifo, m_axis_mem_read_cmd, tx_pkgInfoFifo);
 

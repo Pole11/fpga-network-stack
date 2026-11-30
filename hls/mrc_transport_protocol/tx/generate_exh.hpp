@@ -82,7 +82,7 @@ void generate_exh(
 				sackHeader.setMarkAndPr(sev.m, sev.pr);
 				sackHeader.setAckPsnOffset(sev.ackPsnOffset);
 				sackHeader.setEntropy(sev.entropy);
-				sackHeader.setPdcids(sev.qpn(15, 0), remoteQpn(15, 0)); // 7.5.1.1, Table 7-6
+				sackHeader.setPdcids(remoteQpn(15, 0), sev.qpn(15, 0)); // Table 7-15: spdcid = requestor QP, dpdcid = responder QP
 				sackHeader.setCackPsn(sev.cack);
 				sackHeader.setCc(MRC_CC_TYPE_DEFAULT, 0);
 				sackHeader.setMpr(MRC_MPR_FIELD);

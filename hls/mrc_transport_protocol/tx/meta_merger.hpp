@@ -13,6 +13,7 @@ void meta_merger(
 	stream<event>&		tx_appMetaFifo,
 	//stream<event>&		timer2exhFifo,
 	stream<ap_uint<16> >&	tx_connTable_req,
+	stream<ap_uint<8> >&	tx_tosFifo,			// IP TOS of each packet, in tx_connTable_req order
 	stream<ibhMeta>&	tx_ibhMetaFifo,
 	stream<event>&		tx_exhMetaFifo,
 	stream<sackEvent>& tx_sackMetaFifo
@@ -30,6 +31,8 @@ void meta_merger(
 		rx_ackEventFifo.read(aev);
 
 		tx_connTable_req.write(aev.qpn(15, 0));
+		tx_tosFifo.write(mrcTos(DSCP_CONTROL, false));
+
 		// PSN used for read response
 		tx_ibhMetaFifo.write(ibhMeta(MRC_ACK, key, aev.qpn, aev.psn, aev.validPsn));
 		tx_exhMetaFifo.write(event(aev));
@@ -40,6 +43,8 @@ void meta_merger(
 		rx_sackEventFifo.read(sev);
 
 		tx_connTable_req.write(sev.qpn(15, 0));
+		tx_tosFifo.write(mrcTos(DSCP_CONTROL, false));
+
 		// BTH.psn = cack_psn (Table 7-6), BTH.rtx copied from the triggering packet (7.5.2.3)
 		tx_ibhMetaFifo.write(ibhMeta(MRC_SACK, key, sev.qpn, sev.cack, true, false, sev.rtx, false));
 		tx_exhMetaFifo.write(event(MRC_SACK, sev.qpn));
@@ -52,6 +57,8 @@ void meta_merger(
 		ap_uint<22> numPkg = 1;
 
 		tx_connTable_req.write(ev.qpn(15, 0));
+		tx_tosFifo.write(mrcTos(ev.validPsn ? DSCP_TRIMMABLE_RETX : DSCP_NO_TRIM, true)); // validPsn: retransmission
+
 		if (ev.validPsn) //retransmit
 		{
 			tx_ibhMetaFifo.write(ibhMeta(ev.op_code, key, ev.qpn, ev.psn, ev.validPsn));

@@ -30,11 +30,11 @@
 #include "../axi_utils.hpp"
 #include "../packet.hpp"
 #include "../ipv4/ipv4.hpp"
-//#include "../ipv6/ipv6.hpp"
 
 #define IP_VERSION 4
 
 #if IP_VERSION == 6
+#include "../ipv6/ipv6.hpp"
 typedef ipv6Meta ipMeta;
 #else
 typedef ipv4Meta ipMeta;
@@ -49,9 +49,11 @@ struct ipUdpMeta
 	ap_uint<16> their_port;
 	ap_uint<16> my_port;
 	ap_uint<16>	length;
-	ipUdpMeta() {}
-	ipUdpMeta(ap_uint<128> addr, ap_uint<16> tport, ap_uint<16> mport, ap_uint<16> len)
-		:their_address(addr), their_port(tport), my_port(mport), length(len) {}
+	ap_uint<8>  tos;    // IP TOS byte: DSCP[7:2] | ECN[1:0]
+	
+	ipUdpMeta() :tos(IPV4_DEFAULT_TOS) {}
+	ipUdpMeta(ap_uint<128> addr, ap_uint<16> tport, ap_uint<16> mport, ap_uint<16> len, ap_uint<8> tos = IPV4_DEFAULT_TOS)
+		:their_address(addr), their_port(tport), my_port(mport), length(len), tos(tos) {}
 };
 
 struct udpMeta

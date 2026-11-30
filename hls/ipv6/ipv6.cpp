@@ -50,7 +50,7 @@ void process_ipv6(	stream<net_axis<WIDTH> >&	input,
 			output.write(currWord);
 			if (!metaWritten)
 			{
-				metaOut.write(ipv6Meta(pi_header.getSrcAddress(), pi_header.getPayloadLen(), pi_header.getNextHeader()));
+				metaOut.write(ipv6Meta(pi_header.getSrcAddress(), pi_header.getPayloadLen(), pi_header.getNextHeader(), pi_header.getTrafficClass()));
 				metaWritten = true;
 			}
 		}
@@ -93,6 +93,7 @@ void generate_ipv6(	stream<ipv6Meta>&		metaIn,
 			header.setDstAddress(meta.their_address); //TODO this is weird
 			header.setSrcAddress(reg_ip_address);
 			header.setNextHeader(meta.next_header);
+			header.setTrafficClass(meta.tos);
 			header.setPayloadLen(meta.length);
 			state = HEADER;
 		}

@@ -510,6 +510,14 @@ public:
 	ap_uint<2> getPadCnt() { return header(13, 12); } // BTH byte 1 bits [5:4]: pad bytes after the payload
 };
 
+// DSCP code points (Table 7-7). The spec gives no numeric values: they must match the switch configuration
+const ap_uint<6> DSCP_NO_TRIM        = 0;  // data, trimming not supported (required)
+const ap_uint<6> DSCP_TRIMMABLE_RETX = DSCP_NO_TRIM; // retransmitted data (optional class)
+const ap_uint<6> DSCP_CONTROL        = 46; // SACK, NACK, Transport ACK (required)
+
+// IP TOS of a transmitted packet (Table 7-8): data is ECN capable (ECT(0)) so switches can mark it (7.5.5.1)
+inline ap_uint<8> mrcTos(ap_uint<6> dscp, bool ect) { return (dscp, ap_uint<2>(ect ? 2 : 0)); }
+
 struct ibhMeta
 {
 	mrcOpCode op_code;
@@ -547,10 +555,12 @@ struct exhMeta
 	ap_uint<22> numPkg; //TODO how many bits does this need?
 	ap_uint<16> rqmsn;  // METH RQMSN, for the max_wimm_inflight check in rx_ibh_fsm
 	ap_uint<16> txTimestamp; // TSETH tx_timestamp (0 without TSETH), reflected in the SACK (7.5.2.3)
+	ap_uint<32> dmaLen;      // RETH DMA length, for the length checks in rx_ibh_fsm (Table 6-14)
 
-	exhMeta() :numPkg(1), rqmsn(0), txTimestamp(0) {}
-	exhMeta(ap_uint<22> numPkg) :numPkg(numPkg), rqmsn(0), txTimestamp(0) {}
-	exhMeta(ap_uint<22> numPkg, ap_uint<16> rqmsn, ap_uint<16> ts = 0) :numPkg(numPkg), rqmsn(rqmsn), txTimestamp(ts) {}
+	exhMeta() :numPkg(1), rqmsn(0), txTimestamp(0), dmaLen(0) {}
+	exhMeta(ap_uint<22> numPkg) :numPkg(numPkg), rqmsn(0), txTimestamp(0), dmaLen(0) {}
+	exhMeta(ap_uint<22> numPkg, ap_uint<16> rqmsn, ap_uint<16> ts = 0, ap_uint<32> dmaLen = 0)
+		:numPkg(numPkg), rqmsn(rqmsn), txTimestamp(ts), dmaLen(dmaLen) {}
 };
 
 /**

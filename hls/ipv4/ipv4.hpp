@@ -30,18 +30,20 @@
 #include "../packet.hpp"
 
 const uint32_t IPV4_HEADER_SIZE = 160;
+const ap_uint<8> IPV4_DEFAULT_TOS = 0x02; // DSCP 0, ECN = ECT(0): what ipv4_generate_ipv4 always sent
 
 struct ipv4Meta
 {
 	ap_uint<32> their_address;
 	ap_uint<16> length;
+	ap_uint<8>  tos;    // IP TOS byte: DSCP[7:2] | ECN[1:0]
 	//TODO what aobut my address??
-	ipv4Meta() {}
-	ipv4Meta(ap_uint<32> addr, ap_uint<16> len)
-		:their_address(addr), length(len) {}
+	ipv4Meta() :tos(IPV4_DEFAULT_TOS) {}
+	ipv4Meta(ap_uint<32> addr, ap_uint<16> len, ap_uint<8> tos = IPV4_DEFAULT_TOS)
+		:their_address(addr), length(len), tos(tos) {}
 	//for IPv6 TODO fix this in the future
-	ipv4Meta(ap_uint<128> addr, ap_uint<16> len)
-			:their_address(addr(127,96)), length(len) {}
+	ipv4Meta(ap_uint<128> addr, ap_uint<16> len, ap_uint<8> tos = IPV4_DEFAULT_TOS)
+			:their_address(addr(127,96)), length(len), tos(tos) {}
 };
 
 template <int N>
@@ -644,12 +646,10 @@ public:
 		header[54] = flag; 
 	}
 
-	// New function to set ECN
-	void setECN(const ap_uint<1> ECN)
-	{
-		header[9] = ECN;
-	}
-
+	// TOS byte (byte 1): DSCP[7:2] | ECN[1:0]
+	ap_uint<8> getTos()             { return header(15, 8); }
+	void setTos(const ap_uint<8> t) { header(15, 8) = t; }
+	
 	void setProtocol(const ap_uint<8>& protocol)
 	{
 		header(79, 72) = protocol;

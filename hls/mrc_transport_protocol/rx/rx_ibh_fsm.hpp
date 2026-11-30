@@ -34,6 +34,23 @@ inline sackEvent mrcMakeSack(rxStateRsp& s, ap_uint<24> qpn, ap_uint<24> cack)
 	return e;
 }
 
+// Length errors 2) and 3) of Table 6-14, "Same as RC". In MRC every packet has a RETH, and its DMA length is the one
+// of the whole message (Table 6-4): the payload is compared with the DMA length of the current packet (Table 6-14, note 3)
+inline bool mrcBadLength(mrcOpCode op, ap_int<18> payLen, ap_uint<32> dmaLen)
+{
+#pragma HLS inline
+	bool only = op == MRC_RDMA_WRITE_ONLY  || op == MRC_RDMA_WRITE_ONLY_IMM;
+	bool full = op == MRC_RDMA_WRITE_FIRST || op == MRC_RDMA_WRITE_MIDDLE;
+	bool last  = op == MRC_RDMA_WRITE_LAST || op == MRC_RDMA_WRITE_LAST_IMM;
+	if (payLen < 0) // shorter than its own headers
+		return true;
+	bool sizeOk = only ? payLen <= PMTU : full ? payLen == PMTU : (payLen >= 1 && payLen <= PMTU); // 3a, 3b, 3c
+	//bool dmaOk  = only ? (ap_uint<32>) payLen == dmaLen : (ap_uint<32>) payLen <= dmaLen;           // 2
+	bool dmaOk 	= only ? (ap_uint<32>) payLen == dmaLen
+                  : dmaLen > PMTU && (!last || (ap_uint<32>) payLen == ((dmaLen - 1) & (PMTU - 1)) + 1); // PMTU is a power of 2
+	return !sizeOk || !dmaOk;
+}
+
 template <int INSTID = 0>
 void rx_ibh_fsm(
 #ifdef DBG_IBV
@@ -131,12 +148,22 @@ void rx_ibh_fsm(
 			ap_uint<16> udpLen = udpInfo.length;     
 
 			ap_uint<24> d = meta.psn - qpState.epsn; // distance from epsn
-			bool supported   	= checkIfWrite(meta.op_code) && qpState.valid && meta.dest_qp < MAX_QPS; // a Write to a QP that exists (all 24 bits)
-			bool not_duplicate	= supported && d < MRC_MPR && !qpState.bitmap[d]; // in the window and not received yet
-			// a WriteIMM whose ImmDt has no free slot: only RQMSN head .. head + MRC_MAX_WIMM - 1 fit in the ring (6.3.3)
-			bool wimmLimit   	= checkIfImmDt(meta.op_code) && (ap_uint<16>)(emeta.rqmsn - qpState.rqmsn) >= MRC_MAX_WIMM;
-			bool accepted    	= not_duplicate && !wimmLimit;
+			bool qpOk        	= qpState.valid && meta.dest_qp < MAX_QPS; // a QP that exists (all 24 bits)
+			bool newPsn      	= d < MRC_MPR && !qpState.bitmap[d];       // in the window and not received yet
+			bool supported   	= checkIfWrite(meta.op_code) && qpOk;
+			bool not_duplicate	= supported && newPsn;
 			bool outOfWindow = d >= MRC_MPR && d <= 0x800000;
+
+			// UDP + BTH + METH + TSETH? + RETH + ImmDt? + ICRC
+			ap_uint<16> hdrLen = 8 + 12 + 4 + (meta.ts ? 4 : 0) + 16 + (checkIfImmDt(meta.op_code) ? 4 : 0) + 4;
+
+			// NAK Invalid Request, QP to ERROR, packet dropped. Only for a new PSN: duplicates are acknowledged before any other check
+			bool badOpcode   	= qpOk && !checkIfWrite(meta.op_code) && newPsn;                                    // Table 6-14
+			bool badLength   	= not_duplicate && mrcBadLength(meta.op_code, (ap_int<18>) udpLen - hdrLen - meta.padCnt, emeta.dmaLen); // Table 6-14
+			// a WriteIMM whose ImmDt has no free slot: only RQMSN head .. head + MRC_MAX_WIMM - 1 fit in the ring (6.3.3)
+			bool wimmLimit   	= checkIfImmDt(meta.op_code) && (ap_uint<16>)(emeta.rqmsn - qpState.rqmsn) >= MRC_MAX_WIMM; // Table 6-15
+			bool invalidReq  	= badOpcode || (not_duplicate && (badLength || wimmLimit));
+			bool accepted    	= not_duplicate && !invalidReq;
 
 			std::cout << std::hex << "[RX IBH FSM " << INSTID << "]: epsn " << qpState.epsn
 						<< ", psn " << meta.psn << ", bitmap " << qpState.bitmap << std::dec << std::endl;
@@ -144,8 +171,6 @@ void rx_ibh_fsm(
 			m_axis_dbg.write(psnPkg(meta.op_code, meta.psn, qpState.epsn, 0));
 #endif
 
-			// UDP + BTH + METH + TSETH? + RETH + ImmDt? + ICRC
-			ap_uint<16> hdrLen = 8 + 12 + 4 + (meta.ts ? 4 : 0) + 16 + (checkIfImmDt(meta.op_code) ? 4 : 0) + 4;
 			// isn’t meant to count real wire bytes
 			// it’s an accounting value shared with the requestor’s congestion control, and what matters is that both ends compute exactly the same number per packet
 			qpState.rcvdBytes      += udpLen + 40; // nominal_pktsize (8.3.1)
@@ -221,10 +246,10 @@ void rx_ibh_fsm(
 					ibhDropMetaFifo.write(fwdPolicy(false, false));
 				}
 			}
-			else if (not_duplicate) // inflight WriteIMM limit exceeded: NAK Invalid Request, QP to ERROR, packet dropped (Table 6-15)
+			else if (invalidReq) // unsupported opcode, length error or inflight WriteIMM limit: NAK Invalid Request, QP to ERROR, packet dropped
 			{
-				std::cout << std::hex << "[RX IBH FSM " << INSTID << "]: rqmsn " << emeta.rqmsn << " beyond max_wimm_inflight from " << qpState.rqmsn
-				          << ", NAK invalid request" << std::dec << std::endl;
+				std::cout << std::hex << "[RX IBH FSM " << INSTID << "]: NAK invalid request, opcode " << badOpcode << " length " << badLength
+				          << " wimm " << wimmLimit << " (rqmsn " << emeta.rqmsn << ", head " << qpState.rqmsn << ")" << std::dec << std::endl;
 				ibhEventFifo.write(ackEvent(meta.dest_qp, meta.psn, true, AETH_NAK_INVALID_REQ));
 				ibhDropFifo.write(true);
 				ibhDropMetaFifo.write(fwdPolicy(true, false));
@@ -258,7 +283,7 @@ void rx_ibh_fsm(
 				ibhDropMetaFifo.write(fwdPolicy(true, false));
 			}
 
-			if (supported && !outOfWindow)
+			if ((supported || badOpcode) && !outOfWindow)
 			{
 				if (meta.sackReq)
 				{
@@ -273,7 +298,7 @@ void rx_ibh_fsm(
 				if (accepted && !noRecv)
 					metaOut.write(meta);
 				rxStateReq upd(meta.dest_qp, qpState); // probably not the cleanest way to wrap data
-				upd.error = (not_duplicate && wimmLimit) || noRecv;
+				upd.error = invalidReq || noRecv;
 				stateTable_upd_req.write(upd);
 			}
 
