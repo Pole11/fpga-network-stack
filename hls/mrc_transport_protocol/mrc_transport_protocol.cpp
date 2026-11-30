@@ -386,19 +386,19 @@ void mrc_transport_protocol(
 	// RX path
 	// ------------------------------------------------------------------------------------------------
 	// MRC control path
-	static stream<mrcCtrlBthMeta>      rx_ibh2ctrl_MetaFifo("rx_ibh2ctrl_MetaFifo");
-	static stream<bool>                rx_ibh2split_Fifo("rx_ibh2split_Fifo");
-	static stream<bool>                rx_ibh2udpSplit_Fifo("rx_ibh2udpSplit_Fifo");
-	static stream<net_axis<WIDTH> >    rx_split2dataFifo("rx_split2dataFifo");
-	static stream<net_axis<WIDTH> >    rx_split2ctrlFifo("rx_split2ctrlFifo");
-	static stream<ipUdpMeta>           rx_udpSplit2data_MetaFifo("rx_udpSplit2data_MetaFifo");
-	static stream<ipUdpMeta>           rx_udpSplit2ctrl_MetaFifo("rx_udpSplit2ctrl_MetaFifo");
-	static stream<mrcCtrlMeta<WIDTH> > rx_ctrl2fsm_MetaFifo("rx_ctrl2fsm_MetaFifo");
-	static stream<mrcCtrlMeta<WIDTH> > rx_ctrl2req_MetaFifo("rx_ctrl2req_MetaFifo");
+	static stream<mrcCtrlBthMeta>      	rx_ibh2ctrl_MetaFifo("rx_ibh2ctrl_MetaFifo");
+	static stream<bool>                	rx_ibh2split_Fifo("rx_ibh2split_Fifo");
+	static stream<bool>                	rx_ibh2udpSplit_Fifo("rx_ibh2udpSplit_Fifo");
+	static stream<net_axis<WIDTH> >    	rx_split2dataFifo("rx_split2dataFifo");
+	static stream<net_axis<WIDTH> >    	rx_split2ctrlFifo("rx_split2ctrlFifo");
+	static stream<ipUdpMeta>           	rx_udpSplit2data_MetaFifo("rx_udpSplit2data_MetaFifo");
+	static stream<ipUdpMeta>           	rx_udpSplit2ctrl_MetaFifo("rx_udpSplit2ctrl_MetaFifo");
+	static stream<mrcCtrlMeta<WIDTH> > 	rx_ctrl2fsm_MetaFifo("rx_ctrl2fsm_MetaFifo");
+	static stream<mrcCtrlMeta<WIDTH> > 	rx_ctrl2req_MetaFifo("rx_ctrl2req_MetaFifo");
 	static stream<reqErrEvent> 			rx_req2err_Fifo("rx_req2err_Fifo");
-	static stream<ap_uint<16> > rx_udpSplit2ibh_LenFifo("rx_udpSplit2ibh_LenFifo");
+	static stream<rxUdpInfo> 			rx_udpSplit2ibh_InfoFifo("rx_udpSplit2ibh_InfoFifo");
 	#pragma HLS STREAM depth=4 variable=rx_req2err_Fifo
-	#pragma HLS STREAM depth=8 variable=rx_udpSplit2ibh_LenFifo
+	#pragma HLS STREAM depth=8 variable=rx_udpSplit2ibh_InfoFifo
 	#if defined( __VITIS_HLS__)
 		#pragma HLS aggregate variable=rx_req2err_Fifo compact=bit
 	#else
@@ -423,6 +423,27 @@ void mrc_transport_protocol(
 	#pragma HLS DATA_PACK variable=rx_udpSplit2data_MetaFifo
 	#pragma HLS DATA_PACK variable=rx_udpSplit2ctrl_MetaFifo
 	#pragma HLS DATA_PACK variable=rx_ctrl2fsm_MetaFifo
+#endif
+
+	// SACK (7.5.2): probes rx_ctrl_fsm -> rx_ibh_fsm, SACK events rx_ibh_fsm -> meta_merger -> generate_exh, remote QPN conn_table -> generate_exh
+	static stream<probeEvent>   rx_ctrl2ibh_ProbeFifo("rx_ctrl2ibh_ProbeFifo");
+	static stream<sackEvent>    rx_ibhSackFifo("rx_ibhSackFifo");
+	static stream<sackEvent>    tx_sackMetaFifo("tx_sackMetaFifo");
+	static stream<ap_uint<16> > tx_exhConnTable_req("tx_exhConnTable_req");
+	static stream<ap_uint<24> > tx_connTable2exh_rsp("tx_connTable2exh_rsp");
+	#pragma HLS STREAM depth=4  variable=rx_ctrl2ibh_ProbeFifo
+	#pragma HLS STREAM depth=8  variable=rx_ibhSackFifo
+	#pragma HLS STREAM depth=4  variable=tx_sackMetaFifo
+	#pragma HLS STREAM depth=2  variable=tx_exhConnTable_req
+	#pragma HLS STREAM depth=2  variable=tx_connTable2exh_rsp
+#if defined( __VITIS_HLS__)
+	#pragma HLS aggregate variable=rx_ctrl2ibh_ProbeFifo compact=bit
+	#pragma HLS aggregate variable=rx_ibhSackFifo compact=bit
+	#pragma HLS aggregate variable=tx_sackMetaFifo compact=bit
+#else
+	#pragma HLS DATA_PACK variable=rx_ctrl2ibh_ProbeFifo
+	#pragma HLS DATA_PACK variable=rx_ibhSackFifo
+	#pragma HLS DATA_PACK variable=tx_sackMetaFifo
 #endif
 
 	// Write-with-Immediate payload alignment
@@ -473,11 +494,11 @@ void mrc_transport_protocol(
 
 	// data / control split
 	rx_split_ctrl<WIDTH, INSTID>(rx_shift2exhFifo, rx_ibh2split_Fifo, rx_split2dataFifo, rx_split2ctrlFifo);
-	rx_split_udp_meta<INSTID>(s_axis_rx_meta, rx_ibh2udpSplit_Fifo, rx_udpSplit2data_MetaFifo, rx_udpSplit2ibh_LenFifo, rx_udpSplit2ctrl_MetaFifo);
+	rx_split_udp_meta<INSTID>(s_axis_rx_meta, rx_ibh2udpSplit_Fifo, rx_udpSplit2data_MetaFifo, rx_udpSplit2ibh_InfoFifo, rx_udpSplit2ctrl_MetaFifo);
 
 	// control path
 	rx_process_ctrl<WIDTH, INSTID>(rx_split2ctrlFifo, rx_ibh2ctrl_MetaFifo, rx_udpSplit2ctrl_MetaFifo, rx_ctrl2fsm_MetaFifo);
-	rx_ctrl_fsm<WIDTH, INSTID>(rx_ctrl2fsm_MetaFifo, rx_ctrl2req_MetaFifo);
+	rx_ctrl_fsm<WIDTH, INSTID>(rx_ctrl2fsm_MetaFifo, rx_ctrl2req_MetaFifo, rx_ctrl2ibh_ProbeFifo);
 
 	// Requestor side of the control path (rx/rx_req_fsm.hpp)
 	rx_req_fsm<WIDTH, INSTID>(
@@ -521,19 +542,18 @@ void mrc_transport_protocol(
     #ifdef DBG_IBV
 		m_axis_dbg_1,
 #endif 
-		rx_ibh2fsm_MetaFifo,
-		rx_udpSplit2ibh_LenFifo,
-		rx_exhMetaFifo,
-		stateTable2rxIbh_rsp,
-		rxIbh2stateTable_upd_req,
-		rx_fsm2exh_MetaFifo,
-		rx_ibhEventFifo,
-		rx_ibhDropFifo,
-		rx_ibhDropMetaFifo,
-		//stateTable2rxIbh_inv,
-		//m_axis_rx_ack_meta,
-		regInvalidPsnDropCount
-	);
+		rx_ibh2fsm_MetaFifo, 
+		rx_udpSplit2ibh_InfoFifo, 
+		rx_exhMetaFifo, 
+		rx_ctrl2ibh_ProbeFifo,
+		stateTable2rxIbh_rsp, 
+		rxIbh2stateTable_upd_req, 
+		rx_fsm2exh_MetaFifo, 
+		rx_ibhEventFifo, 
+		rx_ibhSackFifo,
+		rx_ibhDropFifo, 
+		rx_ibhDropMetaFifo, 
+		regInvalidPsnDropCount);
 
 	drop_ooo_ibh<WIDTH, INSTID>(
         rx_exh2dropFifo, rx_ibhDropFifo, rx_ibhDrop2exhFifo);
@@ -624,7 +644,7 @@ void mrc_transport_protocol(
 	stream_merger(tx_split2rethMerge, tx_appDataFifo, tx_rethMerge2rethShift);
 #endif
 	//merges and orders event going to TX path
-   	meta_merger<INSTID>(rx_ackEventFifo, tx_appMetaFifo, tx_ibhconnTable_req, tx_ibhMetaFifo, tx_exhMetaFifo);
+	meta_merger<INSTID>(rx_ackEventFifo, rx_ibhSackFifo, tx_appMetaFifo, tx_ibhconnTable_req, tx_ibhMetaFifo, tx_exhMetaFifo, tx_sackMetaFifo);
 	
 	//Shift playload by 4 bytes for AETH (data from memory)
 	lshiftWordByOctet<WIDTH, 12, ((AETH_SIZE%WIDTH)/8), INSTID>(tx_split2aethShift, tx_aethShift2payFifo);
@@ -633,12 +653,14 @@ void mrc_transport_protocol(
 
 	//Generate EXH
 	generate_exh<WIDTH, INSTID>(	
-		tx_exhMetaFifo,
-		msnTable2txExh_rsp,
-		txExh2msnTable_req,
-		//tx_readReqTable_upd,
-		tx_lengthFifo,
-		tx_packetInfoFifo,
+		tx_exhMetaFifo, 
+		tx_sackMetaFifo, 
+		msnTable2txExh_rsp, 
+		txExh2msnTable_req, 
+		tx_exhConnTable_req, 
+		tx_connTable2exh_rsp, 
+		tx_lengthFifo, 
+		tx_packetInfoFifo, 
 #ifdef RETRANS_EN
 		txSetTimer_req,
 #endif
@@ -675,9 +697,11 @@ void mrc_transport_protocol(
 	// ------------------------------------------------------------------------------------------------
 
 	conn_table<INSTID>(	
-		tx_ibhconnTable_req,
-		s_axis_qp_conn_interface,
-		tx_connTable2ibh_rsp
+		tx_ibhconnTable_req, 
+		s_axis_qp_conn_interface, 
+		tx_connTable2ibh_rsp, 
+		tx_exhConnTable_req, 
+		tx_connTable2exh_rsp
 	);
 
  	state_table<INSTID>(rxIbh2stateTable_upd_req,

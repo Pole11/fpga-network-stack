@@ -9,16 +9,19 @@
 template <int INSTID = 0>
 void meta_merger(	 
 	stream<ackEvent>&	rx_ackEventFifo,
+	stream<sackEvent>& rx_sackEventFifo,
 	stream<event>&		tx_appMetaFifo,
 	//stream<event>&		timer2exhFifo,
 	stream<ap_uint<16> >&	tx_connTable_req,
 	stream<ibhMeta>&	tx_ibhMetaFifo,
-	stream<event>&		tx_exhMetaFifo
+	stream<event>&		tx_exhMetaFifo,
+	stream<sackEvent>& tx_sackMetaFifo
 ) {
 #pragma HLS inline off
 #pragma HLS pipeline II=1
 
 	ackEvent aev;
+	sackEvent sev;
 	event ev;
 	ap_uint<16> key = 0; //TODO hack
 
@@ -31,6 +34,16 @@ void meta_merger(
 		tx_ibhMetaFifo.write(ibhMeta(MRC_ACK, key, aev.qpn, aev.psn, aev.validPsn));
 		tx_exhMetaFifo.write(event(aev));
 		std::cout << "[META MERGER " << INSTID << "]: reading from ack event with qpn " << aev.qpn << ", psn " << aev.psn << std::endl;
+	}
+	else if (!rx_sackEventFifo.empty())
+	{
+		rx_sackEventFifo.read(sev);
+
+		tx_connTable_req.write(sev.qpn(15, 0));
+		// BTH.psn = cack_psn (Table 7-6), BTH.rtx copied from the triggering packet (7.5.2.3)
+		tx_ibhMetaFifo.write(ibhMeta(MRC_SACK, key, sev.qpn, sev.cack, true, false, sev.rtx, false));
+		tx_exhMetaFifo.write(event(MRC_SACK, sev.qpn));
+		tx_sackMetaFifo.write(sev);
 	}
 	else if (!tx_appMetaFifo.empty()) //TODO rename
 	{

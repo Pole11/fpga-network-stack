@@ -9,7 +9,7 @@ void rx_split_udp_meta(
 	stream<ipUdpMeta>&    input,
 	stream<bool>&         splitIn,
 	stream<ipUdpMeta>&    dataOut,
-	stream<ap_uint<16> >& dataLenOut,
+	stream<rxUdpInfo>&    dataInfoOut,
 	stream<ipUdpMeta>&    ctrlOut
 ) {
 #pragma HLS inline off
@@ -27,7 +27,8 @@ void rx_split_udp_meta(
 		else
 		{
 			dataOut.write(meta);
-			dataLenOut.write(meta.length);
+			// TODO: flow label (entropy[31:16]) and ECN once ipUdpMeta carries them, 0 until then (7.5.2.1)
+			dataInfoOut.write(rxUdpInfo(meta.length, meta.their_port, false));
 		}
 	} 
 }

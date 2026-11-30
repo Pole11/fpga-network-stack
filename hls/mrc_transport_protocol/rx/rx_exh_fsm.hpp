@@ -86,9 +86,10 @@ void rx_exh_fsm(
 				rxExh2immTable_req.write(rxImmReq(meta.dest_qp, immPkt, exHeader.mrc.rqmsn, exHeader.mrc.immDt, meta.rqmsnHead, meta.immInc));
 			if (meta.msnInc != 0)
 				rxExh2msnTable_upd_req.write(rxMsnReq(meta.dest_qp, dmaMeta.msn + meta.msnInc));
+			// Transport ACK (6.3.1): cack_psn and the MSN it completes, both taken now so the ACK stays consistent however late it leaves
 			if (meta.ackReq)
-				rx_exhEventMetaFifo.write(ackEvent(meta.dest_qp, meta.cack, false)); // todo: don't generate an ACK, but a SACK request one all previous packets arrived
-			
+				rx_exhEventMetaFifo.write(ackEvent(meta.dest_qp, meta.cack, (ap_uint<24>) (dmaMeta.msn + meta.msnInc)));
+				
 			rx_pkgSplitTypeFifo.write(pkgSplit(meta.op_code));
 			rx_pkgShiftTypeFifo.write(pkgShift(immPkt ? SHIFT_RETH_IMM : SHIFT_RETH, meta.dest_qp, meta.padCnt));
 			pe_fsmState = META;

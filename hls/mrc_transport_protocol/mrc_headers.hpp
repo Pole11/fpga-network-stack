@@ -99,6 +99,11 @@ template <int N> inline ap_uint<24> mrcGet24(ap_uint<N>& h, int b) { return reve
 template <int N> inline ap_uint<32> mrcGet32(ap_uint<N>& h, int b) { return reverse((ap_uint<32>) h(8*b+31, 8*b)); }
 template <int N> inline ap_uint<64> mrcGet64(ap_uint<N>& h, int b) { return reverse((ap_uint<64>) h(8*b+63, 8*b)); }
 template <int N> inline bool        mrcGetBit(ap_uint<N>& h, int b, int i) { return h[8*b+i]; }
+template <int N> inline void mrcSet8 (ap_uint<N>& h, int b, ap_uint<8>  v) { h(8*b+7,  8*b) = v; }
+template <int N> inline void mrcSet16(ap_uint<N>& h, int b, ap_uint<16> v) { h(8*b+15, 8*b) = reverse(v); }
+template <int N> inline void mrcSet24(ap_uint<N>& h, int b, ap_uint<24> v) { h(8*b+23, 8*b) = reverse(v); }
+template <int N> inline void mrcSet32(ap_uint<N>& h, int b, ap_uint<32> v) { h(8*b+31, 8*b) = reverse(v); }
+template <int N> inline void mrcSet64(ap_uint<N>& h, int b, ap_uint<64> v) { h(8*b+63, 8*b) = reverse(v); }
 
 // ------------------------------------------------------------------------------------------------
 // SETH + CC_STATE (opcode 0xDC), 36 bytes
@@ -149,6 +154,25 @@ public:
 	bool        getRestoreCwnd()     { return mrcGetBit(header, 32, 7); }
 	ap_uint<7>  getRcvCwndPenalty()  { return mrcGet8(header, 32)(6, 0); }
 	ap_uint<24> getRcvdBytes()       { return mrcGet24(header, 33); } // 256 B units
+
+	// reserved fields are left at 0: call setRawHeader(0) first
+	void setMarkAndPr(ap_uint<2> m, bool pr)  { mrcSet16(header, 0, ((ap_uint<16>) m << 5) | ((ap_uint<16>) pr << 1)); }
+	void setAckPsnOffset(ap_uint<16> o)        { mrcSet16(header, 2, o); }
+	void setEntropy(ap_uint<32> e)             { mrcSet32(header, 4, e); }
+	void setPdcids(ap_uint<16> sp, ap_uint<16> dp) { mrcSet16(header, 8, sp); mrcSet16(header, 10, dp); }
+	void setCackPsn(ap_uint<24> psn)           { mrcSet24(header, 13, psn); }
+	void setCc(ap_uint<4> type, ap_uint<4> fl) { mrcSet8(header, 16, (type, fl)); }
+	void setMpr(ap_uint<8> mpr)                { mrcSet8(header, 17, mpr); }
+	void setSackOffset(ap_uint<16> o)          { mrcSet16(header, 18, o); }
+	void setSackBitmap(ap_uint<64> b)          { mrcSet64(header, 20, b); }
+	// CC_STATE for cc_type == MRC_CC_TYPE_DEFAULT (Table 7-13)
+	void setCcState(ap_uint<16> ts, ap_uint<15> ooo, bool restore, ap_uint<7> pen, ap_uint<24> rcvd)
+	{
+		mrcSet16(header, 28, ts);
+		mrcSet16(header, 30, (ap_uint<1>(0), ooo));
+		mrcSet8 (header, 32, (ap_uint<1>(restore), pen));
+		mrcSet24(header, 33, rcvd);
+	}
 };
 
 // ------------------------------------------------------------------------------------------------
@@ -255,6 +279,38 @@ public:
 	ap_uint<2>  getOp()          { return mrcGet16(header, 0)(3, 2); }
 	ap_uint<16> getTxTimestamp() { return mrcGet16(header, 28); }
 };
+
+// sackEvent already contains computed values, so that TX only has to serialize them (didn't want to add another port to state table in the end)
+struct sackEvent
+{
+	ap_uint<24> qpn;          // local (responder) QP
+	ap_uint<24> cack;         // cack_psn, also BTH.psn (Table 7-6)
+	ap_uint<16> ackPsnOffset; // pkt.psn - cack_psn, probe_id when pr
+	ap_uint<16> sackOffset;   // sack_base - cack_psn (7.5.2.2)
+	ap_uint<64> sackBitmap;   // bit i = PSN sack_base + i
+	ap_uint<32> entropy;      // reflected request entropy (7.5.2.1)
+	ap_uint<2>  m;            // mrcSackMark
+	bool        pr;           // probe response
+	bool        rtx;          // BTH.rtx of the triggering packet (7.5.2.3)
+	ap_uint<16> txTimestamp;  // reflected TSETH tx_timestamp, 0 if none
+	ap_uint<15> oooCount;     // rx_ooo_count
+	ap_uint<24> rcvdBytes;    // rx_rcvd_bytes in 256 B units, rounded up
+	sackEvent() : entropy(0), m(SACK_M_NONE), pr(false), rtx(false), txTimestamp(0) {}
+};
+
+struct probeEvent
+{
+	ap_uint<24> qpn;
+	ap_uint<16> probeId;
+	ap_uint<32> entropy;
+	ap_uint<16> txTimestamp;
+	probeEvent() {}
+	probeEvent(ap_uint<24> qpn, ap_uint<16> id, ap_uint<32> entropy, ap_uint<16> ts)
+		: qpn(qpn), probeId(id), entropy(entropy), txTimestamp(ts) {}
+};
+
+const ap_uint<8> MRC_MPR_FIELD = MRC_MPR / 128; // SETH.mpr, units of 128 packets (7.5.2)
+static_assert(MRC_MPR % 128 == 0, "SETH.mpr cannot express MRC_MPR");
 
 // ------------------------------------------------------------------------------------------------
 // rx_process_ibh -> rx_process_ctrl: BTH fields of a control packet

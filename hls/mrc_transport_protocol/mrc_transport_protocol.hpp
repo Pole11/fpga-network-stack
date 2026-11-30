@@ -70,6 +70,7 @@ const uint32_t RETRANS_S1 = 3;
 const uint32_t RETRANS_S2 = 3;
 const uint32_t RETRANS_S3 = 3;
 
+// not used, useless constant, it is overwritten with set_tx_dst_port() in rocev2.cpp
 const ap_uint<16> RDMA_DEFAULT_PORT = 0x12B7; //4791 --> 0x12B7
 
 // QP/EE states, page 473
@@ -293,14 +294,18 @@ struct ackEvent
 	bool		validPsn;
 	bool		isNak;
 	ap_uint<5>	nakCode; // AETH NAK code (aethNakCode), only when isNak
-	
+	bool		validMsn; // msn is the AETH.MSN that matches psn, otherwise generate_exh reads the current one (a later MSN, and not the one of the packet that generated it)
+	ap_uint<24>	msn;
+
 	ackEvent() {}
 	ackEvent(ap_uint<24> qpn)
-		:qpn(qpn), psn(0), validPsn(false), isNak(false) {}
+	:qpn(qpn), psn(0), validPsn(false), isNak(false), validMsn(false) {}
 	ackEvent(ap_uint<24> qpn, bool nak)
-			:qpn(qpn), psn(0), validPsn(false), isNak(nak), nakCode(0) {}
+	:qpn(qpn), psn(0), validPsn(false), isNak(nak), nakCode(0), validMsn(false) {}
 	ackEvent(ap_uint<24> qp, ap_uint<24> psn, bool nak, ap_uint<5> nakCode = 0)
-			:qpn(qp), psn(psn), validPsn(true), isNak(nak), nakCode(nakCode) {}
+	:qpn(qp), psn(psn), validPsn(true), isNak(nak), nakCode(nakCode), validMsn(false) {}
+	ackEvent(ap_uint<24> qp, ap_uint<24> psn, ap_uint<24> msn)
+			:qpn(qp), psn(psn), validPsn(true), isNak(false), nakCode(0), validMsn(true), msn(msn) {}
 };
 
 //TODO create readEvent
@@ -315,23 +320,24 @@ struct event
 	bool		validPsn;
 	bool		isNak;
 	ap_uint<5>	nakCode;
+	bool		validMsn; // MRC_ACK only, see ackEvent
+	ap_uint<24>	msn;
 
 	event()
-		:op_code(MRC_ACK), validPsn(false), isNak(false) {}
+		:op_code(MRC_ACK), validPsn(false), isNak(false), validMsn(false) {}
 	event(mrcOpCode op, ap_uint<24> qp)
-		:op_code(op), qpn(qp), validPsn(false), isNak(false) {}
+		:op_code(op), qpn(qp), validPsn(false), isNak(false), validMsn(false) {}
 	event(ackEvent& aev)
-		:op_code(MRC_ACK), qpn(aev.qpn), psn(aev.psn), validPsn(aev.validPsn), isNak(aev.isNak), nakCode(aev.nakCode) {}
-	/*event(mrcOpCode op, ap_uint<24> qp, ap_uint<24> psn, bool nak)
-		:op_code(op), qpn(qp), psn(psn), validPsn(true), isNak(nak) {}*/
+		:op_code(MRC_ACK), qpn(aev.qpn), psn(aev.psn), validPsn(aev.validPsn), isNak(aev.isNak), nakCode(aev.nakCode),
+		 validMsn(aev.validMsn), msn(aev.msn) {}
 	event(mrcOpCode op, ap_uint<24> qp, ap_uint<32> len)
-		:op_code(op), qpn(qp), addr(0), length(len), psn(0), validPsn(false), isNak(false) {}
+		:op_code(op), qpn(qp), addr(0), length(len), psn(0), validPsn(false), isNak(false), validMsn(false) {} // validMsn is not used but always best to initialize things
 	event(mrcOpCode op, ap_uint<24> qp, ap_uint<64> addr, ap_uint<32> len)
-		:op_code(op), qpn(qp), addr(addr), length(len), psn(0), validPsn(false), isNak(false) {}
+		:op_code(op), qpn(qp), addr(addr), length(len), psn(0), validPsn(false), isNak(false), validMsn(false) {} // validMsn is not used but always best to initialize things
 	event(mrcOpCode op, ap_uint<24> qp, ap_uint<32> len, ap_uint<24> psn)
-		:op_code(op), qpn(qp), addr(0), length(len), psn(psn), validPsn(true), isNak(false) {}
+		:op_code(op), qpn(qp), addr(0), length(len), psn(psn), validPsn(true), isNak(false), validMsn(false) {} // validMsn is not used but always best to initialize things
 	event(mrcOpCode op, ap_uint<24> qp, ap_uint<64> addr, ap_uint<32> len, ap_uint<24> psn)
-		:op_code(op), qpn(qp), addr(addr), length(len), psn(psn), validPsn(true), isNak(false) {}
+		:op_code(op), qpn(qp), addr(addr), length(len), psn(psn), validPsn(true), isNak(false), validMsn(false) {} // validMsn is not used but always best to initialize things
 };
 
 /* Pakage info */
@@ -425,6 +431,16 @@ struct exhOpMeta
 	mrcExt   mrc;
 };
 
+// rx_split_udp_meta -> rx_ibh_fsm: what the responder needs from the IP/UDP headers of a request
+struct rxUdpInfo
+{
+	ap_uint<16> length;
+	ap_uint<32> entropy; // IPv6 flow label[15:0] | UDP source port (9.1)
+	bool        ecn;     // IP ECN = CE
+	rxUdpInfo() {}
+	rxUdpInfo(ap_uint<16> len, ap_uint<32> entropy, bool ecn) :length(len), entropy(entropy), ecn(ecn) {}
+};
+
 
 /**
  * BaseTransportHeader
@@ -502,38 +518,39 @@ struct ibhMeta
 	ap_uint<24> psn;
 	bool		validPSN;
 	ap_uint<22> numPkg;
-	bool        ackReq;   // BTH.a
+	bool        ar;       // BTH.a as received
+	bool        ackReq;   // rx_ibh_fsm decision: send a Transport ACK (6.3.1)
+	bool        sackReq;  // rx_ibh_fsm decision: send a Reliability SACK (7.5.2)
 	bool        rtx;      // BTH.rtx
 	bool        ts;       // BTH.ts
 	ap_uint<8>  msnInc;	// how many packets become complete with this packet, is 0 to 128
 	ap_uint<24> cack;	// the new cack_psn, which is the one the ACK must carry
 	// change the size of those two below according to the defines
-	ap_uint<16> sackOffset; // sack_base - cack (7.5.2.2), valid when ackReq
 	ap_uint<2>  padCnt = 0; // BTH.PadCnt, 0 for every constructor that does not set it
-	ap_uint<8>  oooCount;   // rx_ooo_count, max 127 with MPR = 128
 	ap_uint<8>  immInc;	// how many of the msnInc messages are WriteIMM
 	ap_uint<16> rqmsnHead; // RQMSN ring head before this packet (copy of state_table.resp_rqmsn): the first of the immInc completions (6.3.3)
 
 	ibhMeta()
-		:op_code(MRC_ACK), ackReq(false), rtx(false), ts(false) {}
+		:op_code(MRC_ACK), ar(false), ackReq(false), sackReq(false), rtx(false), ts(false) {}
 	ibhMeta(mrcOpCode op, ap_uint<16> key, ap_uint<24> qp)
-		:op_code(op), partition_key(key), dest_qp(qp), psn(0), validPSN(false), numPkg(1), ackReq(false), rtx(false), ts(false) {}
+		:op_code(op), partition_key(key), dest_qp(qp), psn(0), validPSN(false), numPkg(1), ar(false), ackReq(false), sackReq(false), rtx(false), ts(false) {}
 	ibhMeta(mrcOpCode op, ap_uint<16> key, ap_uint<24> qp, ap_uint<22> numPkg)
-		:op_code(op), partition_key(key), dest_qp(qp), psn(0), validPSN(false), numPkg(numPkg), ackReq(false), rtx(false), ts(false) {}
+		:op_code(op), partition_key(key), dest_qp(qp), psn(0), validPSN(false), numPkg(numPkg), ar(false), ackReq(false), sackReq(false), rtx(false), ts(false) {}
 	ibhMeta(mrcOpCode op, ap_uint<16> key, ap_uint<24> qp, ap_uint<24> psn, bool vp)
-		:op_code(op), partition_key(key), dest_qp(qp), psn(psn), validPSN(vp), numPkg(1), ackReq(false), rtx(false), ts(false) {}
+		:op_code(op), partition_key(key), dest_qp(qp), psn(psn), validPSN(vp), numPkg(1), ar(false), ackReq(false), sackReq(false), rtx(false), ts(false) {}
 	ibhMeta(mrcOpCode op, ap_uint<16> key, ap_uint<24> qp, ap_uint<24> psn, bool vp, bool ar, bool rtx, bool ts)
-		:op_code(op), partition_key(key), dest_qp(qp), psn(psn), validPSN(vp), numPkg(1), ackReq(ar), rtx(rtx), ts(ts) {}
+		:op_code(op), partition_key(key), dest_qp(qp), psn(psn), validPSN(vp), numPkg(1), ar(ar), ackReq(false), sackReq(false), rtx(rtx), ts(ts) {}
 };
 
 struct exhMeta
 {
 	ap_uint<22> numPkg; //TODO how many bits does this need?
 	ap_uint<16> rqmsn;  // METH RQMSN, for the max_wimm_inflight check in rx_ibh_fsm
+	ap_uint<16> txTimestamp; // TSETH tx_timestamp (0 without TSETH), reflected in the SACK (7.5.2.3)
 
-	exhMeta() :numPkg(1), rqmsn(0) {}
-	exhMeta(ap_uint<22> numPkg) :numPkg(numPkg), rqmsn(0) {}
-	exhMeta(ap_uint<22> numPkg, ap_uint<16> rqmsn) :numPkg(numPkg), rqmsn(rqmsn) {}
+	exhMeta() :numPkg(1), rqmsn(0), txTimestamp(0) {}
+	exhMeta(ap_uint<22> numPkg) :numPkg(numPkg), rqmsn(0), txTimestamp(0) {}
+	exhMeta(ap_uint<22> numPkg, ap_uint<16> rqmsn, ap_uint<16> ts = 0) :numPkg(numPkg), rqmsn(rqmsn), txTimestamp(ts) {}
 };
 
 /**

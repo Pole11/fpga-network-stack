@@ -4,11 +4,12 @@
 
 // control packet dispatch
 // this process must keep reading metaIn every cycle so it never backpressures RX
-// reqOut is the exception: it is written with a blocking write, and rx_req_fsm needs two cycles plus a state table round trip per packet, so size its FIFO for ACK bursts 
+// reqOut and probeOut are the exception: they are written with a blocking write, and rx_req_fsm needs two cycles plus a state table round trip per packet, so size its FIFO for ACK bursts 
 template <int WIDTH, int INSTID = 0>
 void rx_ctrl_fsm(
 	stream<mrcCtrlMeta<WIDTH> >& metaIn,
-    stream<mrcCtrlMeta<WIDTH> >& reqOut   // requestor-side packets -> rx_req_fsm
+  	stream<mrcCtrlMeta<WIDTH> >& reqOut,  // requestor-side packets -> rx_req_fsm
+    stream<probeEvent>& probeOut          // Reliability Probes -> rx_ibh_fsm, which owns the responder state
 ) {
 #pragma HLS inline off
 #pragma HLS pipeline II=1
@@ -40,10 +41,8 @@ void rx_ctrl_fsm(
 		case MRC_PROBE_REQ: // responder side (6.5.1)
 		{
 			ProbeExHeader<WIDTH> h = m.getProbeHeader();
-			std::cout << std::hex << "[RX CTRL FSM " << INSTID << "]: PROBE qp " << m.dest_qp
-			          << " probe_id " << h.getProbeId() << std::dec << std::endl;
-			// TODO answer with a SACK: pr = 1, ack_psn_offset = getProbeId(), current responder
-			//      reliability state (cack_psn, bitmap). Probes do not consume PSNs.
+			// TODO: flow label in entropy[31:16] once ipUdpMeta carries it (7.5.2.1)
+			probeOut.write(probeEvent(m.dest_qp, h.getProbeId(), m.srcPort, h.hasTimestamp() ? h.getTxTimestamp() : (ap_uint<16>) 0));
 			break;
 		}
 		case MRC_EP_REQ: // 7.3, 6.5.2, 6.6

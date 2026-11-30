@@ -43,13 +43,17 @@ struct connTableEntry
 template <int INSTID>
 void conn_table(	hls::stream<ap_uint<16> >&	tx_ibhconnTable_req,
 						hls::stream<ifConnReq>&		qpi2connTable_req,
-						hls::stream<connTableEntry>&	tx_connTable2ibh_rsp);
+						hls::stream<connTableEntry>&	tx_connTable2ibh_rsp,
+						hls::stream<ap_uint<16> >&	tx_exhConnTable_req,	// generate_exh: remote QPN of a SACK
+						hls::stream<ap_uint<24> >&	tx_connTable2exh_rsp);
 
 
 template <int INSTID>
 void conn_table(	hls::stream<ap_uint<16> >&	tx_ibhconnTable_req,
 						hls::stream<ifConnReq>&		qpi2connTable_req,
-						hls::stream<connTableEntry>&	tx_connTable2ibh_rsp)
+						hls::stream<connTableEntry>&	tx_connTable2ibh_rsp,
+						hls::stream<ap_uint<16> >&	tx_exhConnTable_req,
+						hls::stream<ap_uint<24> >&	tx_connTable2exh_rsp)
 {
 #pragma HLS PIPELINE II=1
 #pragma HLS INLINE off
@@ -73,5 +77,10 @@ void conn_table(	hls::stream<ap_uint<16> >&	tx_ibhconnTable_req,
 		conn_table[ifRequest.qpn].remote_qpn = ifRequest.remote_qpn;
 		conn_table[ifRequest.qpn].remote_ip_address = ifRequest.remote_ip_address;
 		conn_table[ifRequest.qpn].remote_udp_port = ifRequest.remote_udp_port;
+	}
+	else if (!tx_exhConnTable_req.empty())
+	{
+		tx_exhConnTable_req.read(txRequest);
+		tx_connTable2exh_rsp.write(conn_table[txRequest].remote_qpn);
 	}
 }

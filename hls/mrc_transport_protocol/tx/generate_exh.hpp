@@ -7,8 +7,11 @@
 template <int WIDTH, int INSTID = 0>
 void generate_exh(	
 	stream<event>& metaIn,
+	stream<sackEvent>& sackMetaIn,				// fields of the SACK, one per MRC_SACK event
 	stream<txMsnRsp>& msnTable2txExh_rsp,
 	stream<ap_uint<16> >& txExh2msnTable_req,
+	stream<ap_uint<16> >& txExh2connTable_req,	// MRC_SACK only: remote QPN for dpdcid
+	stream<ap_uint<24> >& connTable2txExh_rsp,
 	//stream<txReadReqUpdate>& tx_readReqTable_upd,
 	stream<ap_uint<16> >& lengthFifo,
 	stream<txPacketInfo>& packetInfoFifo,
@@ -27,6 +30,7 @@ void generate_exh(
 	net_axis<WIDTH> sendWord;
 	static RdmaExHeader<WIDTH> rdmaHeader;
 	static AckExHeader<WIDTH>  ackHeader;
+	static SackExHeader<WIDTH> sackHeader;
 	static bool metaWritten;
 	static txMsnRsp msnMeta;
 	ap_uint<16> udpLen;
@@ -45,6 +49,8 @@ void generate_exh(
 			//if (meta.op_code == MRC_RDMA_READ_RESP_ONLY || meta.op_code == MRC_RDMA_READ_RESP_FIRST || meta.op_code == MRC_RDMA_READ_RESP_MIDDLE || meta.op_code == MRC_RDMA_READ_RESP_LAST || meta.op_code == MRC_ACK)
 			{
 				txExh2msnTable_req.write(meta.qpn);
+				if (meta.op_code == MRC_SACK)
+					txExh2connTable_req.write(meta.qpn);
 				ge_state = GET_MSN;
 			}
 			//else
@@ -64,9 +70,26 @@ void generate_exh(
 		}
 		break;
 	case GET_MSN:
-		if (!msnTable2txExh_rsp.empty())
+		if (!msnTable2txExh_rsp.empty() && (meta.op_code != MRC_SACK || (!sackMetaIn.empty() && !connTable2txExh_rsp.empty())))
 		{
 			msnTable2txExh_rsp.read(msnMeta);
+			if (meta.op_code == MRC_SACK)
+			{
+				sackEvent sev = sackMetaIn.read();
+				ap_uint<24> remoteQpn = connTable2txExh_rsp.read();
+				sackHeader.clear();
+				sackHeader.setRawHeader(0);
+				sackHeader.setMarkAndPr(sev.m, sev.pr);
+				sackHeader.setAckPsnOffset(sev.ackPsnOffset);
+				sackHeader.setEntropy(sev.entropy);
+				sackHeader.setPdcids(sev.qpn(15, 0), remoteQpn(15, 0)); // 7.5.1.1, Table 7-6
+				sackHeader.setCackPsn(sev.cack);
+				sackHeader.setCc(MRC_CC_TYPE_DEFAULT, 0);
+				sackHeader.setMpr(MRC_MPR_FIELD);
+				sackHeader.setSackOffset(sev.sackOffset);
+				sackHeader.setSackBitmap(sev.sackBitmap);
+				sackHeader.setCcState(sev.txTimestamp, sev.oooCount, false, 0, sev.rcvdBytes); // no responder flow control (7.5.1)
+			}
 			ge_state = PROCESS;
 		}
 		break;
@@ -142,7 +165,7 @@ void generate_exh(
 					ackHeader.setSyndrome((AETH_NAK << 5) | meta.nakCode);
 				}
 				std::cout << "[GENERATE EXH " << INSTID << "]: MRC_ACK with qpn " << meta.qpn << ", psn " << meta.psn << std::endl;
-				ackHeader.setMsn(msnMeta.msn);
+				ackHeader.setMsn(meta.validMsn ? meta.msn : msnMeta.msn);
 				ackHeader.consumeWord(sendWord.data); //TODO
 				{
 					info.isAETH = true;
@@ -161,6 +184,29 @@ void generate_exh(
 					//BTH: 12, AETH: 4, ICRC: 4
 					lengthFifo.write(12+4+4);
 				}
+				break;
+			}
+			case MRC_SACK:
+			{
+				// [BTH][SETH][CC_STATE], no payload
+				sendWord.data = 0;
+				ap_uint<8> remaining = sackHeader.consumeWord(sendWord.data);
+				sendWord.last = (remaining == 0);
+				sendWord.keep = ~0;
+				if (sendWord.last)
+					sendWord.keep = lenToKeep((SACK_SIZE % WIDTH) / 8);
+				if (!metaWritten)
+				{
+					info.isAETH = false;
+					info.hasHeader = true;
+					info.hasPayload = false;
+					packetInfoFifo.write(info);
+					//BTH: 12, SETH + CC_STATE: 36, ICRC: 4
+					lengthFifo.write(12 + SACK_SIZE/8 + 4);
+					metaWritten = true;
+				}
+				DBG_WORD("GENERATE EXH SACK", sendWord);
+				output.write(sendWord);
 				break;
 			}
 			default:

@@ -44,6 +44,8 @@ void generate_ibh(
 			//PSN only valid for READ_RSP, otherwise we get it in state GET_PSN
 			header.setPsn(meta.psn);
 			header.setDstQP(dstQp); //TODO ist meta.dest_qp required??
+			header.setRtx(meta.rtx);
+			header.setAckReq(false); // header is static and clear() keeps the bits: a = 1 of the last request would leak into ACKs and SACKs
 			if (meta.validPSN)
 			{
 				tx_ibhHeaderFifo.write(header);

@@ -3,23 +3,54 @@
 #include "../mrc_headers.hpp"
 #include "../tables/state_table.hpp"
 
+// Builds the state-dependent part of a SACK (7.5.2.2) and applies its side effects on the QP state:
+// lowest_unsacked_psn rotates past the reported window and sack_trigger_cnt restarts (7.5.2)
+// s must already hold the state after the current packet (bit 0 of s.bitmap = cack + 1)
+inline sackEvent mrcMakeSack(rxStateRsp& s, ap_uint<24> qpn, ap_uint<24> cack)
+{
+#pragma HLS inline
+	sackEvent e;
+	if ((ap_int<24>)(s.maxRcvPsn - s.lowestUnsackedPsn) <= 64) // sack_base + 64 >= max_rcv_psn
+		s.lowestUnsackedPsn = ((ap_int<24>)(s.maxRcvPsn - 64 - cack) > 0) ? (ap_uint<24>)(s.maxRcvPsn - 64) : cack;
+	ap_uint<16> offset = s.lowestUnsackedPsn - cack;
+
+	ap_uint<MRC_MPR + 1> map = (s.bitmap, ap_uint<1>(1)); // bit i = PSN cack + i, cack itself is received
+	ap_uint<15> ooo = 0;
+	for (int i = 0; i < MRC_MPR; i++)
+	{
+	#pragma HLS unroll
+		ooo += s.bitmap[i];
+	}
+
+	e.qpn        = qpn;
+	e.cack       = cack;
+	e.sackOffset = offset;
+	e.sackBitmap = map >> offset;
+	e.oooCount   = ooo;
+	e.rcvdBytes  = (s.rcvdBytes + 255) >> 8;
+
+	s.lowestUnsackedPsn += 64;
+	s.sackTriggerCnt     = 0;
+	return e;
+}
+
 template <int INSTID = 0>
 void rx_ibh_fsm(
 #ifdef DBG_IBV
     stream<psnPkg>&	m_axis_dbg,
 #endif
-	stream<ibhMeta>& metaIn, 					// contains op_code, partition_key, dest_qp, psn, validPSN, numPkg, ackReq, rtx, ts, msnInc, cack
-	stream<ap_uint<16> >& udpLenIn,
-	stream<exhMeta>& exhMetaFifo,				// only numPkg, can be removed
-	stream<rxStateRsp>& stateTable_rsp,			// contains epsn, oldest_outstanding_psn (is it useful?), max_forward (is it useful?), retryCounter, bitmap, lastmap, prevAr
+	stream<ibhMeta>& metaIn, 					// contains op_code, partition_key, dest_qp, psn, validPSN, numPkg, ar, rtx, ts
+	stream<rxUdpInfo>& udpInfoIn,				// length, entropy and ECN of the request
+	stream<exhMeta>& exhMetaFifo,				// rqmsn, tx_timestamp
+	stream<probeEvent>& probeIn,				// Reliability Probes to answer (7.4.6)
+	stream<rxStateRsp>& stateTable_rsp,
 	
-	stream<rxStateReq>& stateTable_upd_req,		// contains qpn, epsn, retryCounter, isResponse, write, bitmap, lastmap, prevAr
-	stream<ibhMeta>& metaOut,					// contains op_code, partition_key, dest_qp, psn, validPSN, numPkg, ackReq, rtx, ts, msnInc, cack
-	stream<ackEvent>& ibhEventFifo,				// contains qpn, psn, validPsn, isNak
+	stream<rxStateReq>& stateTable_upd_req,
+	stream<ibhMeta>& metaOut,
+	stream<ackEvent>& ibhEventFifo,
+	stream<sackEvent>& sackOut,					// every SACK of the responder
 	stream<bool>& ibhDropFifo,
-	stream<fwdPolicy>& ibhDropMetaFifo,			// contains isDrop, ackOnly
-	//stream<ackMeta>& m_axis_rx_ack_meta,
-	//stream<ap_uint<16> >& stateTableInv,		// qpn of every QP set up again: its cached state is stale
+	stream<fwdPolicy>& ibhDropMetaFifo,
 	ap_uint<32>& regInvalidPsnDropCount
 ) {
 #pragma HLS inline off
@@ -40,6 +71,9 @@ void rx_ibh_fsm(
 	//static rxStateRsp  cacheState;
 	static bool        hit;
 
+	static probeEvent probe;
+	static bool isProbe;
+
 	switch(fsmState)
 	{
 	case LOAD:
@@ -57,20 +91,44 @@ void rx_ibh_fsm(
 			//hit = cacheValid && cacheQp == meta.dest_qp(15, 0);
 			//if (!hit)
 				stateTable_upd_req.write(rxStateReq(meta.dest_qp, isResponse));
+			isProbe = false;
+			fsmState = PROCESS;
+		}
+		else if (!probeIn.empty())
+		{
+			probeIn.read(probe);
+			stateTable_upd_req.write(rxStateReq(probe.qpn, false));
+			isProbe = true;
 			fsmState = PROCESS;
 		}
 		break;
 	case PROCESS:
 	{
-		if (/*hit || */!stateTable_rsp.empty() && !udpLenIn.empty())
+		if (isProbe && !stateTable_rsp.empty())
+		{
+			stateTable_rsp.read(qpState);
+			// answered with the current state, a probe consumes no PSN (7.4.6, 6.5.1)
+			if (qpState.valid && probe.qpn < MAX_QPS)
+			{
+				sackEvent s    = mrcMakeSack(qpState, probe.qpn, qpState.epsn - 1);
+				s.ackPsnOffset = probe.probeId;
+				s.entropy      = probe.entropy;
+				s.txTimestamp  = probe.txTimestamp;
+				s.pr           = true;
+				sackOut.write(s);
+				stateTable_upd_req.write(rxStateReq(probe.qpn, qpState));
+			}
+			fsmState = LOAD;
+		}
+		else if (/*hit || */!isProbe && !stateTable_rsp.empty() && !udpInfoIn.empty())
 		{
 			//if (hit) 
 			//	qpState = cacheState;
 			//else 
 				stateTable_rsp.read(qpState);
-
-			ap_uint<16> udpLen = udpLenIn.read();
-			     
+			
+			rxUdpInfo udpInfo = udpInfoIn.read();
+			ap_uint<16> udpLen = udpInfo.length;     
 
 			ap_uint<24> d = meta.psn - qpState.epsn; // distance from epsn
 			bool supported   	= checkIfWrite(meta.op_code) && qpState.valid && meta.dest_qp < MAX_QPS; // a Write to a QP that exists (all 24 bits)
@@ -110,14 +168,12 @@ void rx_ibh_fsm(
 				ap_uint<MRC_MPR_BITS + 1> n = 0;
 				meta.msnInc = 0;
 				meta.immInc = 0;
-				meta.oooCount = 0;
 				for (int i = 0; i < MRC_MPR; i++)
 				{
 				#pragma HLS unroll
 					n           	+= mask[i];
 					meta.msnInc 	+= (mask[i] & qpState.lastmap[i]);
 					meta.immInc 	+= (mask[i] & qpState.immmap[i]);
-					meta.oooCount 	+= (qpState.bitmap[i] & !mask[i]);
 				}
 
 				qpState.epsn    += n;
@@ -128,14 +184,20 @@ void rx_ibh_fsm(
 				meta.rqmsnHead = qpState.rqmsn; // state_table is the only owner of the ring head, imm_table gets it through meta
 				qpState.rqmsn += meta.immInc;
 
-				qpState.prevAr = qpState.prevAr || meta.ackReq;
-				meta.ackReq    = meta.ackReq || meta.rtx || (qpState.prevAr && meta.cack == qpState.maxRcvPsn)
-				                 || qpState.sackTriggerCnt > MRC_SACK_GEN_THRESHOLD; // also add || n != 0 so that a SACK is generated on every cum_ack increment?
-				qpState.prevAr = qpState.prevAr && meta.cack != qpState.maxRcvPsn;
+				// AR handling (7.5.2): remember an AR until everything up to max_rcv_psn has arrived
+				qpState.prevAr = qpState.prevAr || meta.ar;
+				bool arDone    = qpState.prevAr && meta.cack == qpState.maxRcvPsn;
+				qpState.prevAr = qpState.prevAr && !arDone;
 
-				if ((ap_int<24>)(qpState.lowestUnsackedPsn - meta.cack) < 0) // cack has overtaken the previous lowestUnsackedPsn so update it
+				// Transport ACK (6.3.1 rule 4): every AR packet must be covered by the cack_psn of an ACK
+				meta.ackReq  = (meta.ar && mrcPsnLE(meta.psn, meta.cack)) || arDone;
+				// Reliability SACK (7.5.2)
+				meta.sackReq = meta.ar || meta.rtx || udpInfo.ecn || arDone
+				               || qpState.sackTriggerCnt > MRC_SACK_GEN_THRESHOLD;
+
+				if ((ap_int<24>)(qpState.lowestUnsackedPsn - meta.cack) < 0)
 					qpState.lowestUnsackedPsn = meta.cack;
-				else if (n == 0 && !meta.ackReq && (ap_int<24>)(meta.psn - qpState.lowestUnsackedPsn) < 0) // a lower PSN packet arrived
+				else if (n == 0 && !meta.sackReq && (ap_int<24>)(meta.psn - qpState.lowestUnsackedPsn) < 0)
 					qpState.lowestUnsackedPsn = meta.psn;
 
 				// each WriteIMM completed consumes a posted receive WQE. Without one: NAK Remote Operational Error, QP to ERROR,
@@ -150,6 +212,7 @@ void rx_ibh_fsm(
 					ibhDropFifo.write(true);
 					ibhDropMetaFifo.write(fwdPolicy(true, false));
 					meta.ackReq = false;
+					meta.sackReq = false;
 				}
 				else // there are enough receive WQEs to consume
 				{
@@ -165,7 +228,6 @@ void rx_ibh_fsm(
 				ibhEventFifo.write(ackEvent(meta.dest_qp, meta.psn, true, AETH_NAK_INVALID_REQ));
 				ibhDropFifo.write(true);
 				ibhDropMetaFifo.write(fwdPolicy(true, false));
-				meta.ackReq = false;
 			}
 			else if (!supported) // not a Write or invalid QP: silently drop it, the QP state is not touched
 			{
@@ -184,8 +246,8 @@ void rx_ibh_fsm(
 				ibhDropFifo.write(true);
 				ibhDropMetaFifo.write(fwdPolicy(false, true)); // no drop, yes ack
 
-				meta.cack   = qpState.epsn - 1;
-				meta.ackReq = true; // meta is not forwarded: reused as "a SACK is sent"
+				meta.cack    = qpState.epsn - 1;
+				meta.sackReq = true; // 6.3.1 rule 5, the Transport ACK is the ackEvent above
 			}
 			else // out of window, silently drop it
 			{
@@ -198,14 +260,15 @@ void rx_ibh_fsm(
 
 			if (supported && !outOfWindow)
 			{
-				if (meta.ackReq)
+				if (meta.sackReq)
 				{
-					if ((ap_int<24>)(qpState.maxRcvPsn - qpState.lowestUnsackedPsn) <= 64)
-						qpState.lowestUnsackedPsn = ((ap_int<24>)(qpState.maxRcvPsn - 64 - meta.cack) > 0) ?
-						                            (ap_uint<24>)(qpState.maxRcvPsn - 64) : meta.cack;
-					meta.sackOffset = qpState.lowestUnsackedPsn - meta.cack;
-					qpState.lowestUnsackedPsn += 64;
-					qpState.sackTriggerCnt = 0;
+					sackEvent s    = mrcMakeSack(qpState, meta.dest_qp, meta.cack);
+					s.ackPsnOffset = meta.psn - meta.cack;
+					s.entropy      = udpInfo.entropy;
+					s.m            = udpInfo.ecn ? SACK_M_SKIP : SACK_M_NONE;
+					s.rtx          = meta.rtx;
+					s.txTimestamp  = emeta.txTimestamp;
+					sackOut.write(s);
 				}
 				if (accepted && !noRecv)
 					metaOut.write(meta);
