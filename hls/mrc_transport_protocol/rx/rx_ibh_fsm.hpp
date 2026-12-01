@@ -171,7 +171,12 @@ void rx_ibh_fsm(
 			// a WriteIMM whose ImmDt has no free slot: only RQMSN head .. head + MRC_MAX_WIMM - 1 fit in the ring (6.3.3)
 			bool wimmLimit   	= checkIfImmDt(meta.op_code) && (ap_uint<16>)(emeta.rqmsn - qpState.rqmsn) >= MRC_MAX_WIMM; // Table 6-15
 			bool invalidReq  	= badOpcode || (not_duplicate && (badLength || wimmLimit));
-			bool accepted    	= not_duplicate && !invalidReq;
+			// R_Key violation (Table 6-14, 6.2.2.2): wrong key, or [va, va + payload) not inside the QP's memory region.
+			// A zero-length Write accesses no memory and is not checked. Invalid Request wins when both apply
+			ap_int<18> payLen   = (ap_int<18>) udpLen - hdrLen - meta.padCnt;
+			bool badAccess   	= not_duplicate && !invalidReq && emeta.dmaLen != 0
+			                      && (!emeta.keyOk || (payLen > 0 && (ap_uint<32>) payLen > emeta.room));
+			bool accepted    	= not_duplicate && !invalidReq && !badAccess;
 
 			std::cout << std::hex << "[RX IBH FSM " << INSTID << "]: epsn " << qpState.epsn
 						<< ", psn " << meta.psn << ", bitmap " << qpState.bitmap << std::dec << std::endl;
@@ -262,6 +267,14 @@ void rx_ibh_fsm(
 				ibhDropFifo.write(true);
 				ibhDropMetaFifo.write(fwdPolicy(true, false));
 			}
+			else if (badAccess) // R_Key violation: NAK Remote Access Error, QP to ERROR, packet dropped (nothing is written to memory)
+			{
+				std::cout << std::hex << "[RX IBH FSM " << INSTID << "]: NAK remote access error, key ok " << emeta.keyOk
+				          << " room " << emeta.room << " payload " << payLen << std::dec << std::endl;
+				ibhEventFifo.write(ackEvent(meta.dest_qp, meta.psn, true, AETH_NAK_REMOTE_ACCESS));
+				ibhDropFifo.write(true);
+				ibhDropMetaFifo.write(fwdPolicy(true, false));
+			}
 			else if (!supported) // not a Write or invalid QP: silently drop it, the QP state is not touched
 			{
 				std::cout << std::hex << "[RX IBH FSM " << INSTID << "]: unsupported opcode " << meta.op_code << " or invalid qp " << meta.dest_qp << ", dropped" << std::dec << std::endl;
@@ -306,7 +319,7 @@ void rx_ibh_fsm(
 				if (accepted && !noRecv)
 					metaOut.write(meta);
 				rxStateReq upd(meta.dest_qp, qpState); // probably not the cleanest way to wrap data
-				upd.error = invalidReq || noRecv;
+				upd.error = invalidReq || badAccess || noRecv;
 				stateTable_upd_req.write(upd);
 			}
 

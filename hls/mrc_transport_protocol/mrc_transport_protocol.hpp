@@ -59,6 +59,10 @@ using namespace hls;
 #define MRC_MAX_WIMM_BITS 5
 #define MRC_MAX_MSG_SIZE 0x80000000		// largest message the port accepts (IBTA: 2^31 bytes)
 
+// qp_interface commands, selected by qpContext.virtual_address (like 0xDEADBEEF, 0xFEEDBEEF, 0xCAFEBEEF)
+#define QPI_MR_SET_KEY    0xBEEFC0DE	// local memory region key = r_key
+#define QPI_MR_SET_REGION 0xBEEFF00D	// local memory region base = {remote_psn, local_psn}, len = r_key
+
 const uint32_t BTH_SIZE = 96;
 const uint32_t RETH_SIZE = 128;
 const uint32_t AETH_SIZE = 32;
@@ -421,8 +425,9 @@ struct mrcEthMeta
 	mrcOpCode op_code;
 	bool     ts;
 	bool     req; // checkIfMrcRequest(op_code), computed by the producer
+	ap_uint<16> qpn; // BTH.dqp[15:0], for the memory region lookup in rx_process_exh
 	mrcEthMeta() {}
-	mrcEthMeta(mrcOpCode op, bool ts) : op_code(op), ts(ts), req(checkIfMrcRequest(op)) {}
+	mrcEthMeta(mrcOpCode op, bool ts, ap_uint<16> qpn = 0) : op_code(op), ts(ts), req(checkIfMrcRequest(op)), qpn(qpn) {}
 };
 
 // rx_strip_mrc_eth -> rx_process_exh (replaces the bare mrcOpCode it used to receive)
@@ -430,6 +435,8 @@ struct exhOpMeta
 {
 	mrcOpCode op_code;
 	mrcExt   mrc;
+	ap_uint<16> qpn; // BTH.dqp[15:0], for the memory region lookup
+	exhOpMeta() : qpn(0) {}
 };
 
 // rx_split_udp_meta -> rx_ibh_fsm: what the responder needs from the IP/UDP headers of a request
@@ -557,11 +564,13 @@ struct exhMeta
 	ap_uint<16> rqmsn;  // METH RQMSN, for the max_wimm_inflight check in rx_ibh_fsm
 	ap_uint<16> txTimestamp; // TSETH tx_timestamp (0 without TSETH), reflected in the SACK (7.5.2.3)
 	ap_uint<32> dmaLen;      // RETH DMA length, for the length checks in rx_ibh_fsm (Table 6-14)
+	bool        keyOk;       // RETH.r_key matches the QP's memory region (true if no region is registered)
+	ap_uint<32> room;        // bytes of the region from RETH.va to its end, 0 if va is outside (all ones if no region)
 
-	exhMeta() :numPkg(1), rqmsn(0), txTimestamp(0), dmaLen(0) {}
-	exhMeta(ap_uint<22> numPkg) :numPkg(numPkg), rqmsn(0), txTimestamp(0), dmaLen(0) {}
+	exhMeta() :numPkg(1), rqmsn(0), txTimestamp(0), dmaLen(0), keyOk(true), room(0xFFFFFFFF) {}
+	exhMeta(ap_uint<22> numPkg) :numPkg(numPkg), rqmsn(0), txTimestamp(0), dmaLen(0), keyOk(true), room(0xFFFFFFFF) {}
 	exhMeta(ap_uint<22> numPkg, ap_uint<16> rqmsn, ap_uint<16> ts = 0, ap_uint<32> dmaLen = 0)
-		:numPkg(numPkg), rqmsn(rqmsn), txTimestamp(ts), dmaLen(dmaLen) {}
+		:numPkg(numPkg), rqmsn(rqmsn), txTimestamp(ts), dmaLen(dmaLen), keyOk(true), room(0xFFFFFFFF) {}
 };
 
 /**

@@ -54,6 +54,7 @@ void rx_strip_mrc_eth(
 	static mrcOpCode     opCode;
 	static bool         hasTseth;
 	static ap_uint<4>   offset;      // bytes to strip: 0, 4 or 8
+	static ap_uint<16>  qpn;
 	static net_axis<WIDTH> prevWord;
 
 	mrcEthMeta      inMeta;
@@ -71,6 +72,7 @@ void rx_strip_mrc_eth(
 		{
 			metaIn.read(inMeta);
 			opCode   = inMeta.op_code;
+			qpn      = inMeta.qpn;
 			hasTseth = inMeta.req && inMeta.ts; // ts is only meaningful on requests
 			offset   = inMeta.req ? (hasTseth ? 8 : 4) : 0;
 			state    = FIRST;
@@ -87,6 +89,7 @@ void rx_strip_mrc_eth(
 
 			exhOpMeta out;
 			out.op_code = opCode;
+			out.qpn     = qpn;
 			if (offset != 0)
 			{
 				// METH: bytes 0-1 RQMSN, bytes 2-3 MSN (big-endian on the wire)

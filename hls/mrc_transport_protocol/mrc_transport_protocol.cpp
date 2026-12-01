@@ -34,6 +34,7 @@ EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "tables/conn_table.hpp"
 #include "tables/state_table.hpp"
 #include "tables/msn_table.hpp"
+#include "tables/mr_table.hpp"
 #include "tables/imm_table.hpp"
 #include "tables/transport_timer.hpp"
 #include "tables/qp_interface.hpp"
@@ -383,7 +384,22 @@ void mrc_transport_protocol(
 	#pragma HLS STREAM depth=2 variable=tx_dstQpFifo
 
 	// Interface
-	qp_interface<INSTID>(s_axis_qp_interface, stateTable2qpi_rsp, qpi2stateTable_upd_req, if2msnTable_init);
+	static stream<ifMrReq>     if2mrTable_upd("if2mrTable_upd");
+	static stream<ap_uint<16> > rxExh2mrTable_req("rxExh2mrTable_req");
+	static stream<mrEntry>     mrTable2rxExh_rsp("mrTable2rxExh_rsp");
+	#pragma HLS STREAM depth=2 variable=if2mrTable_upd
+	#pragma HLS STREAM depth=2 variable=rxExh2mrTable_req
+	#pragma HLS STREAM depth=2 variable=mrTable2rxExh_rsp
+	#if defined( __VITIS_HLS__)
+		#pragma HLS aggregate variable=if2mrTable_upd compact=bit
+		#pragma HLS aggregate variable=mrTable2rxExh_rsp compact=bit
+	#else
+		#pragma HLS DATA_PACK variable=if2mrTable_upd
+		#pragma HLS DATA_PACK variable=mrTable2rxExh_rsp
+	#endif
+
+	qp_interface<INSTID>(s_axis_qp_interface, stateTable2qpi_rsp, qpi2stateTable_upd_req, if2msnTable_init, if2mrTable_upd);
+	mr_table<INSTID>(rxExh2mrTable_req, mrTable2rxExh_rsp, if2mrTable_upd);
 
 
 	// ------------------------------------------------------------------------------------------------
@@ -543,7 +559,9 @@ void mrc_transport_protocol(
 		rx_mrc2exh_MetaFifo,     
 		rx_exhMetaFifo,
 		rx_exh2drop_MetaFifo,
-		rx_exh2dropFifo
+		rx_exh2dropFifo,
+		rxExh2mrTable_req,
+		mrTable2rxExh_rsp
 	);
 
 	rx_ibh_fsm<INSTID>(	

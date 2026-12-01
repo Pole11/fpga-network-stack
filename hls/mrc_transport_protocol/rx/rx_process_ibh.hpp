@@ -51,7 +51,7 @@ void rx_process_ibh(
 					ibhMeta m(opCode, bth.getPartitionKey(), bth.getDstQP(), bth.getPsn(), true, bth.getAckReq(), bth.getRtx(), bth.getTs());
 					m.padCnt = bth.getPadCnt();
 					metaToIbhFsmOut.write(m);
-					metaToStripCtrlOut.write(mrcEthMeta(opCode, bth.getTs()));
+					metaToStripCtrlOut.write(mrcEthMeta(opCode, bth.getTs(), bth.getDstQP()(15, 0)));
 				}
 				metaWritten = true;
 

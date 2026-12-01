@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../mrc_headers.hpp"
+#include "../tables/mr_table.hpp"
 
 template <int WIDTH, int INSTID = 0>
 void rx_process_exh( // probably it is useless now ... 
@@ -8,7 +9,9 @@ void rx_process_exh( // probably it is useless now ...
 	stream<exhOpMeta>& metaIn,
 	stream<exhMeta>& exhMetaFifo, // probably useless ?!
 	stream<ExHeader<WIDTH> >& metaOut,
-	stream<net_axis<WIDTH> >& output
+	stream<net_axis<WIDTH> >& output,
+	stream<ap_uint<16> >& mrReqOut, // memory region lookup, one per packet with a RETH
+	stream<mrEntry>& mrRspIn
 ) {
 #pragma HLS inline off
 #pragma HLS pipeline II=1
@@ -23,6 +26,8 @@ void rx_process_exh( // probably it is useless now ...
 	static bool metaWritten = false;
 	static bool rethParsed  = false;
 	static bool hasImmDt    = false;
+	static bool mrLoaded    = false;
+	static mrEntry mr;
 
 	net_axis<WIDTH> currWord;
 	static exhOpMeta opMeta;
@@ -38,14 +43,23 @@ void rx_process_exh( // probably it is useless now ...
 			metaWritten = false;
 			rethParsed  = false;
 			hasImmDt    = checkIfImmDt(opCode);
+			mrLoaded    = false;
+			if (opMeta.mrc.hasMeth)
+				mrReqOut.write(opMeta.qpn);
 
 			state = opMeta.mrc.hasMeth ? RETH_HEADER : NO_HEADER; // every MRC request carries a RETH
 			std::cout << "[RX PROCESS EXH " << INSTID << "] state:" << state << std::endl;
 		}
 		break;
 	case RETH_HEADER:
-		if (!input.empty())
+		// the region must be known before the meta is written: wait for it (it was requested in META)
+		if (!input.empty() && (mrLoaded || !mrRspIn.empty()))
 		{
+			if (!mrLoaded)
+			{
+				mrRspIn.read(mr);
+				mrLoaded = true;
+			}
 			input.read(currWord);
 			rdmaHeader.parseWord(currWord.data);
 			rethImmHeader.parseWord(currWord.data);
@@ -67,7 +81,16 @@ void rx_process_exh( // probably it is useless now ...
 			// non-IMM: same word as before. IMM: wait for the ImmDt (or the end of a malformed packet)
 			if (!metaWritten && rdmaHeader.isReady() && (!hasImmDt || rethImmHeader.isReady() || currWord.last))
 			{
-				exhMetaFifo.write(exhMeta(1, opMeta.mrc.rqmsn, opMeta.mrc.txTimestamp, rdmaHeader.getLength()));								
+				exhMeta em(1, opMeta.mrc.rqmsn, opMeta.mrc.txTimestamp, rdmaHeader.getLength());
+				if (mr.valid)
+				{
+					// [base, end) is the region, end - va <= len fits 32 bits
+					ap_uint<64> va  = rdmaHeader.getVirtualAddress();
+					ap_uint<64> end = (ap_uint<64>) mr.base + mr.len;
+					em.keyOk = rdmaHeader.getRemoteKey() == mr.key;
+					em.room  = (va >= mr.base && va < end) ? (ap_uint<32>)(end - va) : (ap_uint<32>) 0;
+				}
+				exhMetaFifo.write(em);
 				ExHeader<WIDTH> exh(rdmaHeader);
 				exh.mrc = opMeta.mrc;
 				if (hasImmDt)
