@@ -39,16 +39,18 @@ inline sackEvent mrcMakeSack(rxStateRsp& s, ap_uint<24> qpn, ap_uint<24> cack)
 inline bool mrcBadLength(mrcOpCode op, ap_int<18> payLen, ap_uint<32> dmaLen)
 {
 #pragma HLS inline
-	bool only = op == MRC_RDMA_WRITE_ONLY  || op == MRC_RDMA_WRITE_ONLY_IMM;
-	bool full = op == MRC_RDMA_WRITE_FIRST || op == MRC_RDMA_WRITE_MIDDLE;
-	bool last  = op == MRC_RDMA_WRITE_LAST || op == MRC_RDMA_WRITE_LAST_IMM;
+	bool only   = op == MRC_RDMA_WRITE_ONLY  || op == MRC_RDMA_WRITE_ONLY_IMM;
+	bool full   = op == MRC_RDMA_WRITE_FIRST || op == MRC_RDMA_WRITE_MIDDLE;
+	bool middle = op == MRC_RDMA_WRITE_MIDDLE;
+	bool last   = op == MRC_RDMA_WRITE_LAST  || op == MRC_RDMA_WRITE_LAST_IMM;
 	if (payLen < 0) // shorter than its own headers
 		return true;
 	bool sizeOk = only ? payLen <= PMTU : full ? payLen == PMTU : (payLen >= 1 && payLen <= PMTU); // 3a, 3b, 3c
-	//bool dmaOk  = only ? (ap_uint<32>) payLen == dmaLen : (ap_uint<32>) payLen <= dmaLen;           // 2
-	bool dmaOk 	= only ? (ap_uint<32>) payLen == dmaLen
-                  : dmaLen > PMTU && (!last || (ap_uint<32>) payLen == ((dmaLen - 1) & (PMTU - 1)) + 1); // PMTU is a power of 2
-	return !sizeOk || !dmaOk;
+	// a MIDDLE has a FIRST before it and a LAST after it, so its message is longer than 2 PMTU
+	bool dmaOk  = only ? (ap_uint<32>) payLen == dmaLen
+	                   : dmaLen > (middle ? 2 * PMTU : PMTU) && (!last || (ap_uint<32>) payLen == ((dmaLen - 1) & (PMTU - 1)) + 1); // 2, PMTU is a power of 2
+	bool portOk = dmaLen <= MRC_MAX_MSG_SIZE; // 4
+	return !sizeOk || !dmaOk || !portOk;
 }
 
 template <int INSTID = 0>
@@ -157,8 +159,14 @@ void rx_ibh_fsm(
 			// UDP + BTH + METH + TSETH? + RETH + ImmDt? + ICRC
 			ap_uint<16> hdrLen = 8 + 12 + 4 + (meta.ts ? 4 : 0) + 16 + (checkIfImmDt(meta.op_code) ? 4 : 0) + 4;
 
+			// only a request opcode of the MRC class ([7:5] = 0b110, Table 6-2) is the responder's business. Other classes are a packet header
+			// violation and response opcodes (RC [4:0] 0x0D-0x12: READ responses, ACK, ATOMIC ACK) belong to the requestor, which does not
+			// support them: both are silently dropped (Tables 6-11 and 6-14, "Same as RC")
+			ap_uint<8> op       = meta.op_code;
+			bool reqOpcode      = op(7, 5) == 0x6 && !(op(4, 0) >= 0x0D && op(4, 0) <= 0x12);
+
 			// NAK Invalid Request, QP to ERROR, packet dropped. Only for a new PSN: duplicates are acknowledged before any other check
-			bool badOpcode   	= qpOk && !checkIfWrite(meta.op_code) && newPsn;                                    // Table 6-14
+			bool badOpcode   	= qpOk && reqOpcode && !checkIfWrite(meta.op_code) && newPsn;                       // Table 6-14
 			bool badLength   	= not_duplicate && mrcBadLength(meta.op_code, (ap_int<18>) udpLen - hdrLen - meta.padCnt, emeta.dmaLen); // Table 6-14
 			// a WriteIMM whose ImmDt has no free slot: only RQMSN head .. head + MRC_MAX_WIMM - 1 fit in the ring (6.3.3)
 			bool wimmLimit   	= checkIfImmDt(meta.op_code) && (ap_uint<16>)(emeta.rqmsn - qpState.rqmsn) >= MRC_MAX_WIMM; // Table 6-15

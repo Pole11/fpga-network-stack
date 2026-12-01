@@ -57,6 +57,7 @@ using namespace hls;
 #define MRC_SACK_GEN_THRESHOLD 16384 // is making it configurable something interesting for CC?
 #define MRC_MAX_WIMM 32					// max_wimm_inflight
 #define MRC_MAX_WIMM_BITS 5
+#define MRC_MAX_MSG_SIZE 0x80000000		// largest message the port accepts (IBTA: 2^31 bytes)
 
 const uint32_t BTH_SIZE = 96;
 const uint32_t RETH_SIZE = 128;

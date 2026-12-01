@@ -29,6 +29,7 @@ void rx_req_fsm(
 	stream<retransmission>&      rx2retrans_req,
 	stream<ap_uint<16> >&        timeoutIn,        // Local ACK Timeout retry limit exceeded (transport_timer)
 #endif
+	stream<ap_uint<16> >&        wqeErrIn,         // WQE with an unsupported opcode (local_req_handler)
 	stream<reqErrEvent>&         errOut
 ) {
 #pragma HLS inline off
@@ -38,6 +39,7 @@ void rx_req_fsm(
 	static fsmStateType state = LOAD;
 	static mrcCtrlMeta<WIDTH> m;
 	static bool isTimeout = false;
+	static bool isWqeErr = false;
 
 	reqStateRsp qp;
 
@@ -49,6 +51,7 @@ void rx_req_fsm(
 			metaIn.read(m);
 			stateTable_req.write(reqStateReq(m.dest_qp(15, 0)));
 			isTimeout = false;
+			isWqeErr = false;
 			state = PROCESS;
 		}
 #ifdef RETRANS_EN
@@ -57,9 +60,18 @@ void rx_req_fsm(
 			m.dest_qp = timeoutIn.read();
 			stateTable_req.write(reqStateReq(m.dest_qp(15, 0)));
 			isTimeout = true;
+			isWqeErr = false;
 			state = PROCESS;
 		}
 #endif
+		else if (!wqeErrIn.empty())
+		{
+			m.dest_qp = wqeErrIn.read();
+			stateTable_req.write(reqStateReq(m.dest_qp(15, 0)));
+			isTimeout = false;
+			isWqeErr = true;
+			state = PROCESS;
+		}
 		break;
 
 	case PROCESS:
@@ -96,6 +108,15 @@ void rx_req_fsm(
 				error = true;
 				dirty = true;
 			}
+			else if (isWqeErr)
+			{
+				// Local Operation Error - WQE: same as RC, Requestor Class B (Table 6-11)
+				std::cout << std::hex << "[RX REQ FSM " << INSTID << "]: unsupported WQE on qp "
+				          << qpn << " -> QP error" << std::dec << std::endl;
+				errOut.write(reqErrEvent(qpn, unack, 0, REQ_ERR_LOCAL_WQE));
+				error = true;
+				dirty = true;
+			}
 			else switch (m.op_code)
 			{
 			case MRC_ACK:
@@ -114,7 +135,8 @@ void rx_req_fsm(
 					cack    = m.psn;
 					hasCack = true;
 				}
-				else if (aeth.getAckType() == AETH_NAK && aeth.getAckValue() != AETH_NAK_PSN_SEQ_ERR)
+				else if (aeth.getAckType() == AETH_NAK && aeth.getAckValue() != AETH_NAK_PSN_SEQ_ERR
+				         && aeth.getAckValue() <= AETH_NAK_INVALID_RD_REQ)
 				{
 					if (!(mrcPsnLE(unack, m.psn) && mrcPsnLE(m.psn, qp.max_psn_sent)))
 					{
@@ -133,7 +155,8 @@ void rx_req_fsm(
 				}
 				else
 				{
-					// RNR NAK, PSN Sequence Error NAK and reserved: not applicable in MRC (Table 6-11)
+					// RNR NAK, PSN Sequence Error NAK: not applicable in MRC (Table 6-11). Reserved type (0b10) or reserved NAK code
+					// (0x05-0x1F): malformed, silently dropped, the Local ACK Timeout recovers (IBTA C9-120, C9-135)
 					std::cout << "[RX REQ FSM " << INSTID << "]: RNR/PSN sequence error/reserved AETH, ignored" << std::endl;
 				}
 				break;
@@ -184,19 +207,26 @@ void rx_req_fsm(
 				}
 				else if (mrcNackRetriable(reason))
 				{
-					if (retries == MRC_REQ_MAX_RETRIES)
+					// only NACKs of unack_psn count: it is the packet that blocks progress. A NACK of a later PSN is retried for free,
+					// otherwise a burst of trims inside one window would exhaust the counter while every packet was retried once
+					bool head = npsn == unack;
+					if (head && retries == MRC_REQ_MAX_RETRIES)
 					{
 						errOut.write(reqErrEvent(qpn, npsn, reason, REQ_ERR_RETRY_EXCEEDED));
 						error = true;
+						dirty = true;
 					}
 					else
 					{
-						retries++;
+						if (head)
+						{
+							retries++;
+							dirty = true;
+						}
 #ifdef RETRANS_EN
 						rx2retrans_req.write(retransmission(qpn, npsn, true));
 #endif
 					}
-					dirty = true;
 				}
 				else
 				{

@@ -7,7 +7,8 @@ typedef enum {
 	REQ_ERR_REMOTE_NAK     = 0, // AETH NAK: Invalid Request / Remote Access / Remote Op Error
 	REQ_ERR_REMOTE_OP      = 1, // NACK UNEXP_EVENT ("Remote Operation Error")
 	REQ_ERR_RETRY_EXCEEDED = 2, // NACK retries exhausted ("Retry Counter Exceeded")
-	REQ_ERR_TIMEOUT        = 3  // Local ACK Timeout retries exhausted ("Transport Retry Counter Exceeded", Table 6-11)
+	REQ_ERR_TIMEOUT        = 3, // Local ACK Timeout retries exhausted ("Transport Retry Counter Exceeded", Table 6-11)
+	REQ_ERR_LOCAL_WQE      = 4  // WQE with an opcode MRC does not support ("Local Operation Error - WQE", Table 6-11)
 } reqErrType;
 
 struct reqErrEvent
@@ -15,7 +16,7 @@ struct reqErrEvent
 	ap_uint<16> qpn;
 	ap_uint<24> psn;   // PSN the error refers to
 	ap_uint<8>  code;  // AETH syndrome value or NACK reason
-	ap_uint<2>  type;  // reqErrType
+	ap_uint<3>  type;  // reqErrType
 	reqErrEvent() {}
 	reqErrEvent(ap_uint<16> qpn, ap_uint<24> psn, ap_uint<8> code, reqErrType t)
 		: qpn(qpn), psn(psn), code(code), type(t) {}

@@ -400,6 +400,8 @@ void mrc_transport_protocol(
 	static stream<mrcCtrlMeta<WIDTH> > 	rx_ctrl2fsm_MetaFifo("rx_ctrl2fsm_MetaFifo");
 	static stream<mrcCtrlMeta<WIDTH> > 	rx_ctrl2req_MetaFifo("rx_ctrl2req_MetaFifo");
 	static stream<reqErrEvent> 			rx_req2err_Fifo("rx_req2err_Fifo");
+	static stream<ap_uint<16> > 		tx_wqe2rxReq_err("tx_wqe2rxReq_err");
+	#pragma HLS STREAM depth=2 variable=tx_wqe2rxReq_err
 	static stream<rxUdpInfo> 			rx_udpSplit2ibh_InfoFifo("rx_udpSplit2ibh_InfoFifo");
 	#pragma HLS STREAM depth=4 variable=rx_req2err_Fifo
 	#pragma HLS STREAM depth=8 variable=rx_udpSplit2ibh_InfoFifo
@@ -515,6 +517,7 @@ void mrc_transport_protocol(
 		rx2retrans_req,
 		timer2rxReq_err,
 #endif
+		tx_wqe2rxReq_err,
 		rx_req2err_Fifo
 	);
 
@@ -634,6 +637,7 @@ void mrc_transport_protocol(
 		tx_localMemCmdFifo,
 		//tx_readReqAddr_push,
 		tx_appMetaFifo,
+		tx_wqe2rxReq_err,
         regRetransCount
 	);
 

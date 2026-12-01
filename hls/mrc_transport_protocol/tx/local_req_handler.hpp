@@ -13,6 +13,7 @@ void local_req_handler(
 	stream<memCmdInternal>&	tx_local_memCmdFifo, //TODO rename
 	//stream<mqInsertReq<ap_uint<64> > >&	tx_localReadAddrFifo,
 	stream<event>&tx_localTxMeta,
+	stream<ap_uint<16> >& wqeErrOut,	// Local Operation Error - WQE (Table 6-11)
     ap_uint<32>& regRetransCount)
 {
 #pragma HLS inline off
@@ -66,7 +67,12 @@ void local_req_handler(
 			tx2retrans_insertAddrLen.write(retransAddrLen(meta.laddr, meta.raddr, meta.len, meta.lst, meta.offs, meta.host));
 #endif
 		}
-		else // MRC only supports RDMA Write (6.2.2): READ, SEND, ... are dropped
-			std::cout << "[LOCAL REQ HANDLER " << INSTID << "]: unsupported opcode " << meta.op_code << ", dropped" << std::endl;
+		else if (checkIfWrite(meta.op_code)) // WriteIMM: not implemented on the TX path yet
+			std::cout << "[LOCAL REQ HANDLER " << INSTID << "]: WriteIMM not supported by TX yet, dropped" << std::endl;
+		else // MRC only supports RDMA Write (6.2.2): READ, SEND, ... are a Local Operation Error - WQE, Class B
+		{
+			std::cout << "[LOCAL REQ HANDLER " << INSTID << "]: unsupported opcode " << meta.op_code << " -> QP error" << std::endl;
+			wqeErrOut.write(meta.qpn);
+		}
 	}
 }
