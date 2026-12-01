@@ -62,6 +62,7 @@ using namespace hls;
 // qp_interface commands, selected by qpContext.virtual_address (like 0xDEADBEEF, 0xFEEDBEEF, 0xCAFEBEEF)
 #define QPI_MR_SET_KEY    0xBEEFC0DE	// local memory region key = r_key
 #define QPI_MR_SET_REGION 0xBEEFF00D	// local memory region base = {remote_psn, local_psn}, len = r_key
+#define QPI_LMR_SET_REGION 0xBEEF10CA	// local source buffer base = {remote_psn, local_psn}, len = r_key
 
 const uint32_t BTH_SIZE = 96;
 const uint32_t RETH_SIZE = 128;
@@ -243,6 +244,15 @@ struct txPacketInfo
 	bool isAETH;
 	bool hasHeader;
 	bool hasPayload;
+};
+
+// local_req_handler -> rx_req_fsm: a work request that is not sent (Table 6-11, Requestor Class B)
+struct wqeErr
+{
+	ap_uint<16> qpn;
+	bool        prot; // true: Local Memory Protection Error, false: Local Operation Error - WQE
+	wqeErr() {}
+	wqeErr(ap_uint<16> qpn, bool prot) : qpn(qpn), prot(prot) {}
 };
 
 struct txMeta

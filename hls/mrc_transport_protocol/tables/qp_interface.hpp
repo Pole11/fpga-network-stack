@@ -11,7 +11,8 @@ void qp_interface(
 	stream<stateTableEntry>&	stateTable2qpi_rsp,
 	stream<ifStateReq>&			qpi2stateTable_upd_req,
 	stream<ifMsnReq>&			if2msnTable_init,
-	stream<ifMrReq>&			if2mrTable_upd
+	stream<ifMrReq>&			if2mrTable_upd,
+	stream<ifMrReq>&			if2lmrTable_upd
 ) {
 #pragma HLS inline off
 #pragma HLS pipeline II=1
@@ -50,6 +51,9 @@ void qp_interface(
 			} else if (context.virtual_address == QPI_MR_SET_REGION) {
 				// local memory region: base = {remote_psn, local_psn} (48 bits), len = r_key. Enables the checks
 				if2mrTable_upd.write(ifMrReq(context.qp_num, MR_SET_REGION, (context.remote_psn, context.local_psn), context.r_key));
+			} else if (context.virtual_address == QPI_LMR_SET_REGION) {
+				// local source buffer: base = {remote_psn, local_psn} (48 bits), len = r_key. Enables the check of new Writes
+				if2lmrTable_upd.write(ifMrReq(context.qp_num, MR_SET_REGION, (context.remote_psn, context.local_psn), context.r_key));
 			} else if (context.virtual_address == 0xCAFEBEEF) {
 				// Post receive WQEs: r_key carries how many
 				qpi2stateTable_upd_req.write(ifStateReq(context.qp_num, (ap_uint<16>)(state.resp_recvs_posted + context.r_key)));
@@ -59,6 +63,7 @@ void qp_interface(
 				if2msnTable_init.write(ifMsnReq(context.qp_num, context.r_key, true)); //TODO store virtual address somewhere??
 				// new connection: forget the memory region of the previous one
 				if2mrTable_upd.write(ifMrReq(context.qp_num, MR_CLEAR));
+				if2lmrTable_upd.write(ifMrReq(context.qp_num, MR_CLEAR));
 			}
 
 			// qpi2stateTable_upd_req.write(ifStateReq(context.qp_num, context.newState, context.remote_psn, context.local_psn));

@@ -29,7 +29,8 @@ struct ifMrReq
 };
 
 // one lookup per request packet from rx_process_exh, configuration from qp_interface
-template <int INSTID = 0>
+// KIND 0: region remote Writes go to (key + bounds). KIND 1: local source buffer of the QP's Writes (bounds only, key unused)
+template <int INSTID = 0, int KIND = 0>
 void mr_table(
 	hls::stream<ap_uint<16> >& rxExh2mrTable_req,
 	hls::stream<mrEntry>&      mrTable2rxExh_rsp,
@@ -56,7 +57,7 @@ void mr_table(
 	else if (!if2mrTable_upd.empty())
 	{
 		if2mrTable_upd.read(upd);
-		std::cout << std::hex << "[MR TABLE " << INSTID << "]: qpn " << upd.qpn << " op " << upd.op
+		std::cout << std::hex << "[MR TABLE " << INSTID << "." << KIND << "]: qpn " << upd.qpn << " op " << upd.op
 		          << " base " << upd.base << " value " << upd.value << std::dec << std::endl;
 		if (upd.op == MR_CLEAR)
 		{

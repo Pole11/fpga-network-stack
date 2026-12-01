@@ -29,7 +29,7 @@ void rx_req_fsm(
 	stream<retransmission>&      rx2retrans_req,
 	stream<ap_uint<16> >&        timeoutIn,        // Local ACK Timeout retry limit exceeded (transport_timer)
 #endif
-	stream<ap_uint<16> >&        wqeErrIn,         // WQE with an unsupported opcode (local_req_handler)
+	stream<wqeErr>&              wqeErrIn,         // work request not sent: unsupported opcode or source buffer outside its region (local_req_handler)
 	stream<reqErrEvent>&         errOut
 ) {
 #pragma HLS inline off
@@ -40,6 +40,7 @@ void rx_req_fsm(
 	static mrcCtrlMeta<WIDTH> m;
 	static bool isTimeout = false;
 	static bool isWqeErr = false;
+	static bool isProtErr = false;
 
 	reqStateRsp qp;
 
@@ -66,7 +67,9 @@ void rx_req_fsm(
 #endif
 		else if (!wqeErrIn.empty())
 		{
-			m.dest_qp = wqeErrIn.read();
+			wqeErr e = wqeErrIn.read();
+			m.dest_qp = e.qpn;
+			isProtErr = e.prot;
 			stateTable_req.write(reqStateReq(m.dest_qp(15, 0)));
 			isTimeout = false;
 			isWqeErr = true;
@@ -110,10 +113,10 @@ void rx_req_fsm(
 			}
 			else if (isWqeErr)
 			{
-				// Local Operation Error - WQE: same as RC, Requestor Class B (Table 6-11)
-				std::cout << std::hex << "[RX REQ FSM " << INSTID << "]: unsupported WQE on qp "
-				          << qpn << " -> QP error" << std::dec << std::endl;
-				errOut.write(reqErrEvent(qpn, unack, 0, REQ_ERR_LOCAL_WQE));
+				// Local Operation Error - WQE or Local Memory Protection Error: same as RC, Requestor Class B (Table 6-11)
+				std::cout << std::hex << "[RX REQ FSM " << INSTID << "]: " << (isProtErr ? "local protection error" : "unsupported WQE")
+				          << " on qp " << qpn << " -> QP error" << std::dec << std::endl;
+				errOut.write(reqErrEvent(qpn, unack, 0, isProtErr ? REQ_ERR_LOCAL_PROT : REQ_ERR_LOCAL_WQE));
 				error = true;
 				dirty = true;
 			}
