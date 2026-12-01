@@ -90,7 +90,8 @@ template <int INSTID = 0>
 void transport_timer(	
     stream<rxTimerUpdate>&	rxClearTimer_req,
 	stream<ap_uint<24> >&	txSetTimer_req,
-	stream<retransmission>&	timer2retrans_req
+	stream<retransmission>&	timer2retrans_req,
+	stream<ap_uint<16> >&	timer2rxReq_err   // QPs whose Local ACK Timeout retry limit is exceeded
 ) {
 #pragma HLS PIPELINE II=1
 #pragma HLS INLINE off
@@ -177,7 +178,7 @@ void transport_timer(
             {
                 entry.time--;
             }
-            else if (!timer2retrans_req.full())
+            else if (!timer2retrans_req.full() && !timer2rxReq_err.full())
             {
                 entry.time = 0;
                 entry.active = false;
@@ -185,8 +186,12 @@ void transport_timer(
                 if (entry.retries < RETRANS_RETRY_CNT)
                 {
                     entry.retries++;
-                    //TODO shut QP down if too many retries
                     timer2retrans_req.write(retransmission(checkQP));
+                }
+                else
+                {
+                    // retry limit exceeded: same as RC (Table 6-11), rx_req_fsm moves the QP to ERROR
+                    timer2rxReq_err.write(checkQP);
                 }
             }
         }

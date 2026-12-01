@@ -6,7 +6,8 @@
 typedef enum {
 	REQ_ERR_REMOTE_NAK     = 0, // AETH NAK: Invalid Request / Remote Access / Remote Op Error
 	REQ_ERR_REMOTE_OP      = 1, // NACK UNEXP_EVENT ("Remote Operation Error")
-	REQ_ERR_RETRY_EXCEEDED = 2  // NACK retries exhausted ("Retry Counter Exceeded")
+	REQ_ERR_RETRY_EXCEEDED = 2, // NACK retries exhausted ("Retry Counter Exceeded")
+	REQ_ERR_TIMEOUT        = 3  // Local ACK Timeout retries exhausted ("Transport Retry Counter Exceeded", Table 6-11)
 } reqErrType;
 
 struct reqErrEvent

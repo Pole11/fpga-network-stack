@@ -360,6 +360,7 @@ void mrc_transport_protocol(
     static stream<retransRdInit> retrans2rx_init("retrans2rx_init");
 	static stream<retransmission> rx2retrans_req("rx2retrans_req");
 	static stream<retransmission> timer2retrans_req("timer2retrans_req");
+	static stream<ap_uint<16> > timer2rxReq_err("timer2rxReq_err");
 	static stream<retransMeta> tx2retrans_insertMeta("tx2retrans_insertMeta");
 	static stream<retransAddrLen> tx2retrans_insertAddrLen("tx2retrans_insertAddrLen");
 	static stream<retransEntry>	tx2retrans_insertRequest("tx2retrans_insertRequest");
@@ -370,6 +371,7 @@ void mrc_transport_protocol(
     #pragma HLS STREAM depth=16 variable=retrans2rx_init
 	#pragma HLS STREAM depth=2 variable=rx2retrans_req
 	#pragma HLS STREAM depth=2 variable=timer2retrans_req
+	#pragma HLS STREAM depth=2 variable=timer2rxReq_err
 	#pragma HLS STREAM depth=2 variable=tx2retrans_insertMeta
 	#pragma HLS STREAM depth=8 variable=tx2retrans_insertAddrLen
 	#pragma HLS STREAM depth=2 variable=tx2retrans_insertRequest
@@ -511,6 +513,7 @@ void mrc_transport_protocol(
 		rxClearTimer_req,
 		rx2retrans_upd,
 		rx2retrans_req,
+		timer2rxReq_err,
 #endif
 		rx_req2err_Fifo
 	);
@@ -754,7 +757,8 @@ void mrc_transport_protocol(
 	transport_timer<INSTID>(
 		rxClearTimer_req,
 		txSetTimer_req,
-		timer2retrans_req
+		timer2retrans_req,
+		timer2rxReq_err
 	);
 
 	retransmitter<INSTID>(	

@@ -218,7 +218,7 @@ void rx_ibh_fsm(
 				meta.ackReq  = (meta.ar && mrcPsnLE(meta.psn, meta.cack)) || arDone;
 				// Reliability SACK (7.5.2)
 				meta.sackReq = meta.ar || meta.rtx || udpInfo.ecn || arDone
-				               || qpState.sackTriggerCnt > MRC_SACK_GEN_THRESHOLD;
+				               || qpState.sackTriggerCnt > MRC_SACK_GEN_THRESHOLD /*|| n != 0*/;
 
 				if ((ap_int<24>)(qpState.lowestUnsackedPsn - meta.cack) < 0)
 					qpState.lowestUnsackedPsn = meta.cack;

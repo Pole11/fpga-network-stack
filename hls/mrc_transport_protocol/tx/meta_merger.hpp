@@ -61,8 +61,7 @@ void meta_merger(
 
 		if (ev.validPsn) //retransmit
 		{
-			tx_ibhMetaFifo.write(ibhMeta(ev.op_code, key, ev.qpn, ev.psn, ev.validPsn));
-		}
+			tx_ibhMetaFifo.write(ibhMeta(ev.op_code, key, ev.qpn, ev.psn, true, true, true, false));		}
 		else //local
 		{
 			tx_ibhMetaFifo.write(ibhMeta(ev.op_code, key, ev.qpn, numPkg));

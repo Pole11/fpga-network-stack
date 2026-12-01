@@ -54,7 +54,7 @@ using namespace hls;
 
 #define MRC_MPR 128
 #define MRC_MPR_BITS 7
-#define MRC_SACK_GEN_THRESHOLD 16384
+#define MRC_SACK_GEN_THRESHOLD 16384 // is making it configurable something interesting for CC?
 #define MRC_MAX_WIMM 32					// max_wimm_inflight
 #define MRC_MAX_WIMM_BITS 5
 

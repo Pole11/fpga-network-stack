@@ -45,7 +45,7 @@ void generate_ibh(
 			header.setPsn(meta.psn);
 			header.setDstQP(dstQp); //TODO ist meta.dest_qp required??
 			header.setRtx(meta.rtx);
-			header.setAckReq(false); // header is static and clear() keeps the bits: a = 1 of the last request would leak into ACKs and SACKs
+			header.setAckReq(meta.ar); // was false. ACK and SACK metas have ar = false, so nothing leaks into them			
 			if (meta.validPSN)
 			{
 				tx_ibhHeaderFifo.write(header);
@@ -70,7 +70,10 @@ void generate_ibh(
 			else
 			{
 				header.setPsn(qpState.req_next_psn);
-				header.setAckReq(true);
+				header.setAckReq(true); // always set AR bit = 1
+				// probably it is better to set it only on packets that end a message
+				//header.setAckReq(meta.op_code == MRC_RDMA_WRITE_LAST     || meta.op_code == MRC_RDMA_WRITE_ONLY ||
+                //				 meta.op_code == MRC_RDMA_WRITE_LAST_IMM || meta.op_code == MRC_RDMA_WRITE_ONLY_IMM);
 				//Update PSN
 				ap_uint<24> nextPsn = qpState.req_next_psn + meta.numPkg;
 				txIbh2stateTable_upd_req.write(txStateReq(meta.dest_qp, nextPsn));

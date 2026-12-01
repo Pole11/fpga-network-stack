@@ -27,6 +27,7 @@ void rx_req_fsm(
 	stream<rxTimerUpdate>&       rxClearTimer_req,
 	stream<retransUpdate>&       rx2retrans_upd,
 	stream<retransmission>&      rx2retrans_req,
+	stream<ap_uint<16> >&        timeoutIn,        // Local ACK Timeout retry limit exceeded (transport_timer)
 #endif
 	stream<reqErrEvent>&         errOut
 ) {
@@ -36,6 +37,7 @@ void rx_req_fsm(
 	enum fsmStateType {LOAD, PROCESS};
 	static fsmStateType state = LOAD;
 	static mrcCtrlMeta<WIDTH> m;
+	static bool isTimeout = false;
 
 	reqStateRsp qp;
 
@@ -46,8 +48,18 @@ void rx_req_fsm(
 		{
 			metaIn.read(m);
 			stateTable_req.write(reqStateReq(m.dest_qp(15, 0)));
+			isTimeout = false;
 			state = PROCESS;
 		}
+#ifdef RETRANS_EN
+		else if (!timeoutIn.empty())
+		{
+			m.dest_qp = timeoutIn.read();
+			stateTable_req.write(reqStateReq(m.dest_qp(15, 0)));
+			isTimeout = true;
+			state = PROCESS;
+		}
+#endif
 		break;
 
 	case PROCESS:
@@ -74,8 +86,17 @@ void rx_req_fsm(
 			ap_uint<24> cack     = 0;
 
   			// TODO (all opcodes) validate: spdcid == dest_qp[15:0] (SACK/NACK)
-			
-			switch (m.op_code)
+
+			if (isTimeout)
+			{
+				// Local ACK Timeout, retry limit exceeded: same as RC, Requestor Class B (Table 6-11)
+				std::cout << std::hex << "[RX REQ FSM " << INSTID << "]: local ACK timeout retries exceeded on qp "
+				          << qpn << " -> QP error" << std::dec << std::endl;
+				errOut.write(reqErrEvent(qpn, unack, 0, REQ_ERR_TIMEOUT));
+				error = true;
+				dirty = true;
+			}
+			else switch (m.op_code)
 			{
 			case MRC_ACK:
 			{
@@ -93,19 +114,27 @@ void rx_req_fsm(
 					cack    = m.psn;
 					hasCack = true;
 				}
-				else if (aeth.getAckType() == AETH_NAK)
+				else if (aeth.getAckType() == AETH_NAK && aeth.getAckValue() != AETH_NAK_PSN_SEQ_ERR)
 				{
-					// Class B (Table 6-12): no retransmission, the QP goes to ERROR
-					std::cout << std::hex << "[RX REQ FSM " << INSTID << "]: NAK code " << aeth.getAckValue()
-					          << " on qp " << m.dest_qp << " -> QP error" << std::dec << std::endl;
-					errOut.write(reqErrEvent(qpn, m.psn, aeth.getAckValue(), REQ_ERR_REMOTE_NAK));
-					error = true;
-					dirty = true;
+					if (!(mrcPsnLE(unack, m.psn) && mrcPsnLE(m.psn, qp.max_psn_sent)))
+					{
+						// Ghost Acknowledge, same as RC (Table 6-11): the NAKed PSN is not outstanding, silently dropped
+						std::cout << "[RX REQ FSM " << INSTID << "]: NAK psn not outstanding, ignored" << std::endl;
+					}
+					else
+					{
+						// Class B (Tables 6-11, 6-12): no retransmission, the QP goes to ERROR
+						std::cout << std::hex << "[RX REQ FSM " << INSTID << "]: NAK code " << aeth.getAckValue()
+						          << " on qp " << m.dest_qp << " -> QP error" << std::dec << std::endl;
+						errOut.write(reqErrEvent(qpn, m.psn, aeth.getAckValue(), REQ_ERR_REMOTE_NAK));
+						error = true;
+						dirty = true;
+					}
 				}
 				else
 				{
-					// RNR NAK and reserved: not applicable in MRC (Table 6-11)
-					std::cout << "[RX REQ FSM " << INSTID << "]: RNR/reserved AETH type, ignored" << std::endl;
+					// RNR NAK, PSN Sequence Error NAK and reserved: not applicable in MRC (Table 6-11)
+					std::cout << "[RX REQ FSM " << INSTID << "]: RNR/PSN sequence error/reserved AETH, ignored" << std::endl;
 				}
 				break;
 			}
