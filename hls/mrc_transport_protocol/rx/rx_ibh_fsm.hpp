@@ -206,9 +206,14 @@ void rx_ibh_fsm(
 				ap_uint<MRC_MPR_BITS + 1> n = 0;
 				meta.msnInc = 0;
 				meta.immInc = 0;
+				ap_uint<16> recvsAvail = qpState.recvsPosted - qpState.recvsUsed;
+				ap_uint<24> nakPsn     = meta.psn;
 				for (int i = 0; i < MRC_MPR; i++)
 				{
 				#pragma HLS unroll
+					// the first released WriteIMM with no receive WQE left is the one that fails (Table 6-15)
+					if (mask[i] && qpState.immmap[i] && meta.immInc == recvsAvail)
+						nakPsn = qpState.epsn + i;
 					n           	+= mask[i];
 					meta.msnInc 	+= (mask[i] & qpState.lastmap[i]);
 					meta.immInc 	+= (mask[i] & qpState.immmap[i]);
@@ -240,13 +245,12 @@ void rx_ibh_fsm(
 
 				// each WriteIMM completed consumes a posted receive WQE. Without one: NAK Remote Operational Error, QP to ERROR,
 				// packet dropped and none of its completions released (6.3.3, Table 6-15)
-				ap_uint<16> recvsAvail = qpState.recvsPosted - qpState.recvsUsed;
 				noRecv = meta.immInc > recvsAvail;
 				if (noRecv) // no WQE to consume
 				{
 					std::cout << std::hex << "[RX IBH FSM " << INSTID << "]: " << meta.immInc << " WriteIMM completion(s) and " << recvsAvail
 					          << " receive WQE(s), NAK remote operational error" << std::dec << std::endl;
-					ibhEventFifo.write(ackEvent(meta.dest_qp, meta.psn, true, AETH_NAK_REMOTE_OP_ERR));
+					ibhEventFifo.write(ackEvent(meta.dest_qp, nakPsn, true, AETH_NAK_REMOTE_OP_ERR));
 					ibhDropFifo.write(true);
 					ibhDropMetaFifo.write(fwdPolicy(true, false));
 					meta.ackReq = false;
