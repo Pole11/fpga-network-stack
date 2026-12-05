@@ -203,7 +203,8 @@ void state_table(	hls::stream<rxStateReq>& rxIbh2stateTable_upd_req,
 					hls::stream<rxStateRsp>& stateTable2rxIbh_rsp,
 					hls::stream<reqStateRsp>& stateTable2rxCtrl_rsp,
 					hls::stream<stateTableEntry>& stateTable2txIbh_rsp,
-					hls::stream<stateTableEntry>& stateTable2qpi_rsp);
+					hls::stream<stateTableEntry>& stateTable2qpi_rsp,
+					hls::stream<qpStateEvent>& stateTable2evt);
 
 
 template <int INSTID = 0>
@@ -215,7 +216,8 @@ void state_table(
 	hls::stream<rxStateRsp>& stateTable2rxIbh_rsp,
 	hls::stream<reqStateRsp>& stateTable2rxCtrl_rsp,
 	hls::stream<stateTableEntry>& stateTable2txIbh_rsp,
-	hls::stream<stateTableEntry>& stateTable2qpi_rsp
+	hls::stream<stateTableEntry>& stateTable2qpi_rsp,
+	hls::stream<qpStateEvent>& stateTable2evt // QP entered ERROR / full setup: flush its work requests (local_req_handler, retransmitter)
 	//hls::stream<ap_uint<16> >& stateTable2rxIbh_inv // invalidate cache line
 ) {
 #pragma HLS PIPELINE II=1
@@ -261,7 +263,11 @@ void state_table(
 				state_table[rxRequest.qpn].resp_rqmsn               = rxRequest.rqmsn;
 				state_table[rxRequest.qpn].resp_recvs_used          = rxRequest.recvsUsed; // plain write: rx_ibh_fsm is the only writer
   				if (rxRequest.error)
+  				{
+  					if (state_table[rxRequest.qpn].state != ERROR)
+  						stateTable2evt.write(qpStateEvent(rxRequest.qpn, true));
   					state_table[rxRequest.qpn].state                = ERROR; // incoming packets are dropped from now on
+  				}
 			}
 		}
 		else if (!rxRequest.write)   
@@ -299,7 +305,11 @@ void state_table(
 			state_table[ctrlRequest.qpn].req_old_unack = ctrlRequest.unack_psn;
 			state_table[ctrlRequest.qpn].req_retries   = ctrlRequest.retries;
 			if (ctrlRequest.error)
+			{
+				if (state_table[ctrlRequest.qpn].state != ERROR)
+					stateTable2evt.write(qpStateEvent(ctrlRequest.qpn, true));
 				state_table[ctrlRequest.qpn].state     = ERROR; // 7.4.2, 7.5.3, Table 7-3: incoming packets are dropped from now on
+			}
 		}
 		else if (!ctrlRequest.write)
 		{
@@ -351,6 +361,7 @@ void state_table(
 				state_table[ifRequest.qpn].resp_recvs_used   = 0;
 				//stateTable2rxIbh_inv.write(ifRequest.qpn);
 				state_table[ifRequest.qpn].state = READY_SEND; // Coyote always sends new_state = 0: a full setup is the move to RTS
+				stateTable2evt.write(qpStateEvent(ifRequest.qpn, false)); // what is left of the old connection is flushed
 			} else {
 				state_table[ifRequest.qpn].req_next_psn = ifRequest.remote_psn;
 				state_table[ifRequest.qpn].req_old_unack = ifRequest.remote_psn;

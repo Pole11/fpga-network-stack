@@ -366,6 +366,8 @@ void mrc_transport_protocol(
 	static stream<retransAddrLen> tx2retrans_insertAddrLen("tx2retrans_insertAddrLen");
 	static stream<retransEntry>	tx2retrans_insertRequest("tx2retrans_insertRequest");
 	static stream<retransEvent> retransmitter2exh_eventFifo("retransmitter2exh_eventFifo");
+	static stream<qpStateEvent> lrh2retrans_evt("lrh2retrans_evt");
+	#pragma HLS STREAM depth=4 variable=lrh2retrans_evt
 	#pragma HLS STREAM depth=2 variable=rxClearTimer_req
 	#pragma HLS STREAM depth=2 variable=txSetTimer_req
 	#pragma HLS STREAM depth=2 variable=rx2retrans_upd
@@ -428,6 +430,10 @@ void mrc_transport_protocol(
 	static stream<mrcCtrlMeta<WIDTH> > 	rx_ctrl2req_MetaFifo("rx_ctrl2req_MetaFifo");
 	static stream<reqErrEvent> 			rx_req2err_Fifo("rx_req2err_Fifo");
 	static stream<wqeErr> 				tx_wqe2rxReq_err("tx_wqe2rxReq_err");
+	static stream<qpStateEvent>			stateTable2lrh_evt("stateTable2lrh_evt");	// QP entered ERROR / full setup
+	static stream<retransRdInit>		lrh2cpl_err("lrh2cpl_err");					// work requests completed in error, not sent
+	#pragma HLS STREAM depth=4 variable=stateTable2lrh_evt
+	#pragma HLS STREAM depth=4 variable=lrh2cpl_err
 	#pragma HLS STREAM depth=2 variable=tx_wqe2rxReq_err
 	static stream<rxUdpInfo> 			rx_udpSplit2ibh_InfoFifo("rx_udpSplit2ibh_InfoFifo");
 	#pragma HLS STREAM depth=4 variable=rx_req2err_Fifo
@@ -552,6 +558,7 @@ void mrc_transport_protocol(
 #ifdef RETRANS_EN
 		retrans2rx_init,
 #endif
+		lrh2cpl_err,
 		rx_req2err_Fifo,
 		m_axis_rx_ack_meta
 	);
@@ -669,6 +676,11 @@ void mrc_transport_protocol(
 		tx_wqe2rxReq_err,
 		txLocal2lmrTable_req,
 		lmrTable2txLocal_rsp,
+		stateTable2lrh_evt,
+#ifdef RETRANS_EN
+		lrh2retrans_evt,
+#endif
+		lrh2cpl_err,
         regRetransCount
 	);
 
@@ -751,7 +763,8 @@ void mrc_transport_protocol(
  	                    stateTable2rxIbh_rsp,
 	                    stateTable2rxCtrl_rsp,
  	                    stateTable2txIbh_rsp,
- 	                    stateTable2qpi_rsp
+ 	                    stateTable2qpi_rsp,
+	                    stateTable2lrh_evt
 	                   // stateTable2rxIbh_inv
 					);
 
@@ -802,7 +815,8 @@ void mrc_transport_protocol(
 		rx2retrans_req,
 		timer2retrans_req,
 		tx2retrans_insertRequest,
-		retransmitter2exh_eventFifo
+		retransmitter2exh_eventFifo,
+		lrh2retrans_evt
 	);
 #endif
 

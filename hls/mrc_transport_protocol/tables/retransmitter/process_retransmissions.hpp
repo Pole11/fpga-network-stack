@@ -44,7 +44,8 @@ void process_retransmissions(
 	stream<retransMetaEntry>&		metaRspFifo,
 	stream<ap_uint<16> >&			freeListFifo,
 	stream<ap_uint<16> >&			releaseFifo,
-	stream<retransEvent>&			retrans2event
+	stream<retransEvent>&			retrans2event,
+	stream<qpStateEvent>&			state2retrans_evt  // QP entered ERROR (flush) or was set up again (state_table)
 ) {
 #pragma HLS PIPELINE II=1
 #pragma HLS INLINE off
@@ -57,11 +58,27 @@ void process_retransmissions(
 	static retransmission retrans;
 	static retransMetaEntry meta; //TODO register needed??
 	static retransPointerEntry ptrMeta;
+	// QPs in ERROR: an entry inserted after the flush (its work request was already past local_req_handler) completes in error at once.
+	// Cleared by a full setup of the QP
+	static ap_uint<1> qpFlushed[MAX_QPS];
+	qpStateEvent ev;
 
 	switch (rt_state)
 	{
 	case MAIN:
-		if (!rx2retrans_upd.empty())
+		if (!state2retrans_evt.empty())
+		{
+			// ERROR (Table 6-11, 10.7): every outstanding work request completes in error ("flushed in error").
+			// Full setup: whatever is still in the list belongs to the old connection, it is flushed too
+			state2retrans_evt.read(ev);
+			qpFlushed[ev.qpn % MAX_QPS] = ev.error;
+			update = retransUpdate(ev.qpn);
+			pointerReqFifo.write(pointerReq(ev.qpn, true));
+			rt_state = UPDATE_0;
+			std::cout << std::hex << "[PROCESS RETRANSMISSION " << INSTID << "]: qp " << ev.qpn
+			          << (ev.error ? " in ERROR" : " set up again") << ", flushing its entries" << std::dec << std::endl;
+		}
+		else if (!rx2retrans_upd.empty())
 		{
 			rx2retrans_upd.read(update);
 			pointerReqFifo.write(pointerReq(update.qpn, true)); // enquire whether we have previous req for this qpn
@@ -87,9 +104,20 @@ void process_retransmissions(
 		{
 			newMetaIdx = freeListFifo.read();					// check whether we still have place to insert into `retrans meta table`
 			tx2retrans_insertRequest.read(insert);
-			pointerReqFifo.write(pointerReq(insert.qpn, true));	// enquire whether we have previous req for this qpn
-			rt_state = INSERT_0;
-			std::cout << "[PROCESS RETRANSMISSION " << INSTID << "]: inserting new meta, psn " << std::hex << insert.psn << ", occupying pointer " << newMetaIdx << std::endl;
+			if (qpFlushed[insert.qpn % MAX_QPS])
+			{
+				// the QP went to ERROR while this work request was on its way: complete it in error, never keep it
+				retrans2rx_init.write(retransRdInit(insert.qpn, insert.psn, insert.localAddr, insert.lst, insert.host, 1));
+				releaseFifo.write(newMetaIdx);
+				std::cout << std::hex << "[PROCESS RETRANSMISSION " << INSTID << "]: qp " << insert.qpn << " in ERROR, psn "
+				          << insert.psn << " flushed" << std::dec << std::endl;
+			}
+			else
+			{
+				pointerReqFifo.write(pointerReq(insert.qpn, true));	// enquire whether we have previous req for this qpn
+				rt_state = INSERT_0;
+				std::cout << "[PROCESS RETRANSMISSION " << INSTID << "]: inserting new meta, psn " << std::hex << insert.psn << ", occupying pointer " << newMetaIdx << std::endl;
+			}
 		}
 		break;
 	case INSERT_0:
@@ -156,11 +184,11 @@ void process_retransmissions(
 		}
 		break;
 	case UPDATE_2:
-		// Release every entry with psn <= cack_psn, reporting each one (posted order) as a completion
-		if (meta.valid && mrcPsnLE(meta.psn, update.latest_acked_req))
+		// Release every entry with psn <= cack_psn (every entry when flushing), reporting each one (posted order) as a completion
+		if (meta.valid && (update.flush || mrcPsnLE(meta.psn, update.latest_acked_req)))
 		{
-			retrans2rx_init.write(retransRdInit(update.qpn, meta.psn, meta.localAddr, meta.lst, meta.host));
-			std::cout << std::hex << "[PROCESS RETRANSMISSION " << INSTID << "]: released psn " << meta.psn
+			retrans2rx_init.write(retransRdInit(update.qpn, meta.psn, meta.localAddr, meta.lst, meta.host, update.flush));
+			std::cout << std::hex << "[PROCESS RETRANSMISSION " << INSTID << "]: " << (update.flush ? "flushed" : "released") << " psn " << meta.psn
 			          << " (cack " << update.latest_acked_req << "), last " << meta.lst << std::dec << std::endl;
 
 			releaseFifo.write(curr);

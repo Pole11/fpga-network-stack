@@ -39,12 +39,16 @@ struct retransUpdate
 	ap_uint<16> qpn;
 	ap_uint<24> latest_acked_req; // cack_psn: release every entry with psn <= this
     mrcOpCode op_code;
-	retransUpdate() {}
+	bool flush;                   // release every entry whatever its psn, completing it in error
+	retransUpdate() : flush(false) {}
 	retransUpdate(ap_uint<16> qpn, ap_uint<24> psn, mrcOpCode op_code)
-		:qpn(qpn), latest_acked_req(psn), op_code(op_code) {}
+		:qpn(qpn), latest_acked_req(psn), op_code(op_code), flush(false) {}
+	retransUpdate(ap_uint<16> qpn)
+		:qpn(qpn), latest_acked_req(0), op_code(MRC_ACK), flush(true) {}
 };
 
-// retransmitter -> rx_ack_cpl: one entry released by a transport ACK, in posted order
+// retransmitter -> rx_ack_cpl: one entry released by a transport ACK, in posted order, or flushed in error.
+// local_req_handler -> rx_ack_cpl: one work request completed in error without being sent
 struct retransRdInit
 {
 	ap_uint<16> qpn;
@@ -52,9 +56,11 @@ struct retransRdInit
 	ap_uint<64> laddr;
 	ap_uint<1>  lst;
 	ap_uint<1>  host;
+	ap_uint<1>  err;  // completed in error
+	ap_uint<1>  rd;   // a READ work request (only from local_req_handler: MRC never sends one)
 	retransRdInit() {}
-	retransRdInit(ap_uint<16> qpn, ap_uint<24> psn, ap_uint<64> laddr, ap_uint<1> lst, ap_uint<1> host)
-		:qpn(qpn), psn(psn), laddr(laddr), lst(lst), host(host) {}
+	retransRdInit(ap_uint<16> qpn, ap_uint<24> psn, ap_uint<64> laddr, ap_uint<1> lst, ap_uint<1> host, ap_uint<1> err = 0, ap_uint<1> rd = 0)
+		:qpn(qpn), psn(psn), laddr(laddr), lst(lst), host(host), err(err), rd(rd) {}
 };
 
 struct retransmission

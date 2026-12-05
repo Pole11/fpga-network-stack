@@ -26,11 +26,15 @@ struct reqErrEvent
 // completions for the host
 // every retransmitter entry released by a transport ACK becomes one ackMeta, in posted order, carrying that packet's lst: the same stream the host received before, now driven by cumulative ACKs 
 // kept in its own process so a slow host interface never stalls rx_req_fsm
+// Completions in error (ackMeta.err): when a QP enters ERROR every outstanding entry is flushed by the retransmitter, and every work
+// request posted afterwards is completed by local_req_handler without being sent, as is the one that caused a local error.
+// They count as completions (the host is never left waiting, rdma_flow frees their slots): err tells them apart
 template <int INSTID = 0>
 void rx_ack_cpl(
 #ifdef RETRANS_EN
 	stream<retransRdInit>& retrans2rx_init,
 #endif
+	stream<retransRdInit>& lrhErrIn,
 	stream<reqErrEvent>&   errIn,
 	stream<ackMeta>&       m_axis_rx_ack_meta
 ) {
@@ -38,22 +42,36 @@ void rx_ack_cpl(
 #pragma HLS pipeline II=1
 
 	bool done = false;
+	bool have = false;
+	bool isRead = false;
+	retransRdInit init;
 
 #ifdef RETRANS_EN
 	if (!retrans2rx_init.empty())
 	{
-		retransRdInit init;
-		retrans2rx_init.read(init);
+		retrans2rx_init.read(init);   // released by a transport ACK, or flushed in error (init.err)
+		have = true;
+	}
+	else
+#endif
+	if (!lrhErrIn.empty())
+	{
+		lrhErrIn.read(init);          // not sent: completed in error by local_req_handler
+		isRead = init.rd;
+		have = true;
+	}
 
+	if (have)
+	{
 		ap_uint<4> dst  = init.host ? (ap_uint<4>) init.laddr(51, 48) : (ap_uint<4>) 0;
 		ap_uint<2> strm = init.host ? (ap_uint<2>) init.laddr(53, 52) : (ap_uint<2>) 0;
-		m_axis_rx_ack_meta.write(ackMeta(MRC_ACK, init.qpn, init.host, dst, strm, init.lst));
+		m_axis_rx_ack_meta.write(ackMeta(isRead ? MRC_READ_CPL : MRC_ACK, init.qpn, init.host, dst, strm, init.lst, init.err));
 
 		std::cout << std::hex << "[RX ACK CPL " << INSTID << "]: completion qp " << init.qpn
-		          << " psn " << init.psn << " lst " << init.lst << std::dec << std::endl;
+		          << " psn " << init.psn << " lst " << init.lst << (isRead ? " READ" : "")
+		          << (init.err ? " in error" : "") << std::dec << std::endl;
 		done = true;
 	}
-#endif
 
 	if (!done && !errIn.empty())
 	{
@@ -61,7 +79,6 @@ void rx_ack_cpl(
 		errIn.read(err);
 		std::cout << std::hex << "[RX ACK CPL " << INSTID << "]: QP " << err.qpn << " in ERROR, type "
 		          << err.type << " code " << err.code << " psn " << err.psn << std::dec << std::endl;
-		// TODO error completion to the host: needs a status field in ackMeta (top-level interface)
-		// TODO flush outstanding WRs of this QP with "flushed in error" status
+		// the reason is only logged: the work requests themselves complete in error through the retransmitter and local_req_handler
 	}
 }

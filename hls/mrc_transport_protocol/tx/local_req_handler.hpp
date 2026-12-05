@@ -17,6 +17,11 @@ void local_req_handler(
 	stream<wqeErr>& wqeErrOut,	// work request not sent: Local Operation Error - WQE / Local Memory Protection Error (Table 6-11)
 	stream<ap_uint<16> >& lmrReqOut,	// local source buffer lookup, one per new Write work request
 	stream<mrEntry>& lmrRspIn,
+	stream<qpStateEvent>& stateEvtIn,	// QP entered ERROR / full setup (state_table)
+#ifdef RETRANS_EN
+	stream<qpStateEvent>& retransEvtOut,	// forwarded to the retransmitter once applied here
+#endif
+	stream<retransRdInit>& cplErrOut,	// work requests completed in error without being sent (rx_ack_cpl)
     ap_uint<32>& regRetransCount)
 {
 #pragma HLS inline off
@@ -30,6 +35,10 @@ void local_req_handler(
 	retransEvent rev;
     static ap_uint<32> retransCount = 0;
 	static bool checking = false; // waiting for the local region of meta.qpn
+	// QPs in ERROR: their new work requests are not sent, they complete in error at once ("flushed in error", 10.7.2).
+	// Set by a local error here or by state_table, cleared by a full setup of the QP
+	static ap_uint<1> qpErr[MAX_QPS];
+	qpStateEvent sev;
 
 	//switch (lrh_state)
 	//{
@@ -56,9 +65,21 @@ void local_req_handler(
 				std::cout << std::hex << "[LOCAL REQ HANDLER " << INSTID << "]: local buffer " << start << " + " << meta.len
 				          << " outside the region of qp " << meta.qpn << " -> QP error" << std::dec << std::endl;
 				wqeErrOut.write(wqeErr(meta.qpn, true));
+				cplErrOut.write(retransRdInit(meta.qpn, 0, meta.laddr, meta.lst, meta.host, 1, 0));
+				qpErr[meta.qpn % MAX_QPS] = 1; // the rest of this work request and the next ones are flushed
 			}
 			checking = false;
 		}
+	}
+	else if (!stateEvtIn.empty())
+	{
+		stateEvtIn.read(sev);
+		qpErr[sev.qpn % MAX_QPS] = sev.error;
+#ifdef RETRANS_EN
+		retransEvtOut.write(sev); // after this point no new work request of a QP in ERROR reaches the retransmitter
+#endif
+		std::cout << std::hex << "[LOCAL REQ HANDLER " << INSTID << "]: qp " << sev.qpn << (sev.error ? " in ERROR" : " set up again")
+		          << std::dec << std::endl;
 	}
 #ifdef RETRANS_EN
 	else if (!retransEventFifo.empty())
@@ -85,7 +106,15 @@ void local_req_handler(
 		std::cout << std::dec << "[LOCAL REQ HANDLER " << INSTID << "]: opcode: " << meta.op_code << 
 			", transmission: length: " << std::dec << meta.len << ", local addr: " << std::hex << meta.laddr << ", remote addres: " << meta.raddr << ", last: " << meta.lst << std::endl;
 
-		if(meta.op_code == MRC_RDMA_WRITE_MIDDLE || meta.op_code == MRC_RDMA_WRITE_FIRST ||
+		bool isRead = (meta.op_code & 0x1F) == 0x0C; // RC_RDMA_READ_REQUEST
+		if (qpErr[meta.qpn % MAX_QPS])
+		{
+			// QP in ERROR: not sent, completed in error ("flushed in error")
+			std::cout << std::hex << "[LOCAL REQ HANDLER " << INSTID << "]: qp " << meta.qpn << " in ERROR, work request flushed"
+			          << std::dec << std::endl;
+			cplErrOut.write(retransRdInit(meta.qpn, 0, meta.laddr, meta.lst, meta.host, 1, isRead));
+		}
+		else if(meta.op_code == MRC_RDMA_WRITE_MIDDLE || meta.op_code == MRC_RDMA_WRITE_FIRST ||
 			meta.op_code == MRC_RDMA_WRITE_LAST || meta.op_code == MRC_RDMA_WRITE_ONLY)
 		{
 			// sent once the local source buffer is checked
@@ -98,6 +127,8 @@ void local_req_handler(
 		{
 			std::cout << "[LOCAL REQ HANDLER " << INSTID << "]: unsupported opcode " << meta.op_code << " -> QP error" << std::endl;
 			wqeErrOut.write(wqeErr(meta.qpn, false));
+			cplErrOut.write(retransRdInit(meta.qpn, 0, meta.laddr, meta.lst, meta.host, 1, isRead));
+			qpErr[meta.qpn % MAX_QPS] = 1;
 		}
 	}
 }

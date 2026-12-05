@@ -124,6 +124,7 @@ typedef enum {
 	MRC_SACK                     = 0xDC,
 	MRC_NACK                     = 0xDD,
 	MRC_PROBE_REQ                = 0xDE, 
+	MRC_READ_CPL                 = 0xD0, // never on the wire: ackMeta opcode of a flushed READ, its low 5 bits are RC_RDMA_READ_RESP_ONLY
 } mrcOpCode;
 
 bool checkIfResponse(mrcOpCode code);
@@ -282,10 +283,20 @@ struct ackMeta
     ap_uint<4> dst;
     ap_uint<2> strm;
     ap_uint<1> lst;
+    ap_uint<1> err;  // completed in error: the work request failed or was flushed because its QP is in ERROR (bit 56, ack_t.rsrvd[0])
 
 	ackMeta() {}
-	ackMeta(mrcOpCode op_code, ap_uint<16> qpn, ap_uint<1> host, ap_uint<4> dst, ap_uint<2> strm, ap_uint<1> lst)
-		: op_code(op_code), qpn(qpn), host(host), dst(dst), strm(strm),  lst(lst) {}
+	ackMeta(mrcOpCode op_code, ap_uint<16> qpn, ap_uint<1> host, ap_uint<4> dst, ap_uint<2> strm, ap_uint<1> lst, ap_uint<1> err = 0)
+		: op_code(op_code), qpn(qpn), host(host), dst(dst), strm(strm),  lst(lst), err(err) {}
+};
+
+/* QP state event, state_table -> retransmitter and local_req_handler */
+struct qpStateEvent
+{
+	ap_uint<16> qpn;
+	bool        error; // true: the QP entered ERROR, flush it. false: full setup (reset), start again
+	qpStateEvent() {}
+	qpStateEvent(ap_uint<16> qpn, bool error) : qpn(qpn), error(error) {}
 };
 
 /* WriteIMM completion (6.3.2): MRC only, kept out of ackMeta so that ackMeta stays identical to ib_transport_protocol */
