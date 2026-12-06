@@ -68,6 +68,7 @@ typedef enum {
 } mrcEpOp;
 
 const ap_uint<4>  MRC_CC_TYPE_DEFAULT = 0x0; // CC_STATE layout of Table 7-12
+const ap_uint<4>  MRC_CC_TYPE_TS      = 0x2; // NETH: only tx_timestamp (Table 7-17)
 const ap_uint<4>  MRC_FTYPE_TS        = 0x1; // ftype when tx_timestamp is carried
 const ap_uint<24> MRC_EV_PROBE_DQP    = 0x2; // BTH.dqp of EV probes (Table 7-6)
 // Requestor NACK retry limit (Table 7-3: "If max retries reached, QP enters Error state").
@@ -204,6 +205,14 @@ public:
 	ap_uint<4>  getCcType()      { return mrcGet8(header, 16)(7, 4); }
 	ap_uint<4>  getCcFlags()     { return mrcGet8(header, 16)(3, 0); }
 	ap_uint<16> getTxTimestamp() { return mrcGet16(header, 18); }
+
+	// reserved fields are left at 0: call setRawHeader(0) first
+	void setNackReason(ap_uint<8> r)               { mrcSet8(header, 2, r); }
+	void setEntropy(ap_uint<32> e)                 { mrcSet32(header, 4, e); }
+	void setPdcids(ap_uint<16> sp, ap_uint<16> dp) { mrcSet16(header, 8, sp); mrcSet16(header, 10, dp); }
+	void setNackPsn(ap_uint<24> psn)               { mrcSet24(header, 13, psn); }
+	void setCc(ap_uint<4> type, ap_uint<4> fl)     { mrcSet8(header, 16, (type, fl)); }
+	void setTxTimestamp(ap_uint<16> ts)            { mrcSet16(header, 18, ts); }
 };
 
 // ------------------------------------------------------------------------------------------------
@@ -296,6 +305,21 @@ struct sackEvent
 	ap_uint<15> oooCount;     // rx_ooo_count
 	ap_uint<24> rcvdBytes;    // rx_rcvd_bytes in 256 B units, rounded up
 	sackEvent() : entropy(0), m(SACK_M_NONE), pr(false), rtx(false), txTimestamp(0) {}
+};
+
+// one NACK of the responder (7.5.3), fields already final like sackEvent
+struct nackEvent
+{
+	ap_uint<24> qpn;         // local (responder) QP
+	ap_uint<24> psn;         // PSN of the packet that caused the NACK: nack_psn and BTH.psn (Table 7-6)
+	ap_uint<8>  reason;      // mrcNackReason
+	ap_uint<32> entropy;     // reflected request entropy (7.5.2.1)
+	bool        rtx;         // BTH.rtx of the triggering packet (7.5.3)
+	ap_uint<16> txTimestamp; // reflected TSETH tx_timestamp, 0 if none (Table 7-17)
+	ap_uint<16> udpLen;      // UDP length of the trimmed packet, carried in the NACK UDP length (7.5.5.6). 0: NACK's own length
+	nackEvent() {}
+	nackEvent(ap_uint<24> qpn, ap_uint<24> psn, ap_uint<8> reason, ap_uint<32> entropy, bool rtx, ap_uint<16> ts, ap_uint<16> udpLen = 0)
+		: qpn(qpn), psn(psn), reason(reason), entropy(entropy), rtx(rtx), txTimestamp(ts), udpLen(udpLen) {}
 };
 
 struct probeEvent

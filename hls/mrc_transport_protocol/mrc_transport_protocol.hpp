@@ -466,8 +466,9 @@ struct rxUdpInfo
 	ap_uint<16> length;
 	ap_uint<32> entropy; // IPv6 flow label[15:0] | UDP source port (9.1)
 	bool        ecn;     // IP ECN = CE
+	ap_uint<6>  dscp;    // IP DSCP, tells a trimmed packet apart (7.5.3)
 	rxUdpInfo() {}
-	rxUdpInfo(ap_uint<16> len, ap_uint<32> entropy, bool ecn) :length(len), entropy(entropy), ecn(ecn) {}
+	rxUdpInfo(ap_uint<16> len, ap_uint<32> entropy, bool ecn, ap_uint<6> dscp = 0) :length(len), entropy(entropy), ecn(ecn), dscp(dscp) {}
 };
 
 
@@ -543,9 +544,13 @@ public:
 const ap_uint<6> DSCP_NO_TRIM        = 0;  // data, trimming not supported (required)
 const ap_uint<6> DSCP_TRIMMABLE_RETX = DSCP_NO_TRIM; // retransmitted data (optional class)
 const ap_uint<6> DSCP_CONTROL        = 46; // SACK, NACK, Transport ACK (required)
+const ap_uint<6> DSCP_TRIMMED         = 10; // written by a switch that trimmed the packet (required)
+const ap_uint<6> DSCP_TRIMMED_LASTHOP = 11; // written by the last-hop switch that trimmed the packet (optional)
 
 // IP TOS of a transmitted packet (Table 7-8): data is ECN capable (ECT(0)) so switches can mark it (7.5.5.1)
 inline ap_uint<8> mrcTos(ap_uint<6> dscp, bool ect) { return (dscp, ap_uint<2>(ect ? 2 : 0)); }
+// tx_tosFifo entry: [23:8] UDP length override (0 = none, ipUdpMeta::udpLenOverride), [7:0] IP TOS
+inline ap_uint<24> mrcTxIpInfo(ap_uint<8> tos, ap_uint<16> udpLenOverride = 0) { return (udpLenOverride, tos); }
 
 struct ibhMeta
 {

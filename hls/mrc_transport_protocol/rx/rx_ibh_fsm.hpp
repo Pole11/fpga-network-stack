@@ -68,6 +68,7 @@ void rx_ibh_fsm(
 	stream<ibhMeta>& metaOut,
 	stream<ackEvent>& ibhEventFifo,
 	stream<sackEvent>& sackOut,					// every SACK of the responder
+	stream<nackEvent>& nackOut,					// every NACK of the responder (7.5.3)
 	stream<bool>& ibhDropFifo,
 	stream<fwdPolicy>& ibhDropMetaFifo,
 	ap_uint<32>& regInvalidPsnDropCount
@@ -151,8 +152,11 @@ void rx_ibh_fsm(
 
 			ap_uint<24> d = meta.psn - qpState.epsn; // distance from epsn
 			bool qpOk        	= qpState.valid && meta.dest_qp < MAX_QPS; // a QP that exists (all 24 bits)
-			bool newPsn      	= d < MRC_MPR && !qpState.bitmap[d];       // in the window and not received yet
 			bool supported   	= checkIfWrite(meta.op_code) && qpOk;
+			// a trimmed packet only gets reliability processing, never placement or semantic checks (7.5.3)
+			bool trimmed     	= udpInfo.dscp == DSCP_TRIMMED || udpInfo.dscp == DSCP_TRIMMED_LASTHOP;
+			bool trimNack    	= supported && trimmed && d < MRC_MPR && !qpState.bitmap[d]; // only a Write of a valid QP, others fall into !supported and are dropped
+			bool newPsn      	= d < MRC_MPR && !qpState.bitmap[d] && !trimmed; // in the window, not received yet and not trimmed
 			bool not_duplicate	= supported && newPsn;
 			bool outOfWindow = d >= MRC_MPR && d <= 0x800000;
 
@@ -186,11 +190,23 @@ void rx_ibh_fsm(
 
 			// isn’t meant to count real wire bytes
 			// it’s an accounting value shared with the requestor’s congestion control, and what matters is that both ends compute exactly the same number per packet
-			qpState.rcvdBytes      += udpLen + 40; // nominal_pktsize (8.3.1)
-			qpState.sackTriggerCnt += (udpLen > hdrLen + 1024) ? (ap_uint<16>)(udpLen - hdrLen) : (ap_uint<16>)1024; // max(payload, MIN_ACK_PACKET_SIZE), at least 1024
+			// a trimmed packet delivered no payload, and its udpLen is the length before trimming (7.5.5.2)
+			if (!trimmed)
+			{
+				qpState.rcvdBytes      += udpLen + 40; // nominal_pktsize (8.3.1)
+				qpState.sackTriggerCnt += (udpLen > hdrLen + 1024) ? (ap_uint<16>)(udpLen - hdrLen) : (ap_uint<16>)1024; // max(payload, MIN_ACK_PACKET_SIZE), at least 1024
+			}
 
 			bool noRecv = false;
-			if (accepted) // packet is inside the window			
+			if (trimNack) // NACK TRIMMED / TRIMMED_LASTHOP and drop, the bitmap is not touched (7.5.3)
+			{
+				std::cout << std::hex << "[RX IBH FSM " << INSTID << "]: trimmed psn " << meta.psn << ", NACK" << std::dec << std::endl;
+				ap_uint<8> reason = udpInfo.dscp == DSCP_TRIMMED ? NACK_TRIMMED : NACK_TRIMMED_LASTHOP;
+				nackOut.write(nackEvent(meta.dest_qp, meta.psn, reason, udpInfo.entropy, meta.rtx, emeta.txTimestamp, udpLen)); // udpLen: length before trimming
+				ibhDropFifo.write(true);
+				ibhDropMetaFifo.write(fwdPolicy(true, false));
+			}
+			else if (accepted) // packet is inside the window			
 			{
 
 
@@ -299,16 +315,17 @@ void rx_ibh_fsm(
 				meta.cack    = qpState.epsn - 1;
 				meta.sackReq = true; // 6.3.1 rule 5, the Transport ACK is the ackEvent above
 			}
-			else // out of window, silently drop it
+			else // out of window: NACK PSN_OOR_WINDOW and drop (Table 7-3)
 			{
-				std::cout << std::hex << "[RX IBH FSM " << INSTID << "]: out of window psn " << meta.psn << std::dec << std::endl;
+				std::cout << std::hex << "[RX IBH FSM " << INSTID << "]: out of window psn " << meta.psn << ", NACK" << std::dec << std::endl;
 				droppedPackets++;
 				regInvalidPsnDropCount = droppedPackets;
+				nackOut.write(nackEvent(meta.dest_qp, meta.psn, NACK_PSN_OOR_WINDOW, udpInfo.entropy, meta.rtx, emeta.txTimestamp));
 				ibhDropFifo.write(true);
 				ibhDropMetaFifo.write(fwdPolicy(true, false));
 			}
 
-			if ((supported || badOpcode) && !outOfWindow)
+			if ((supported || badOpcode) && !outOfWindow && !trimNack)
 			{
 				if (meta.sackReq)
 				{

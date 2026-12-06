@@ -28,7 +28,7 @@ void rx_split_udp_meta(
 		{
 			dataOut.write(meta);
 			// TODO: flow label (entropy[31:16]) once ipUdpMeta carries it, 0 until then (7.5.2.1)
-			dataInfoOut.write(rxUdpInfo(meta.length, meta.their_port, meta.tos(1, 0) == 3)); // CE is ECN = 0b11
+			dataInfoOut.write(rxUdpInfo(meta.length, meta.their_port, meta.tos(1, 0) == 3, meta.tos(7, 2))); // CE is ECN = 0b11
 		}
 	} 
 }

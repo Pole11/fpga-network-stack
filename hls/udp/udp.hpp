@@ -50,10 +50,11 @@ struct ipUdpMeta
 	ap_uint<16> my_port;
 	ap_uint<16>	length;
 	ap_uint<8>  tos;    // IP TOS byte: DSCP[7:2] | ECN[1:0]
+	ap_uint<16> udpLenOverride; // TX only: if != 0, written in the UDP length instead of length + 8 (IP length is unchanged). MRC NACK of a trimmed packet
 	
-	ipUdpMeta() :tos(IPV4_DEFAULT_TOS) {}
-	ipUdpMeta(ap_uint<128> addr, ap_uint<16> tport, ap_uint<16> mport, ap_uint<16> len, ap_uint<8> tos = IPV4_DEFAULT_TOS)
-		:their_address(addr), their_port(tport), my_port(mport), length(len), tos(tos) {}
+	ipUdpMeta() :tos(IPV4_DEFAULT_TOS), udpLenOverride(0) {}
+	ipUdpMeta(ap_uint<128> addr, ap_uint<16> tport, ap_uint<16> mport, ap_uint<16> len, ap_uint<8> tos = IPV4_DEFAULT_TOS, ap_uint<16> udpLenOverride = 0)
+		:their_address(addr), their_port(tport), my_port(mport), length(len), tos(tos), udpLenOverride(udpLenOverride) {}
 };
 
 struct udpMeta

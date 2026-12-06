@@ -103,6 +103,13 @@ void rx_process_exh( // probably it is useless now ...
 				metaOut.write(exh);
 				metaWritten = true;
 			}
+			// packet that ends before its RETH (a trimmed one, 7.5.3): rx_ibh_fsm still needs one meta and drop_ooo_ibh one last word
+			if (currWord.last && !metaWritten)
+			{
+				exhMetaFifo.write(exhMeta(1, opMeta.mrc.rqmsn, opMeta.mrc.txTimestamp));
+				metaOut.write(ExHeader<WIDTH>());
+				output.write(currWord);
+			}
 			if (currWord.last)
 			{
 				rdmaHeader.clear();

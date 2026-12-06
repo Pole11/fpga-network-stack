@@ -8,9 +8,10 @@ template <int WIDTH, int INSTID = 0>
 void generate_exh(	
 	stream<event>& metaIn,
 	stream<sackEvent>& sackMetaIn,				// fields of the SACK, one per MRC_SACK event
+	stream<nackEvent>& nackMetaIn,				// fields of the NACK, one per MRC_NACK event
 	stream<txMsnRsp>& msnTable2txExh_rsp,
 	stream<ap_uint<16> >& txExh2msnTable_req,
-	stream<ap_uint<16> >& txExh2connTable_req,	// MRC_SACK only: remote QPN for dpdcid
+	stream<ap_uint<16> >& txExh2connTable_req,	// MRC_SACK and MRC_NACK only: remote QPN for spdcid
 	stream<ap_uint<24> >& connTable2txExh_rsp,
 	//stream<txReadReqUpdate>& tx_readReqTable_upd,
 	stream<ap_uint<16> >& lengthFifo,
@@ -31,6 +32,7 @@ void generate_exh(
 	static RdmaExHeader<WIDTH> rdmaHeader;
 	static AckExHeader<WIDTH>  ackHeader;
 	static SackExHeader<WIDTH> sackHeader;
+	static NackExHeader<WIDTH> nackHeader;
 	static bool metaWritten;
 	static txMsnRsp msnMeta;
 	ap_uint<16> udpLen;
@@ -49,7 +51,7 @@ void generate_exh(
 			//if (meta.op_code == MRC_RDMA_READ_RESP_ONLY || meta.op_code == MRC_RDMA_READ_RESP_FIRST || meta.op_code == MRC_RDMA_READ_RESP_MIDDLE || meta.op_code == MRC_RDMA_READ_RESP_LAST || meta.op_code == MRC_ACK)
 			{
 				txExh2msnTable_req.write(meta.qpn);
-				if (meta.op_code == MRC_SACK)
+				if (meta.op_code == MRC_SACK || meta.op_code == MRC_NACK)
 					txExh2connTable_req.write(meta.qpn);
 				ge_state = GET_MSN;
 			}
@@ -70,7 +72,8 @@ void generate_exh(
 		}
 		break;
 	case GET_MSN:
-		if (!msnTable2txExh_rsp.empty() && (meta.op_code != MRC_SACK || (!sackMetaIn.empty() && !connTable2txExh_rsp.empty())))
+		if (!msnTable2txExh_rsp.empty() && (meta.op_code != MRC_SACK || (!sackMetaIn.empty() && !connTable2txExh_rsp.empty()))
+		                                && (meta.op_code != MRC_NACK || (!nackMetaIn.empty() && !connTable2txExh_rsp.empty())))
 		{
 			msnTable2txExh_rsp.read(msnMeta);
 			if (meta.op_code == MRC_SACK)
@@ -89,6 +92,19 @@ void generate_exh(
 				sackHeader.setSackOffset(sev.sackOffset);
 				sackHeader.setSackBitmap(sev.sackBitmap);
 				sackHeader.setCcState(sev.txTimestamp, sev.oooCount, false, 0, sev.rcvdBytes); // no responder flow control (7.5.1)
+			}
+			if (meta.op_code == MRC_NACK)
+			{
+				nackEvent nev = nackMetaIn.read();
+				ap_uint<24> remoteQpn = connTable2txExh_rsp.read();
+				nackHeader.clear();
+				nackHeader.setRawHeader(0);
+				nackHeader.setNackReason(nev.reason);
+				nackHeader.setEntropy(nev.entropy);
+				nackHeader.setPdcids(remoteQpn(15, 0), nev.qpn(15, 0)); // Table 7-17: spdcid = requestor QP, dpdcid = responder QP
+				nackHeader.setNackPsn(nev.psn);
+				nackHeader.setCc(MRC_CC_TYPE_TS, 0);
+				nackHeader.setTxTimestamp(nev.txTimestamp);
 			}
 			ge_state = PROCESS;
 		}
@@ -206,6 +222,29 @@ void generate_exh(
 					metaWritten = true;
 				}
 				DBG_WORD("GENERATE EXH SACK", sendWord);
+				output.write(sendWord);
+				break;
+			}
+			case MRC_NACK:
+			{
+				// [BTH][NETH], no payload
+				sendWord.data = 0;
+				ap_uint<8> remaining = nackHeader.consumeWord(sendWord.data);
+				sendWord.last = (remaining == 0);
+				sendWord.keep = ~0;
+				if (sendWord.last)
+					sendWord.keep = lenToKeep((NETH_SIZE % WIDTH) / 8);
+				if (!metaWritten)
+				{
+					info.isAETH = false;
+					info.hasHeader = true;
+					info.hasPayload = false;
+					packetInfoFifo.write(info);
+					//BTH: 12, NETH: 20, ICRC: 4
+					lengthFifo.write(12 + NETH_SIZE/8 + 4);
+					metaWritten = true;
+				}
+				DBG_WORD("GENERATE EXH NACK", sendWord);
 				output.write(sendWord);
 				break;
 			}

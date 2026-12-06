@@ -174,7 +174,7 @@ void split_tx_meta(	stream<ipUdpMeta>&	metaIn,
 #else
 		metaOut0.write(ipMeta(meta.their_address, tempLen, meta.tos));
 #endif
-		metaOut1.write(udpMeta(meta.their_port, meta.my_port, tempLen));
+		metaOut1.write(udpMeta(meta.their_port, meta.my_port, meta.udpLenOverride != 0 ? meta.udpLenOverride : tempLen));
 	}
 }
 

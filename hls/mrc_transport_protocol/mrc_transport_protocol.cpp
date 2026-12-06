@@ -218,7 +218,7 @@ void mrc_transport_protocol(
 	static stream<ap_uint<16> >	tx_ibhconnTable_req("tx_ibhconnTable_req");
 	//static stream<ifConnReq>		qpi2connTable_req("qpi2connTable_req");
 	static stream<connTableEntry>	tx_connTable2ibh_rsp("tx_connTable2ibh_rsp");
-	static stream<ap_uint<8> >	tx_tosFifo("tx_tosFifo");
+	static stream<ap_uint<24> >	tx_tosFifo("tx_tosFifo"); // mrcTxIpInfo
 	//static stream<connTableEntry> connTable2qpi_rsp("connTable2qpi_rsp");
 	#pragma HLS STREAM depth=2 variable=tx_ibhconnTable_req
 	#pragma HLS STREAM depth=8 variable=tx_connTable2ibh_rsp
@@ -468,21 +468,29 @@ void mrc_transport_protocol(
 	static stream<probeEvent>   rx_ctrl2ibh_ProbeFifo("rx_ctrl2ibh_ProbeFifo");
 	static stream<sackEvent>    rx_ibhSackFifo("rx_ibhSackFifo");
 	static stream<sackEvent>    tx_sackMetaFifo("tx_sackMetaFifo");
+	static stream<nackEvent>    rx_ibhNackFifo("rx_ibhNackFifo");
+	static stream<nackEvent>    tx_nackMetaFifo("tx_nackMetaFifo");
 	static stream<ap_uint<16> > tx_exhConnTable_req("tx_exhConnTable_req");
 	static stream<ap_uint<24> > tx_connTable2exh_rsp("tx_connTable2exh_rsp");
 	#pragma HLS STREAM depth=4  variable=rx_ctrl2ibh_ProbeFifo
 	#pragma HLS STREAM depth=8  variable=rx_ibhSackFifo
 	#pragma HLS STREAM depth=4  variable=tx_sackMetaFifo
+	#pragma HLS STREAM depth=8  variable=rx_ibhNackFifo
+	#pragma HLS STREAM depth=4  variable=tx_nackMetaFifo
 	#pragma HLS STREAM depth=2  variable=tx_exhConnTable_req
 	#pragma HLS STREAM depth=2  variable=tx_connTable2exh_rsp
 #if defined( __VITIS_HLS__)
 	#pragma HLS aggregate variable=rx_ctrl2ibh_ProbeFifo compact=bit
 	#pragma HLS aggregate variable=rx_ibhSackFifo compact=bit
 	#pragma HLS aggregate variable=tx_sackMetaFifo compact=bit
+	#pragma HLS aggregate variable=rx_ibhNackFifo compact=bit
+	#pragma HLS aggregate variable=tx_nackMetaFifo compact=bit
 #else
 	#pragma HLS DATA_PACK variable=rx_ctrl2ibh_ProbeFifo
 	#pragma HLS DATA_PACK variable=rx_ibhSackFifo
 	#pragma HLS DATA_PACK variable=tx_sackMetaFifo
+	#pragma HLS DATA_PACK variable=rx_ibhNackFifo
+	#pragma HLS DATA_PACK variable=tx_nackMetaFifo
 #endif
 
 	// Write-with-Immediate payload alignment
@@ -595,6 +603,7 @@ void mrc_transport_protocol(
 		rx_fsm2exh_MetaFifo, 
 		rx_ibhEventFifo, 
 		rx_ibhSackFifo,
+		rx_ibhNackFifo,
 		rx_ibhDropFifo, 
 		rx_ibhDropMetaFifo, 
 		regInvalidPsnDropCount);
@@ -696,7 +705,7 @@ void mrc_transport_protocol(
 	stream_merger(tx_split2rethMerge, tx_appDataFifo, tx_rethMerge2rethShift);
 #endif
 	//merges and orders event going to TX path
-   	meta_merger<INSTID>(rx_ackEventFifo, rx_ibhSackFifo, tx_appMetaFifo, tx_ibhconnTable_req, tx_tosFifo, tx_ibhMetaFifo, tx_exhMetaFifo, tx_sackMetaFifo);
+   	meta_merger<INSTID>(rx_ackEventFifo, rx_ibhSackFifo, rx_ibhNackFifo, tx_appMetaFifo, tx_ibhconnTable_req, tx_tosFifo, tx_ibhMetaFifo, tx_exhMetaFifo, tx_sackMetaFifo, tx_nackMetaFifo);
 	
 	//Shift playload by 4 bytes for AETH (data from memory)
 	lshiftWordByOctet<WIDTH, 12, ((AETH_SIZE%WIDTH)/8), INSTID>(tx_split2aethShift, tx_aethShift2payFifo);
@@ -707,6 +716,7 @@ void mrc_transport_protocol(
 	generate_exh<WIDTH, INSTID>(	
 		tx_exhMetaFifo, 
 		tx_sackMetaFifo, 
+		tx_nackMetaFifo, 
 		msnTable2txExh_rsp, 
 		txExh2msnTable_req, 
 		tx_exhConnTable_req, 
