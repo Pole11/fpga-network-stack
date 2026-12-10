@@ -33,7 +33,10 @@ void rx_exh_payload(
 		{
 			input.read(currWord);
 
-			if (checkIfImmDt(meta.op_code))          // RETH + ImmDt: 20 bytes
+			if (meta.drop)                           // zero-length Write: nothing goes to memory
+			{
+			}
+			else if (checkIfImmDt(meta.op_code))          // RETH + ImmDt: 20 bytes
 			{
 				rx_exh2rethImmShiftFifo.write(currWord);
 			}

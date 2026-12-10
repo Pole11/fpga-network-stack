@@ -79,8 +79,10 @@ void rx_exh_fsm(
 
 			// lst marks the packet that completes WriteIMMs (6.3.2): once its write is in memory, so are all the
 			// packets before it, and its ImmDt (immMeta.last = 1 on the last one) can be delivered
-			memoryWriteCmd.write(memCmd(meta.op_code, meta.dest_qp, (meta.immInc != 0) ? PKG_F : PKG_NF,
-			                            rdmaHeader.getVirtualAddress(), payLoadLength, PKG_NR, PKG_HOST, 0));
+			// a zero-length Write accesses no memory (6.2.2.2): no command, its words are dropped by rx_exh_payload
+			if (payLoadLength != 0)
+				memoryWriteCmd.write(memCmd(meta.op_code, meta.dest_qp, (meta.immInc != 0) ? PKG_F : PKG_NF,
+				                            rdmaHeader.getVirtualAddress(), payLoadLength, PKG_NR, PKG_HOST, 0));
 			
 			if (immPkt || meta.immInc != 0)
 				rxExh2immTable_req.write(rxImmReq(meta.dest_qp, immPkt, exHeader.mrc.rqmsn, exHeader.mrc.immDt, meta.rqmsnHead, meta.immInc));
@@ -90,8 +92,9 @@ void rx_exh_fsm(
 			if (meta.ackReq)
 				rx_exhEventMetaFifo.write(ackEvent(meta.dest_qp, meta.cack, (ap_uint<24>) (dmaMeta.msn + meta.msnInc)));
 				
-			rx_pkgSplitTypeFifo.write(pkgSplit(meta.op_code));
-			rx_pkgShiftTypeFifo.write(pkgShift(immPkt ? SHIFT_RETH_IMM : SHIFT_RETH, meta.dest_qp, meta.padCnt));
+			rx_pkgSplitTypeFifo.write(pkgSplit(meta.op_code, payLoadLength == 0));
+			if (payLoadLength != 0)
+				rx_pkgShiftTypeFifo.write(pkgShift(immPkt ? SHIFT_RETH_IMM : SHIFT_RETH, meta.dest_qp, meta.padCnt));
 			pe_fsmState = META;
 			break;
 		}

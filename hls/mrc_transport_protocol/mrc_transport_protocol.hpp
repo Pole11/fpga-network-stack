@@ -370,9 +370,10 @@ struct event
 struct pkgSplit
 {
 	mrcOpCode op_code;
+	bool drop; // no payload to write: the words of the packet are discarded
 	pkgSplit() {}
-	pkgSplit(mrcOpCode op)
-		:op_code(op) {}
+	pkgSplit(mrcOpCode op, bool drop = false)
+		:op_code(op), drop(drop) {}
 };
 
 struct pkgShift
