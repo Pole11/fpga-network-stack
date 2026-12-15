@@ -30,6 +30,11 @@ void rx_process_exh( // probably it is useless now ...
 	static mrEntry mr;
 
 	net_axis<WIDTH> currWord;
+	// one write per stream per call, so the pipeline keeps II = 1: the branches only fill these
+	bool fwd = false;      // currWord goes to output
+	bool wrMeta = false;   // emOut to exhMetaFifo and exhOut to metaOut
+	exhMeta emOut;
+	ExHeader<WIDTH> exhOut;
 	static exhOpMeta opMeta;
 	static mrcOpCode opCode;
 
@@ -66,7 +71,7 @@ void rx_process_exh( // probably it is useless now ...
 
 			if (rethParsed && WIDTH <= RETH_SIZE)
 			{
-				output.write(currWord);
+				fwd = true;
 			}
 
 			if (rdmaHeader.isReady())
@@ -74,7 +79,7 @@ void rx_process_exh( // probably it is useless now ...
 				rethParsed = true;
 				if (checkIfWrite(opCode) && WIDTH > RETH_SIZE)
 				{
-					output.write(currWord);
+					fwd = true;
 				}
 			}
 
@@ -90,7 +95,7 @@ void rx_process_exh( // probably it is useless now ...
 					em.keyOk = rdmaHeader.getRemoteKey() == mr.key;
 					em.room  = (va >= mr.base && va < end) ? (ap_uint<32>)(end - va) : (ap_uint<32>) 0;
 				}
-				exhMetaFifo.write(em);
+				emOut = em;
 				ExHeader<WIDTH> exh(rdmaHeader);
 				exh.mrc = opMeta.mrc;
 				if (hasImmDt)
@@ -100,15 +105,17 @@ void rx_process_exh( // probably it is useless now ...
 					exh.mrc.hasImmDt = true;
 					exh.mrc.immDt    = reverse((ap_uint<IMMDT_SIZE>) rethImmHeader.header(RETH_SIZE + IMMDT_SIZE - 1, RETH_SIZE));
 				}
-				metaOut.write(exh);
+				exhOut = exh;
+				wrMeta = true;
 				metaWritten = true;
 			}
 			// packet that ends before its RETH (a trimmed one, 7.5.3): rx_ibh_fsm still needs one meta and drop_ooo_ibh one last word
 			if (currWord.last && !metaWritten)
 			{
-				exhMetaFifo.write(exhMeta(1, opMeta.mrc.rqmsn, opMeta.mrc.txTimestamp));
-				metaOut.write(ExHeader<WIDTH>());
-				output.write(currWord);
+				emOut  = exhMeta(1, opMeta.mrc.rqmsn, opMeta.mrc.txTimestamp);
+				exhOut = ExHeader<WIDTH>();
+				wrMeta = true;
+				fwd = true;
 			}
 			if (currWord.last)
 			{
@@ -127,11 +134,12 @@ void rx_process_exh( // probably it is useless now ...
 			print(std::cout, currWord);
 			std::cout << std::endl;
 #endif
-			output.write(currWord);
+			fwd = true;
 			if (!metaWritten)
 			{
-				exhMetaFifo.write(exhMeta()); 
-				metaOut.write(ExHeader<WIDTH>());
+				emOut  = exhMeta();
+				exhOut = ExHeader<WIDTH>();
+				wrMeta = true;
 				metaWritten = true;
 			}
 			if (currWord.last)
@@ -141,4 +149,12 @@ void rx_process_exh( // probably it is useless now ...
 		}
 		break;
 	}//switch
+
+	if (wrMeta)
+	{
+		exhMetaFifo.write(emOut);
+		metaOut.write(exhOut);
+	}
+	if (fwd)
+		output.write(currWord);
 }

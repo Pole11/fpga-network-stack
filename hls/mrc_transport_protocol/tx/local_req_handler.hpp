@@ -38,6 +38,24 @@ void local_req_handler(
 	// QPs in ERROR: their new work requests are not sent, they complete in error at once ("flushed in error", 10.7.2).
 	// Set by a local error here or by state_table, cleared by a full setup of the QP
 	static ap_uint<1> qpErr[MAX_QPS];
+	// II = 1 with a read-after-write between close calls: one write per call (errWr), and the last two writes are kept in
+	// lastErr*[0] (previous call) and lastErr*[1] (the one before) and forwarded to the read, so the table itself has no
+	// dependence and the pipeline can have up to 3 stages
+#pragma HLS DEPENDENCE variable=qpErr inter false
+	static bool        lastErrValid[2] = {false, false};
+	static ap_uint<16> lastErrQpn[2];
+	static ap_uint<1>  lastErrVal[2];
+#pragma HLS ARRAY_PARTITION variable=lastErrValid type=complete
+#pragma HLS ARRAY_PARTITION variable=lastErrQpn type=complete
+#pragma HLS ARRAY_PARTITION variable=lastErrVal type=complete
+	// the local region is checked in two calls: the response is registered with its end (base + len) in the first, compared
+	// in the second, so the FIFO read, the add and the compares are not in the same cycle
+	static bool        lmrHave = false;
+	static bool        lmrValid;
+	static ap_uint<64> lmrBase, lmrEnd;
+	bool        errWr = false;
+	ap_uint<16> errQpn;
+	ap_uint<1>  errVal;
 	qpStateEvent sev;
 
 	//switch (lrh_state)
@@ -45,13 +63,23 @@ void local_req_handler(
 	//case META:
 	if (checking)
 	{
-		if (!lmrRspIn.empty())
+		if (!lmrHave)
 		{
-			mrEntry lmr = lmrRspIn.read();
+			if (!lmrRspIn.empty())
+			{
+				mrEntry lmr = lmrRspIn.read();
+				lmrValid = lmr.valid;
+				lmrBase  = lmr.base;
+				lmrEnd   = (ap_uint<64>) lmr.base + lmr.len;
+				lmrHave  = true;
+			}
+		}
+		else
+		{
 			// laddr[63:48] carries Coyote routing (dst, strm), the address is [47:0]. A zero-length Write reads nothing
 			ap_uint<64> start  = meta.laddr(47, 0);
 			ap_uint<64> end    = start + meta.len;
-			bool        inside = !lmr.valid || meta.len == 0 || (start >= lmr.base && end <= (ap_uint<64>) lmr.base + lmr.len);
+			bool        inside = !lmrValid || meta.len == 0 || (start >= lmrBase && end <= lmrEnd);
 			if (inside)
 			{
 				tx_localTxMeta.write(event(meta.op_code, meta.qpn, meta.raddr, meta.len));
@@ -66,15 +94,16 @@ void local_req_handler(
 				          << " outside the region of qp " << meta.qpn << " -> QP error" << std::dec << std::endl;
 				wqeErrOut.write(wqeErr(meta.qpn, true));
 				cplErrOut.write(retransRdInit(meta.qpn, 0, meta.laddr, meta.lst, meta.host, 1, 0));
-				qpErr[meta.qpn % MAX_QPS] = 1; // the rest of this work request and the next ones are flushed
+				errWr = true; errQpn = meta.qpn % MAX_QPS; errVal = 1; // the rest of this work request and the next ones are flushed
 			}
 			checking = false;
+			lmrHave  = false;
 		}
 	}
 	else if (!stateEvtIn.empty())
 	{
 		stateEvtIn.read(sev);
-		qpErr[sev.qpn % MAX_QPS] = sev.error;
+		errWr = true; errQpn = sev.qpn % MAX_QPS; errVal = sev.error;
 #ifdef RETRANS_EN
 		retransEvtOut.write(sev); // after this point no new work request of a QP in ERROR reaches the retransmitter
 #endif
@@ -107,7 +136,10 @@ void local_req_handler(
 			", transmission: length: " << std::dec << meta.len << ", local addr: " << std::hex << meta.laddr << ", remote addres: " << meta.raddr << ", last: " << meta.lst << std::endl;
 
 		bool isRead = (meta.op_code & 0x1F) == 0x0C; // RC_RDMA_READ_REQUEST
-		if (qpErr[meta.qpn % MAX_QPS])
+		ap_uint<16> q = meta.qpn % MAX_QPS;
+		ap_uint<1>  inErr = (lastErrValid[0] && lastErrQpn[0] == q) ? lastErrVal[0] :
+		                    (lastErrValid[1] && lastErrQpn[1] == q) ? lastErrVal[1] : qpErr[q];
+		if (inErr)
 		{
 			// QP in ERROR: not sent, completed in error ("flushed in error")
 			std::cout << std::hex << "[LOCAL REQ HANDLER " << INSTID << "]: qp " << meta.qpn << " in ERROR, work request flushed"
@@ -128,7 +160,12 @@ void local_req_handler(
 			std::cout << "[LOCAL REQ HANDLER " << INSTID << "]: unsupported opcode " << meta.op_code << " -> QP error" << std::endl;
 			wqeErrOut.write(wqeErr(meta.qpn, false));
 			cplErrOut.write(retransRdInit(meta.qpn, 0, meta.laddr, meta.lst, meta.host, 1, isRead));
-			qpErr[meta.qpn % MAX_QPS] = 1;
+			errWr = true; errQpn = q; errVal = 1;
 		}
 	}
+
+	if (errWr)
+		qpErr[errQpn] = errVal;
+	lastErrValid[1] = lastErrValid[0]; lastErrQpn[1] = lastErrQpn[0]; lastErrVal[1] = lastErrVal[0];
+	lastErrValid[0] = errWr;           lastErrQpn[0] = errQpn;        lastErrVal[0] = errVal;
 }
