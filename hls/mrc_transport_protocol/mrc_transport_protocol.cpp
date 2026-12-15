@@ -88,6 +88,7 @@ void mrc_transport_protocol(
 	// ACKs
 	stream<ackMeta>& m_axis_rx_ack_meta,
 	stream<immMeta>& m_axis_rx_imm_meta,
+	stream<qpStateEvent>& m_axis_qp_state,
 
 	// RDMA
 	stream<memCmd>& m_axis_mem_write_cmd,
@@ -774,7 +775,8 @@ void mrc_transport_protocol(
 	                    stateTable2rxCtrl_rsp,
  	                    stateTable2txIbh_rsp,
  	                    stateTable2qpi_rsp,
-	                    stateTable2lrh_evt
+	                    stateTable2lrh_evt,
+	                    m_axis_qp_state
 	                   // stateTable2rxIbh_inv
 					);
 
@@ -842,6 +844,7 @@ template void mrc_transport_protocol<DATA_WIDTH, ninst>(		\
 	stream<txMeta>& s_axis_sq_meta,		                       	\
 	stream<ackMeta>& m_axis_rx_ack_meta,		                \
 	stream<immMeta>& m_axis_rx_imm_meta,						\
+	stream<qpStateEvent>& m_axis_qp_state,						\
 	stream<memCmd>& m_axis_mem_write_cmd,		                \
 	stream<memCmd>& m_axis_mem_read_cmd,		                \
 	stream<net_axis<DATA_WIDTH> >& m_axis_mem_write_data,		\
@@ -866,6 +869,7 @@ template void mrc_transport_protocol<DATA_WIDTH, ninst>(		   	\
 	stream<txMeta>& s_axis_sq_meta,		                       	\
 	stream<ackMeta>& m_axis_rx_ack_meta,		                \
 	stream<immMeta>& m_axis_rx_imm_meta,		                \
+	stream<qpStateEvent>& m_axis_qp_state,		                \
 	stream<memCmd>& m_axis_mem_write_cmd,		                \
 	stream<memCmd>& m_axis_mem_read_cmd,		                \
 	stream<net_axis<DATA_WIDTH> >& m_axis_mem_write_data,		\

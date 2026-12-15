@@ -57,6 +57,8 @@ void rocev2(
 	hls::stream<ackMeta>& m_axis_rx_ack_meta, // to user commands
   	// WriteIMM completions (MRC only, the IB build never writes them)
   	hls::stream<immMeta>& m_axis_rx_imm_meta, // to user commands
+  	// QP entered ERROR / was set up again (MRC only, the IB build never writes it)
+  	hls::stream<qpStateEvent>& m_axis_qp_state, // to the host (cnfg_slave)
 				
 	// RDMA
 	hls::stream<memCmd>& m_axis_mem_write_cmd, // to memory
@@ -183,6 +185,7 @@ void rocev2(
 		m_axis_rx_ack_meta,
 #ifdef ROCE_TRANSPORT_mrc
 		m_axis_rx_imm_meta,
+		m_axis_qp_state,
 #endif
 		m_axis_mem_write_cmd,
 		m_axis_mem_read_cmd,
@@ -212,6 +215,7 @@ void rocev2_top(
 
 	stream<ackMeta>& m_axis_rx_ack_meta,
 	stream<immMeta>& m_axis_rx_imm_meta,
+	stream<qpStateEvent>& m_axis_qp_state,
 				
 	//Memory
 	stream<memCmd>& m_axis_mem_write_cmd,
@@ -253,6 +257,8 @@ void rocev2_top(
 	#pragma HLS aggregate  variable=m_axis_rx_ack_meta compact=bit
 	#pragma HLS INTERFACE axis register port=m_axis_rx_imm_meta
   	#pragma HLS aggregate  variable=m_axis_rx_imm_meta compact=bit
+	#pragma HLS INTERFACE axis register port=m_axis_qp_state
+	#pragma HLS aggregate  variable=m_axis_qp_state compact=bit
 
 	// RDMA
 	#pragma HLS INTERFACE axis register port=m_axis_mem_write_cmd
@@ -306,6 +312,7 @@ void rocev2_top(
 		s_axis_sq_meta,
 		m_axis_rx_ack_meta,
 		m_axis_rx_imm_meta,
+		m_axis_qp_state,
 								
 		m_axis_mem_write_cmd,
 		m_axis_mem_read_cmd,
@@ -338,6 +345,7 @@ void rocev2_top(
 
 	stream<ackMeta>& m_axis_rx_ack_meta,
 	stream<immMeta>& m_axis_rx_imm_meta,
+	stream<qpStateEvent>& m_axis_qp_state,
 				
 	//Memory
 	stream<memCmd>& m_axis_mem_write_cmd,
@@ -379,6 +387,8 @@ void rocev2_top(
 	#pragma HLS DATA_PACK variable=m_axis_rx_ack_meta
 	#pragma HLS INTERFACE axis register port=m_axis_rx_imm_meta
   	#pragma HLS DATA_PACK  variable=m_axis_rx_imm_meta 
+	#pragma HLS INTERFACE axis register port=m_axis_qp_state
+	#pragma HLS DATA_PACK  variable=m_axis_qp_state
 
 	// RDMA
 	#pragma HLS INTERFACE axis register port=m_axis_mem_write_cmd
@@ -415,6 +425,7 @@ void rocev2_top(
 		s_axis_sq_meta,
 		m_axis_rx_ack_meta,
 		m_axis_rx_imm_meta,
+		m_axis_qp_state,
 								
 		m_axis_mem_write_cmd,
 		m_axis_mem_read_cmd,

@@ -306,10 +306,11 @@ struct immMeta
 	ap_uint<32> imm;
 	ap_uint<1>  last; // last ImmDt released by its packet: it belongs to the memCmd with lst = 1 of that packet
 	// last is set when immInc != 0 
+	ap_uint<1>  nodata; // the packet that released it is a zero-length Write: no memCmd, so no write completion comes for it
 
 	immMeta() {}
-	immMeta(ap_uint<16> qpn, ap_uint<32> imm, ap_uint<1> last)
-		: qpn(qpn), imm(imm), last(last) {}
+	immMeta(ap_uint<16> qpn, ap_uint<32> imm, ap_uint<1> last, ap_uint<1> nodata = 0)
+		: qpn(qpn), imm(imm), last(last), nodata(nodata) {}
 };
 
 /* Event */
@@ -771,6 +772,7 @@ void mrc_transport_protocol(
 	// ACKs
 	hls::stream<ackMeta>& m_axis_rx_ack_meta,
 	hls::stream<immMeta>& m_axis_rx_imm_meta,
+	hls::stream<qpStateEvent>& m_axis_qp_state, // QP entered ERROR / was set up again (state_table), for the host
 	
 	// RDMA
 	hls::stream<memCmd>& m_axis_mem_write_cmd,

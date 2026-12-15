@@ -47,6 +47,12 @@ struct immMeta
 	ap_uint<32> imm;
 	ap_uint<1>  last;
 };
+// same for the QP state events of MRC's state_table
+struct qpStateEvent
+{
+	ap_uint<16> qpn;
+	bool        error;
+};
 #endif
 
 #if IP_VERSION == 6
@@ -68,6 +74,7 @@ void rocev2(
 
 	// WriteIMM completions (MRC only, but should be also implemted by IB)
 	stream<immMeta>& m_axis_rx_imm_meta,
+	stream<qpStateEvent>& m_axis_qp_state, // QP entered ERROR / was set up again (MRC only)
 
 	// RDMA
 	hls::stream<memCmd>& m_axis_mem_write_cmd,

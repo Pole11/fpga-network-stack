@@ -85,7 +85,7 @@ void rx_exh_fsm(
 				                            rdmaHeader.getVirtualAddress(), payLoadLength, PKG_NR, PKG_HOST, 0));
 			
 			if (immPkt || meta.immInc != 0)
-				rxExh2immTable_req.write(rxImmReq(meta.dest_qp, immPkt, exHeader.mrc.rqmsn, exHeader.mrc.immDt, meta.rqmsnHead, meta.immInc));
+				rxExh2immTable_req.write(rxImmReq(meta.dest_qp, immPkt, exHeader.mrc.rqmsn, exHeader.mrc.immDt, meta.rqmsnHead, meta.immInc, payLoadLength == 0));
 			if (meta.msnInc != 0)
 				rxExh2msnTable_upd_req.write(rxMsnReq(meta.dest_qp, dmaMeta.msn + meta.msnInc));
 			// Transport ACK (6.3.1): cack_psn and the MSN it completes, both taken now so the ACK stays consistent however late it leaves
