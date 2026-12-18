@@ -185,7 +185,16 @@ void rx_ibh_fsm(
 			std::cout << std::hex << "[RX IBH FSM " << INSTID << "]: epsn " << qpState.epsn
 						<< ", psn " << meta.psn << ", bitmap " << qpState.bitmap << std::dec << std::endl;
 #ifdef DBG_IBV
-			m_axis_dbg.write(psnPkg(meta.op_code, meta.psn, qpState.epsn, 0));
+			ap_uint<8> dbgFlags;
+			dbgFlags[7] = qpOk;
+			dbgFlags[6] = trimmed;
+			dbgFlags[5] = newPsn;
+			dbgFlags[4] = not_duplicate;
+			dbgFlags[3] = invalidReq;
+			dbgFlags[2] = badAccess;
+			dbgFlags[1] = accepted;
+			dbgFlags[0] = outOfWindow;
+			m_axis_dbg.write(psnPkg(meta.op_code, (meta.dest_qp(7, 0), meta.psn), qpState.epsn, dbgFlags));
 #endif
 
 			// isn’t meant to count real wire bytes
