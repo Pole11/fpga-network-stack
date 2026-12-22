@@ -1,8 +1,9 @@
 XILINX_HLS    ?= /tools/Xilinx/Vitis_HLS/2022.1
 XILINX_VIVADO ?= /tools/Xilinx/Vivado/2022.1
-# change me
-COYOTE        ?= ../pole11.Coyote
-NETSTACK      ?= $(COYOTE)/hw/services/network/hls# change me
+# hls folder of this repository, two levels up
+NETSTACK      ?= ../..
+# only for make hdl: Coyote checkout that has this repository in hw/services/network
+COYOTE        ?= ../../../../../..
 
 DUT_SRCS := $(NETSTACK)/mrc_transport_protocol/mrc_transport_protocol.cpp \
             $(NETSTACK)/mrc_transport_protocol/ib_utils.cpp \
@@ -12,10 +13,6 @@ DUT_SRCS := $(NETSTACK)/mrc_transport_protocol/mrc_transport_protocol.cpp \
             $(NETSTACK)/ipv4/ipv4_utils.cpp \
             $(NETSTACK)/udp/udp.cpp \
             $(NETSTACK)/crc/crc.cpp
-
-# tests mirror the Coyote tree: src/hw/... are the HLS tests, src/hdl/... the xsim testbenches
-TB_HLS := src/hw/services/network/hls/mrc_transport_protocol
-TB_HDL := src/hdl
 
 SRCS := $(shell find src -name '*.cpp') \
         $(DUT_SRCS)
@@ -29,7 +26,7 @@ VITIS_HLS ?= $(XILINX_HLS)/bin/vitis_hls
 HLS_DIR   := build/hls
 TARGETS   ?= 100G 200G
 HLS        = mkdir -p $(HLS_DIR) && cd $(HLS_DIR) && \
-             TB_DIR=$(CURDIR) TB_HLS=$(CURDIR)/$(TB_HLS) NETSTACK=$(abspath $(NETSTACK)) TARGETS="$(TARGETS)" STEP=$(1) \
+             TB_DIR=$(CURDIR) NETSTACK=$(abspath $(NETSTACK)) TARGETS="$(TARGETS)" STEP=$(1) \
              $(VITIS_HLS) -f $(CURDIR)/hls.tcl -l $(1).log
 
 main: $(SRCS) $(wildcard include/*.hpp) $(wildcard $(NETSTACK)/mrc_transport_protocol/*.hpp $(NETSTACK)/mrc_transport_protocol/*/*.hpp)
