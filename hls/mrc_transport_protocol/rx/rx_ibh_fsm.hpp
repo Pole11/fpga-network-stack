@@ -324,7 +324,8 @@ void rx_ibh_fsm(
 				meta.cack    = qpState.epsn - 1;
 				meta.sackReq = true; // 6.3.1 rule 5, the Transport ACK is the ackEvent above
 			}
-			else // out of window: NACK PSN_OOR_WINDOW and drop (Table 7-3)
+			else // out of window (PSN >= ePSN + MPR or PSN <= ePSN - 2^23): silently dropped, no ACK/NACK, QP state untouched (6.3.1 rule 6)
+				 // PSN_OOR_WINDOW (Table 7-3) is not sent: with a fixed MPR the requestor would only retransmit into a window that has not moved
 			{
 				std::cout << std::hex << "[RX IBH FSM " << INSTID << "]: out of window psn " << meta.psn << ", NACK" << std::dec << std::endl;
 				droppedPackets++;
