@@ -1,0 +1,62 @@
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "/run/media/pole/shrek/thesis/coyote-experiments/pole11.mrc-transport-protocol-testbench/build/hdl/lynx_pkg.sv" into library work
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "/run/media/pole/shrek/thesis/coyote-experiments/pole11.Coyote/hw/hdl/pkg/lynx_intf.sv" into library work
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "/run/media/pole/shrek/thesis/coyote-experiments/pole11.Coyote/hw/hdl/network/rdma/rdma_imm_arbiter.sv" into library work
+INFO: [VRFC 10-311] analyzing module rdma_imm_arbiter
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "/run/media/pole/shrek/thesis/coyote-experiments/pole11.mrc-transport-protocol-testbench/src/hdl/network/rdma/tb_rdma_imm_arbiter.sv" into library work
+INFO: [VRFC 10-311] analyzing module tb_rdma_imm_arbiter
+Vivado Simulator v2024.2.0
+Copyright 1986-2022 Xilinx, Inc. All Rights Reserved.
+Copyright 2022-2024 Advanced Micro Devices, Inc. All Rights Reserved.
+Running: /tools/Xilinx/Vivado/2024.2/bin/unwrapped/lnx64.o/xelab --timescale 1ns/1ps tb_rdma_imm_arbiter -s tb_rdma_imm_arbiter 
+Multi-threading is on. Using 12 slave threads.
+Starting static elaboration
+Pass Through NonSizing Optimizer
+Completed static elaboration
+Starting simulation data flow analysis
+Completed simulation data flow analysis
+Time Resolution for simulation is 1ps
+Compiling package work.lynxTypes
+Compiling module work.metaIntf(STYPE=imm_t_lynxTypes)
+Compiling module work.rdma_imm_arbiter(s_meta=metaIntf...
+Compiling module work.tb_rdma_imm_arbiter
+Built simulation snapshot tb_rdma_imm_arbiter
+
+****** xsim v2024.2 (64-bit)
+  **** SW Build 5239630 on Fri Nov 08 22:34:34 MST 2024
+  **** IP Build 5239520 on Sun Nov 10 16:12:51 MST 2024
+  **** SharedData Build 5239561 on Fri Nov 08 14:39:27 MST 2024
+  **** Start of session at: Tue Dec 15 10:45:45 2026
+    ** Copyright 1986-2022 Xilinx, Inc. All Rights Reserved.
+    ** Copyright 2022-2024 Advanced Micro Devices, Inc. All Rights Reserved.
+
+source xsim.dir/tb_rdma_imm_arbiter/xsim_script.tcl
+# xsim {tb_rdma_imm_arbiter} -autoloadwcfg -runall
+Time resolution is 1 ps
+run -all
+vFPGA 0: 601 ImmDts
+vFPGA 1: 600 ImmDts
+vFPGA 2: 602 ImmDts
+without vFPGA (dropped): 1197
+PASS: 3000 ImmDts, 3 vFPGAs
+$finish called at time : 17078 ns : File "/run/media/pole/shrek/thesis/coyote-experiments/pole11.mrc-transport-protocol-testbench/src/hdl/network/rdma/tb_rdma_imm_arbiter.sv" Line 121
+exit
+INFO: [Common 17-206] Exiting xsim at Tue Dec 15 10:45:49 2026...
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "/run/media/pole/shrek/thesis/coyote-experiments/pole11.mrc-transport-protocol-testbench/build/hdl/lynx_pkg.sv" into library work
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "/run/media/pole/shrek/thesis/coyote-experiments/pole11.Coyote/hw/hdl/pkg/lynx_intf.sv" into library work
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "/run/media/pole/shrek/thesis/coyote-experiments/pole11.Coyote/hw/hdl/common/queues/fifo.sv" into library work
+INFO: [VRFC 10-311] analyzing module fifo
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "/run/media/pole/shrek/thesis/coyote-experiments/pole11.Coyote/hw/hdl/common/queues/queue_meta.sv" into library work
+INFO: [VRFC 10-311] analyzing module queue_meta
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "/run/media/pole/shrek/thesis/coyote-experiments/pole11.Coyote/hw/hdl/user/cq/rdma_imm_order.sv" into library work
+INFO: [VRFC 10-311] analyzing module rdma_imm_order
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "/run/media/pole/shrek/thesis/coyote-experiments/pole11.mrc-transport-protocol-testbench/src/hdl/user/cq/tb_rdma_imm_order.sv" into library work
+INFO: [VRFC 10-311] analyzing module tb_rdma_imm_order
+Vivado Simulator v2024.2.0
+Copyright 1986-2022 Xilinx, Inc. All Rights Reserved.
+Copyright 2022-2024 Advanced Micro Devices, Inc. All Rights Reserved.
+Running: /tools/Xilinx/Vivado/2024.2/bin/unwrapped/lnx64.o/xelab --timescale 1ns/1ps tb_rdma_imm_order -s tb_rdma_imm_order 
+Multi-threading is on. Using 12 slave threads.
+Starting static elaboration
+Pass Through NonSizing Optimizer
+ERROR: [VRFC 10-2991] 'nodata' is not declared under prefix 'imms' [/run/media/pole/shrek/thesis/coyote-experiments/pole11.mrc-transport-protocol-testbench/src/hdl/user/cq/tb_rdma_imm_order.sv:69]
+ERROR: [XSIM 43-3322] Static elaboration of top level Verilog design unit(s) in library work failed.
