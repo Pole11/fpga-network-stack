@@ -2,135 +2,71 @@
 
 #include "tests.hpp"
 
+namespace
+{
+    struct TestEntry
+    {
+        const char* name;
+        int (*run)();
+    };
+
+    // run in this order. mrc_scenarios is last: its qpn >= MAX_QPS scenario writes past the end of the msn/mr/conn tables
+    // (they do not check the QPN), which in a build without sanitizers corrupts whatever static data follows them
+    const TestEntry tests[] = {
+        {"mrc_transport_protocol",  runMrcTransportProtocolTest},
+        {"rx_process_ibh",          runRxProcessIbhTest},
+        {"rx_split_udp_meta",       runSplitIpUdpMetaTest},
+        {"rx_split_ctrl",           runSplitCtrlTest},
+        {"rx_strip_mrc_eth",        runStripMrcEthTest},
+        {"rx_ibh_fsm",              runRxIbhFsmTest},
+        {"rx_ibh_fsm ext",          runRxIbhFsmExtTest},
+        {"rx_process_exh",          runRxProcessExhTest},
+        {"rx_process_ctrl",         runRxProcessCtrlTest},
+        {"rx_ctrl_fsm",             runRxCtrlFsmTest},
+        {"ipUdpMetaHandler",        runIpUdpMetaHandlerTest},
+        {"merge_rx_pkgs",           runMergeRxPkgsTest},
+        {"rx_exh_payload",          runRxExhPayloadTest},
+        {"drop_ooo_ibh",            runDropOooIbhTest},
+        {"rx front end ext",        runRxFrontendExtTest},
+        {"rx_exh_fsm",              runRxExhFsmTest},
+        {"rx completion pipeline",  runRxCompletionPipelineTest},
+        {"rx_req_fsm",              runRxReqFsmTest},
+        {"rx_req_fsm ext",          runRxReqFsmExtTest},
+        {"rx_ack_cpl",              runRxAckCplTest},
+        {"state_table",             runStateTableTest},
+        {"state_table ext",         runStateTableExtTest},
+        {"imm_table",               runImmTableTest},
+        {"imm_table ext",           runImmTableExtTest},
+        {"mr_table",                runMrTableTest},
+        {"mr_table ext",            runMrTableExtTest},
+        {"msn_table",               runMsnTableTest},
+        {"conn_table",              runConnTableTest},
+        {"qp_interface",            runQpInterfaceTest},
+        {"qp config pipeline",      runQpConfigPipelineTest},
+        {"local_req_handler",       runLocalReqHandlerTest},
+        {"rocev2",                  runRocev2Test},
+        {"mrc_scenarios",           runMrcScenariosTest},
+    };
+}
+
 int main()
 {
-    const int mrcTransportProtocolTestResult = runMrcTransportProtocolTest();
-    const int rxProcessIbhTestResult = runRxProcessIbhTest();
-    const int runSplitIpUdpMetaTestResult = runSplitIpUdpMetaTest();
-    const int runSplitCtrlTestResult = runSplitCtrlTest();
-    const int runStripMrcEthTestResult = runStripMrcEthTest();
-    const int runRxIbhFsmTestResult = runRxIbhFsmTest();
-    const int runRxProcessExhTestResult = runRxProcessExhTest();
-    const int runRxProcessCtrlTestResult = runRxProcessCtrlTest();
-    const int runIpUdpMetaHandlerTestResult = runIpUdpMetaHandlerTest();
-    const int runStateTableTestResult = runStateTableTest();
-    const int runMergeRxPkgsTestResult = runMergeRxPkgsTest();
-    const int runRxExhPayloadTestResult = runRxExhPayloadTest();
-    const int runDropOooIbhTestResult = runDropOooIbhTest();
-    const int runImmTableTestResult = runImmTableTest();
-    const int runMrTableTestResult = runMrTableTest();
-    const int runRxReqFsmTestResult = runRxReqFsmTest();
-    const int runLocalReqHandlerTestResult = runLocalReqHandlerTest();
-    const int runRocev2TestResult = runRocev2Test();
+    const size_t count = sizeof(tests) / sizeof(tests[0]);
+    int results[count];
+    for (size_t i = 0; i < count; ++i)
+        results[i] = tests[i].run();
 
-    std::cout << std::endl << "-- RECAP --" << std::endl;
-
-    if (mrcTransportProtocolTestResult == 0)
-        std::cout << "[PASS] mrc_transport_protocol test" << std::endl;
-    else
-        std::cerr << "[FAIL] mrc_transport_protocol test" << std::endl;
-
-    if (rxProcessIbhTestResult == 0)
-        std::cout << "[PASS] rx_process_ibh test" << std::endl;
-    else
-        std::cerr << "[FAIL] rx_process_ibh test" << std::endl;
-
-    if (runSplitIpUdpMetaTestResult == 0)
-        std::cout << "[PASS] rx_split_udp_meta test" << std::endl;
-    else
-        std::cerr << "[FAIL] rx_split_udp_meta test" << std::endl;
-
-    if (runSplitCtrlTestResult == 0)
-        std::cout << "[PASS] rx_split_ctrl test" << std::endl;
-    else
-        std::cerr << "[FAIL] rx_split_ctrl test" << std::endl;
-
-    if (runStripMrcEthTestResult == 0)
-        std::cout << "[PASS] rx_strip_mrc_eth test" << std::endl;
-    else
-        std::cerr << "[FAIL] rx_strip_mrc_eth test" << std::endl;
-
-    if (runRxIbhFsmTestResult == 0)
-        std::cout << "[PASS] rx_ibh_fsm test" << std::endl;
-    else
-        std::cerr << "[FAIL] rx_ibh_fsm test" << std::endl;
-
-    if (runRxProcessExhTestResult == 0)
-        std::cout << "[PASS] rx_process_exh test" << std::endl;
-    else
-        std::cerr << "[FAIL] rx_process_exh test" << std::endl;
-
-    if (runRxProcessCtrlTestResult == 0)
-        std::cout << "[PASS] rx_process_ctrl test" << std::endl;
-    else
-        std::cerr << "[FAIL] rx_process_ctrl test" << std::endl;
-
-    if (runIpUdpMetaHandlerTestResult == 0)
-        std::cout << "[PASS] ipUdpMetaHandler test" << std::endl;
-    else
-        std::cerr << "[FAIL] ipUdpMetaHandler test" << std::endl;
-
-    if (runStateTableTestResult == 0)
-        std::cout << "[PASS] state_table test" << std::endl;
-    else
-        std::cerr << "[FAIL] state_table test" << std::endl;
-
-    if (runMergeRxPkgsTestResult == 0)
-        std::cout << "[PASS] merge_rx_pkgs test" << std::endl;
-    else
-        std::cerr << "[FAIL] merge_rx_pkgs test" << std::endl;
-
-    if (runRxExhPayloadTestResult == 0)
-        std::cout << "[PASS] rx_exh_payload test" << std::endl;
-    else
-        std::cerr << "[FAIL] rx_exh_payload test" << std::endl;
-
-    if (runDropOooIbhTestResult == 0)
-        std::cout << "[PASS] drop_ooo_ibh test" << std::endl;
-    else
-        std::cerr << "[FAIL] drop_ooo_ibh test" << std::endl;
-
-    if (runImmTableTestResult == 0)
-        std::cout << "[PASS] imm_table test" << std::endl;
-    else
-        std::cerr << "[FAIL] imm_table test" << std::endl;
-
-    if (runMrTableTestResult == 0)
-        std::cout << "[PASS] mr_table test" << std::endl;
-    else
-        std::cerr << "[FAIL] mr_table test" << std::endl;
-
-    if (runRxReqFsmTestResult == 0)
-        std::cout << "[PASS] rx_req_fsm test\n";
-    else
-        std::cerr << "[FAIL] rx_req_fsm test\n";
-
-    if (runLocalReqHandlerTestResult == 0)
-        std::cout << "[PASS] local_req_handler test\n";
-    else
-        std::cerr << "[FAIL] local_req_handler test\n";
-
-    if (runRocev2TestResult == 0)
-        std::cout << "[PASS] rocev2 test\n";
-    else
-        std::cerr << "[FAIL] rocev2 test\n";
-
-    return mrcTransportProtocolTestResult || 
-        rxProcessIbhTestResult || 
-        runSplitIpUdpMetaTestResult || 
-        runSplitCtrlTestResult ||
-        runStripMrcEthTestResult ||
-        runRxIbhFsmTestResult ||
-        runRxProcessExhTestResult ||
-        runRxProcessCtrlTestResult || 
-        runIpUdpMetaHandlerTestResult ||
-        runStateTableTestResult ||
-        runMergeRxPkgsTestResult ||
-        runRxExhPayloadTestResult ||
-        runDropOooIbhTestResult ||
-        runImmTableTestResult ||
-        runMrTableTestResult ||
-        runRxReqFsmTestResult ||
-        runLocalReqHandlerTestResult ||
-        runRocev2TestResult;
+    std::cout << std::dec << std::endl << "-- RECAP --" << std::endl;
+    std::cerr << std::dec;
+    int failed = 0;
+    for (size_t i = 0; i < count; ++i) {
+        if (results[i] == 0) {
+            std::cout << "[PASS] " << tests[i].name << " test" << std::endl;
+        } else {
+            std::cerr << "[FAIL] " << tests[i].name << " test (" << results[i] << ")" << std::endl;
+            ++failed;
+        }
+    }
+    std::cout << failed << " of " << count << " tests failed" << std::endl;
+    return failed != 0;
 }

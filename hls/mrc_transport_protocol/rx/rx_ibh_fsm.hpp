@@ -327,9 +327,11 @@ void rx_ibh_fsm(
 			else // out of window (PSN >= ePSN + MPR or PSN <= ePSN - 2^23): silently dropped, no ACK/NACK, QP state untouched (6.3.1 rule 6)
 				 // PSN_OOR_WINDOW (Table 7-3) is not sent: with a fixed MPR the requestor would only retransmit into a window that has not moved
 			{
+				//std::cout << std::hex << "[RX IBH FSM " << INSTID << "]: out of window psn " << meta.psn << ", dropped" << std::dec << std::endl;
 				std::cout << std::hex << "[RX IBH FSM " << INSTID << "]: out of window psn " << meta.psn << ", NACK" << std::dec << std::endl;
 				droppedPackets++;
 				regInvalidPsnDropCount = droppedPackets;
+				// in case you understand you should not send, comment following line
 				nackOut.write(nackEvent(meta.dest_qp, meta.psn, NACK_PSN_OOR_WINDOW, udpInfo.entropy, meta.rtx, emeta.txTimestamp));
 				ibhDropFifo.write(true);
 				ibhDropMetaFifo.write(fwdPolicy(true, false));
