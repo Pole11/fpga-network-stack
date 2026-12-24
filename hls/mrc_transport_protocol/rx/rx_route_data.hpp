@@ -6,10 +6,10 @@
 // input starts right after the BTH (output of the BTH shifter)
 template <int WIDTH, int INSTID = 0>
 void rx_route_data(
-	stream<net_axis<WIDTH> >& input,
-	stream<bool>&             splitIn,
-	stream<net_axis<WIDTH> >& dataOut,
-	stream<net_axis<WIDTH> >& ctrlOut
+	stream<net_axis<WIDTH> >& rx_shift_bth_2_rx_route_data,
+	stream<bool>&             rx_parse_bth_2_rx_route_data,
+	stream<net_axis<WIDTH> >& rx_route_data_2_rx_rsp_parse_meth,
+	stream<net_axis<WIDTH> >& rx_route_data_2_rx_req_parse
 ) {
 #pragma HLS inline off
 #pragma HLS pipeline II=1
@@ -23,20 +23,20 @@ void rx_route_data(
 	switch (state)
 	{
 	case META:
-		if (!splitIn.empty())
+		if (!rx_parse_bth_2_rx_route_data.empty())
 		{
-			splitIn.read(toCtrl);
+			rx_parse_bth_2_rx_route_data.read(toCtrl);
 			state = FWD;
 		}
 		break;
 	case FWD:
-		if (!input.empty())
+		if (!rx_shift_bth_2_rx_route_data.empty())
 		{
-			input.read(currWord);
+			rx_shift_bth_2_rx_route_data.read(currWord);
 			if (toCtrl)
-				ctrlOut.write(currWord);
+				rx_route_data_2_rx_req_parse.write(currWord);
 			else
-				dataOut.write(currWord);
+				rx_route_data_2_rx_rsp_parse_meth.write(currWord);
 			if (currWord.last)
 				state = META;
 		}

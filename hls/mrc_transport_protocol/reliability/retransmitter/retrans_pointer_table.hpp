@@ -34,9 +34,9 @@ EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 template <int INSTID = 0>
 void retrans_pointer_table(
-    stream<pointerReq>&			    pointerReqFifo,
-	stream<pointerUpdate>&			pointerUpdFifo,
-	stream<retransPointerEntry>& 	pointerRspFifo)
+    stream<pointerReq>&			    process_retransmissions_2_retrans_pointer_table_req,
+	stream<pointerUpdate>&			process_retransmissions_2_retrans_pointer_table_upd,
+	stream<retransPointerEntry>& 	retrans_pointer_table_2_process_retransmissions)
 {
 #pragma HLS PIPELINE II=1
 #pragma HLS INLINE off
@@ -55,9 +55,9 @@ void retrans_pointer_table(
 
 	pointerUpdate upd;
 
-	if (!pointerUpdFifo.empty())
+	if (!process_retransmissions_2_retrans_pointer_table_upd.empty())
 	{
-		pointerUpdFifo.read(upd);
+		process_retransmissions_2_retrans_pointer_table_upd.read(upd);
 		ptr_table[upd.qpn] = upd.entry;
 		if (pt_lockedQP == upd.qpn)
 		{
@@ -65,9 +65,9 @@ void retrans_pointer_table(
 			pt_isLocked = false;
 		}
 	}
-	else if (!pointerReqFifo.empty() && !pt_wait)
+	else if (!process_retransmissions_2_retrans_pointer_table_req.empty() && !pt_wait)
 	{
-		pointerReqFifo.read(pt_req);
+		process_retransmissions_2_retrans_pointer_table_req.read(pt_req);
 		if (pt_req.lock && pt_isLocked)
 		{
 			// another lock queing up, waiting for an upd to clear prev lock
@@ -75,7 +75,7 @@ void retrans_pointer_table(
 		}
 		else
 		{
-			pointerRspFifo.write(ptr_table[pt_req.qpn]);
+			retrans_pointer_table_2_process_retransmissions.write(ptr_table[pt_req.qpn]);
 			if (pt_req.lock)
 			{
 				// lock is claim, can only read, cannot write
@@ -87,7 +87,7 @@ void retrans_pointer_table(
 	else if (pt_wait && !pt_isLocked)
 	{
 		// prev lock cleared
-		pointerRspFifo.write(ptr_table[pt_req.qpn]);
+		retrans_pointer_table_2_process_retransmissions.write(ptr_table[pt_req.qpn]);
 		pt_isLocked = true;
 		pt_lockedQP = pt_req.qpn;
 		pt_wait = false;

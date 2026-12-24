@@ -15,21 +15,21 @@
 
 // it receives:
 // 1. metadata          (op_code, partition_key, dest_qp, psn, validPSN, numPkg, ar = BTH.a, rtx, ts)
-// 2. udpInfoIn         (length, entropy, ecn, dscp of the request: DSCP 10 / 11 marks a packet trimmed by a switch, 7.5.3)
-// 3. exhMetaFifo       (numPkg, rqmsn: METH RQMSN, checked against the head on WriteIMMs, txTimestamp: TSETH, reflected in the SACK,
+// 2. rx_route_meta_2_rx_rsp_check         (length, entropy, ecn, dscp of the request: DSCP 10 / 11 marks a packet trimmed by a switch, 7.5.3)
+// 3. rx_rsp_parse_reth_2_rx_rsp_check       (numPkg, rqmsn: METH RQMSN, checked against the head on WriteIMMs, txTimestamp: TSETH, reflected in the SACK,
 //                       dmaLen: RETH DMA length, checked against the payload, Table 6-14 length errors)
-// 4. probeIn           (qpn, probeId, entropy, txTimestamp): Reliability Probes, answered with a SACK pr = 1
-// 5. stateTable_rsp    (epsn, bitmap, lastmap, immmap, prevAr, maxRcvPsn, lowestUnsackedPsn, rcvdBytes, sackTriggerCnt, rqmsn = head, recvs)
+// 4. rx_req_dispatch_2_rx_rsp_check           (qpn, probeId, entropy, txTimestamp): Reliability Probes, answered with a SACK pr = 1
+// 5. state_table_2_rx_rsp_check    (epsn, bitmap, lastmap, immmap, prevAr, maxRcvPsn, lowestUnsackedPsn, rcvdBytes, sackTriggerCnt, rqmsn = head, recvs)
 // it outputs:
-// 1. stateTable_upd_req        (qpn, epsn, bitmap, lastmap, immmap, prevAr, maxRcvPsn, lowestUnsackedPsn, rcvdBytes, sackTriggerCnt, rqmsn = head + immInc, error)
-// 2. metaOut                   (ibhMeta in, plus msnInc, immInc, cack, ackReq = Transport ACK, sackReq = SACK, rqmsnHead = head before the packet,
+// 1. rx_rsp_check_2_state_table        (qpn, epsn, bitmap, lastmap, immmap, prevAr, maxRcvPsn, lowestUnsackedPsn, rcvdBytes, sackTriggerCnt, rqmsn = head + immInc, error)
+// 2. rx_rsp_check_2_rx_rsp_fsm                   (ibhMeta in, plus msnInc, immInc, cack, ackReq = Transport ACK, sackReq = SACK, rqmsnHead = head before the packet,
 //                              ackOnly = duplicate: rx_rsp_fsm only sends its Transport ACK, with the MSN it reads in order)
-// 3. ibhEventFifo              (qpn, psn, validPsn, isNak, nakCode): NAKs only, a duplicate's ACK goes through metaOut
-// 4. sackOut                   (qpn, cack, ackPsnOffset, sackOffset, sackBitmap, entropy, m, pr, rtx, txTimestamp, oooCount, rcvdBytes)
-// 5. nackOut                   (qpn, psn, reason, entropy, rtx, txTimestamp, udpLen): NACK PSN_OOR_WINDOW for a Write out of the window,
+// 3. rx_rsp_check_2_rx_ack_merge              (qpn, psn, validPsn, isNak, nakCode): NAKs only, a duplicate's ACK goes through rx_rsp_check_2_rx_rsp_fsm
+// 4. rx_rsp_check_2_tx_sched_sack                   (qpn, cack, ackPsnOffset, sackOffset, sackBitmap, entropy, m, pr, rtx, txTimestamp, oooCount, rcvdBytes)
+// 5. rx_rsp_check_2_tx_sched_nack                   (qpn, psn, reason, entropy, rtx, txTimestamp, udpLen): NACK PSN_OOR_WINDOW for a Write out of the window,
 //                              NACK TRIMMED / TRIMMED_LASTHOP for a trimmed Write with a new PSN, udpLen = its length before trimming
-// 6. ibhDropFifo
-// 7. ibhDropMetaFifo           (isDrop, ackOnly = false: a duplicate's ExHeader and length go on with its meta)
+// 6. rx_rsp_check_2_rx_rsp_drop
+// 7. rx_rsp_check_2_rx_rsp_length           (isDrop, ackOnly = false: a duplicate's ExHeader and length go on with its meta)
 // 8. regInvalidPsnDropCount
 
 namespace
@@ -49,14 +49,14 @@ namespace
         bool ar;            // BTH.a
         bool rtx;
         bool ts;
-        bool ecn;           // input: udpInfoIn.ecn (IP ECN = CE)
-        uint16_t udp_len;   // input: udpInfoIn.length
-        uint16_t rqmsn; // input: exhMetaFifo, METH RQMSN (only checked on WriteIMMs)
+        bool ecn;           // input: rx_route_meta_2_rx_rsp_check.ecn (IP ECN = CE)
+        uint16_t udp_len;   // input: rx_route_meta_2_rx_rsp_check.length
+        uint16_t rqmsn; // input: rx_rsp_parse_reth_2_rx_rsp_check, METH RQMSN (only checked on WriteIMMs)
         uint8_t pad;        // input: ibhMeta.padCnt (BTH PadCnt), pad bytes between payload and ICRC
-        int64_t dma_len = -1; // input: exhMetaFifo, RETH DMA length. -1 = a legal one: the payload for ONLY, PMTU + payload for LAST, 1 MB for FIRST / MIDDLE
-        bool key_bad = false; // input: exhMetaFifo.keyOk = !key_bad, RETH.r_key against the QP's memory region
-        int64_t room = -1;    // input: exhMetaFifo.room, bytes of the region from RETH.va. -1 = no region (all ones)
-        uint8_t dscp = 0;     // input: udpInfoIn.dscp, IP DSCP (DSCP_TRIMMED / DSCP_TRIMMED_LASTHOP: trimmed by a switch)
+        int64_t dma_len = -1; // input: rx_rsp_parse_reth_2_rx_rsp_check, RETH DMA length. -1 = a legal one: the payload for ONLY, PMTU + payload for LAST, 1 MB for FIRST / MIDDLE
+        bool key_bad = false; // input: rx_rsp_parse_reth_2_rx_rsp_check.keyOk = !key_bad, RETH.r_key against the QP's memory region
+        int64_t room = -1;    // input: rx_rsp_parse_reth_2_rx_rsp_check.room, bytes of the region from RETH.va. -1 = no region (all ones)
+        uint8_t dscp = 0;     // input: rx_route_meta_2_rx_rsp_check.dscp, IP DSCP (DSCP_TRIMMED / DSCP_TRIMMED_LASTHOP: trimmed by a switch)
 
         // input: state of dest_qp in the state table, written before the packet (like a QP setup) if preload
         bool preload;
@@ -88,50 +88,50 @@ namespace
         bool exp_error;
         int exp_recvsUsed = -1; // resp_recvs_used written back: the new total since setup, not a delta. -1 = not checked
 
-        // expected: metaOut (accepted packets and duplicates), the other ibhMeta fields must be unchanged
+        // expected: rx_rsp_check_2_rx_rsp_fsm (accepted packets and duplicates), the other ibhMeta fields must be unchanged
         bool exp_metaOut;
         uint8_t exp_msnInc;
         uint8_t exp_immInc;
-        bool exp_sackReq;           // Reliability SACK (7.5.2), expected on sackOut (every duplicate has one, 6.3.1 rule 5)
+        bool exp_sackReq;           // Reliability SACK (7.5.2), expected on rx_rsp_check_2_tx_sched_sack (every duplicate has one, 6.3.1 rule 5)
         bool exp_ackReq;            // Transport ACK (6.3.1): AR packet covered by cack, or the last hole before max_rcv_psn closed with an AR pending
         uint32_t exp_cack;
-        // expected: sackOut (cack = exp_cack; bitmap derived from exp_bitmap and exp_sackOffset)
+        // expected: rx_rsp_check_2_tx_sched_sack (cack = exp_cack; bitmap derived from exp_bitmap and exp_sackOffset)
         uint32_t exp_sackOffset;
         uint32_t exp_oooCount;
 
-        // expected: ibhEventFifo, NAKs only (WriteIMM beyond max_wimm_inflight: a NAK Invalid Request with psn)
+        // expected: rx_rsp_check_2_rx_ack_merge, NAKs only (WriteIMM beyond max_wimm_inflight: a NAK Invalid Request with psn)
         bool exp_event;
         uint32_t exp_event_psn;
         uint8_t exp_nak; // AETH NAK code, 0 = an ACK
 
-        // expected: ibhDropFifo, ibhDropMetaFifo, regInvalidPsnDropCount (cumulative)
+        // expected: rx_rsp_check_2_rx_rsp_drop, rx_rsp_check_2_rx_rsp_length, regInvalidPsnDropCount (cumulative)
         bool exp_drop;
         bool exp_isDrop;
-        bool exp_ackOnly;           // duplicate: metaOut.ackOnly, cack = epsn - 1, sackReq and ackReq set, msnInc = immInc = 0
+        bool exp_ackOnly;           // duplicate: rx_rsp_check_2_rx_rsp_fsm.ackOnly, cack = epsn - 1, sackReq and ackReq set, msnInc = immInc = 0
         uint32_t exp_regInvalidPsnDropCount;
 
-        // expected: nackOut, the NACK reason (mrcNackReason), 0 = no NACK. psn, entropy, rtx and txTimestamp are the packet's
+        // expected: rx_rsp_check_2_tx_sched_nack, the NACK reason (mrcNackReason), 0 = no NACK. psn, entropy, rtx and txTimestamp are the packet's
         uint8_t exp_nack = 0;
     };
 
     struct RxIbhFsmTestBench
     {
 #ifdef DBG_IBV
-        hls::stream<psnPkg>         m_axis_dbg;
+        hls::stream<psnPkg>         m_axis_dbg_1;
 #endif
-        hls::stream<ibhMeta>        metaIn;
-        hls::stream<rxUdpInfo>      udpInfoIn;
-        hls::stream<exhMeta>        exhMetaFifo;
-        hls::stream<probeEvent>     probeIn;
-        hls::stream<rxStateRsp>     stateTable_rsp;
+        hls::stream<ibhMeta>        rx_parse_bth_2_rx_rsp_check;
+        hls::stream<rxUdpInfo>      rx_route_meta_2_rx_rsp_check;
+        hls::stream<exhMeta>        rx_rsp_parse_reth_2_rx_rsp_check;
+        hls::stream<probeEvent>     rx_req_dispatch_2_rx_rsp_check;
+        hls::stream<rxStateRsp>     state_table_2_rx_rsp_check;
 
-        hls::stream<rxStateReq>     stateTable_upd_req;
-        hls::stream<ibhMeta>        metaOut;
-        hls::stream<ackEvent>       ibhEventFifo;
-        hls::stream<sackEvent>      sackOut;
-        hls::stream<nackEvent>      nackOut;
-        hls::stream<bool>           ibhDropFifo;
-        hls::stream<fwdPolicy>      ibhDropMetaFifo;
+        hls::stream<rxStateReq>     rx_rsp_check_2_state_table;
+        hls::stream<ibhMeta>        rx_rsp_check_2_rx_rsp_fsm;
+        hls::stream<ackEvent>       rx_rsp_check_2_rx_ack_merge;
+        hls::stream<sackEvent>      rx_rsp_check_2_tx_sched_sack;
+        hls::stream<nackEvent>      rx_rsp_check_2_tx_sched_nack;
+        hls::stream<bool>           rx_rsp_check_2_rx_rsp_drop;
+        hls::stream<fwdPolicy>      rx_rsp_check_2_rx_rsp_length;
         //hls::stream<ap_uint<16> >   stateTableInv;
         ap_uint<32>                 regInvalidPsnDropCount = 0;
 
@@ -144,29 +144,29 @@ namespace
         {
             rx_rsp_check<RX_IBH_FSM_INSTID>(
 #ifdef DBG_IBV
-                m_axis_dbg,
+                m_axis_dbg_1,
     #endif
-                metaIn,
-                udpInfoIn,
-                exhMetaFifo,
-                probeIn,
-                stateTable_rsp,
-                stateTable_upd_req,
-                metaOut,
-                ibhEventFifo,
-                sackOut,
-                nackOut,
-                ibhDropFifo,
-                ibhDropMetaFifo,
+                rx_parse_bth_2_rx_rsp_check,
+                rx_route_meta_2_rx_rsp_check,
+                rx_rsp_parse_reth_2_rx_rsp_check,
+                rx_req_dispatch_2_rx_rsp_check,
+                state_table_2_rx_rsp_check,
+                rx_rsp_check_2_state_table,
+                rx_rsp_check_2_rx_rsp_fsm,
+                rx_rsp_check_2_rx_ack_merge,
+                rx_rsp_check_2_tx_sched_sack,
+                rx_rsp_check_2_tx_sched_nack,
+                rx_rsp_check_2_rx_rsp_drop,
+                rx_rsp_check_2_rx_rsp_length,
                 //stateTableInv,
                 regInvalidPsnDropCount
             );
 #ifdef DBG_IBV
-            while (!m_axis_dbg.empty()) m_axis_dbg.read();
+            while (!m_axis_dbg_1.empty()) m_axis_dbg_1.read();
 #endif
 
-            while (!stateTable_upd_req.empty()) {
-                const rxStateReq req = stateTable_upd_req.read();
+            while (!rx_rsp_check_2_state_table.empty()) {
+                const rxStateReq req = rx_rsp_check_2_state_table.read();
                 rxStateRsp& entry = stateTable[req.qpn];
                 if (req.write) {
                     entry.epsn    = req.epsn;
@@ -183,7 +183,7 @@ namespace
                     if (req.error) entry.valid = false; // state_table moves the QP to ERROR: its packets are dropped from now on
                     writes.push_back(req);
                 } else {
-                    stateTable_rsp.write(entry);
+                    state_table_2_rx_rsp_check.write(entry);
                     ++reads;
                 }
             }
@@ -290,33 +290,33 @@ namespace
             if (tc.exp_recvsUsed >= 0) expect("write.recvsUsed", w.recvsUsed, tc.exp_recvsUsed);
         }
 
-        // metaOut: accepted packets and duplicates (ackOnly), with msnInc / immInc / ackReq / cack computed and everything else unchanged
-        expect("metaOut count", tb.metaOut.size(), tc.exp_metaOut ? 1 : 0);
-        if (tc.exp_metaOut && !tb.metaOut.empty()) {
-            const ibhMeta m = tb.metaOut.read();
-            expect("metaOut.op_code",       m.op_code,       tc.op_code);
-            expect("metaOut.partition_key", m.partition_key, tc.partition_key);
-            expect("metaOut.dest_qp",       m.dest_qp,       tc.dest_qp);
-            expect("metaOut.psn",           m.psn,           tc.psn);
-            expect("metaOut.validPSN",      m.validPSN,      true);
-            expect("metaOut.numPkg",        m.numPkg,        1);
-            expect("metaOut.ar",            m.ar,            tc.ar);
-            expect("metaOut.rtx",           m.rtx,           tc.rtx);
-            expect("metaOut.ts",            m.ts,            tc.ts);
-            expect("metaOut.msnInc",        m.msnInc,        tc.exp_msnInc);
-            expect("metaOut.immInc",        m.immInc,        tc.exp_immInc);
-            expect("metaOut.sackReq",       m.sackReq,       tc.exp_sackReq);
-            expect("metaOut.ackReq",        m.ackReq,        tc.exp_ackReq);
-            expect("metaOut.cack",          m.cack,          tc.exp_cack);
-            expect("metaOut.ackOnly",       m.ackOnly,       tc.exp_ackOnly);
-            expect("metaOut.rqmsnHead",     m.rqmsnHead,     head); // imm_table completes immInc ImmDts from here
+        // rx_rsp_check_2_rx_rsp_fsm: accepted packets and duplicates (ackOnly), with msnInc / immInc / ackReq / cack computed and everything else unchanged
+        expect("rx_rsp_check_2_rx_rsp_fsm count", tb.rx_rsp_check_2_rx_rsp_fsm.size(), tc.exp_metaOut ? 1 : 0);
+        if (tc.exp_metaOut && !tb.rx_rsp_check_2_rx_rsp_fsm.empty()) {
+            const ibhMeta m = tb.rx_rsp_check_2_rx_rsp_fsm.read();
+            expect("rx_rsp_check_2_rx_rsp_fsm.op_code",       m.op_code,       tc.op_code);
+            expect("rx_rsp_check_2_rx_rsp_fsm.partition_key", m.partition_key, tc.partition_key);
+            expect("rx_rsp_check_2_rx_rsp_fsm.dest_qp",       m.dest_qp,       tc.dest_qp);
+            expect("rx_rsp_check_2_rx_rsp_fsm.psn",           m.psn,           tc.psn);
+            expect("rx_rsp_check_2_rx_rsp_fsm.validPSN",      m.validPSN,      true);
+            expect("rx_rsp_check_2_rx_rsp_fsm.numPkg",        m.numPkg,        1);
+            expect("rx_rsp_check_2_rx_rsp_fsm.ar",            m.ar,            tc.ar);
+            expect("rx_rsp_check_2_rx_rsp_fsm.rtx",           m.rtx,           tc.rtx);
+            expect("rx_rsp_check_2_rx_rsp_fsm.ts",            m.ts,            tc.ts);
+            expect("rx_rsp_check_2_rx_rsp_fsm.msnInc",        m.msnInc,        tc.exp_msnInc);
+            expect("rx_rsp_check_2_rx_rsp_fsm.immInc",        m.immInc,        tc.exp_immInc);
+            expect("rx_rsp_check_2_rx_rsp_fsm.sackReq",       m.sackReq,       tc.exp_sackReq);
+            expect("rx_rsp_check_2_rx_rsp_fsm.ackReq",        m.ackReq,        tc.exp_ackReq);
+            expect("rx_rsp_check_2_rx_rsp_fsm.cack",          m.cack,          tc.exp_cack);
+            expect("rx_rsp_check_2_rx_rsp_fsm.ackOnly",       m.ackOnly,       tc.exp_ackOnly);
+            expect("rx_rsp_check_2_rx_rsp_fsm.rqmsnHead",     m.rqmsnHead,     head); // imm_table completes immInc ImmDts from here
         }
 
-        // sackOut: accepted packets with sackReq, and every duplicate (6.3.1 rule 5, its sackReq is set)
+        // rx_rsp_check_2_tx_sched_sack: accepted packets with sackReq, and every duplicate (6.3.1 rule 5, its sackReq is set)
         const bool exp_sack = tc.exp_metaOut && tc.exp_sackReq;
-        expect("sackOut count", tb.sackOut.size(), exp_sack ? 1 : 0);
-        if (exp_sack && !tb.sackOut.empty()) {
-            const sackEvent e = tb.sackOut.read();
+        expect("rx_rsp_check_2_tx_sched_sack count", tb.rx_rsp_check_2_tx_sched_sack.size(), exp_sack ? 1 : 0);
+        if (exp_sack && !tb.rx_rsp_check_2_tx_sched_sack.empty()) {
+            const sackEvent e = tb.rx_rsp_check_2_tx_sched_sack.read();
             const uint32_t cack = tc.exp_cack;
             expect("sack.qpn",          e.qpn,          tc.dest_qp);
             expect("sack.cack",         e.cack,         cack);
@@ -333,10 +333,10 @@ namespace
             expect("sack.rcvdBytes",    e.rcvdBytes,    (tc.exp_rcvdBytes + 255) >> 8); // 256 B units, rounded up
         }
 
-        // nackOut: out of the window (Table 7-3) or trimmed (7.5.3). Only a trimmed NACK carries the UDP length (7.5.5.6)
-        expect("nackOut count", tb.nackOut.size(), tc.exp_nack ? 1 : 0);
-        if (tc.exp_nack && !tb.nackOut.empty()) {
-            const nackEvent e = tb.nackOut.read();
+        // rx_rsp_check_2_tx_sched_nack: out of the window (Table 7-3) or trimmed (7.5.3). Only a trimmed NACK carries the UDP length (7.5.5.6)
+        expect("rx_rsp_check_2_tx_sched_nack count", tb.rx_rsp_check_2_tx_sched_nack.size(), tc.exp_nack ? 1 : 0);
+        if (tc.exp_nack && !tb.rx_rsp_check_2_tx_sched_nack.empty()) {
+            const nackEvent e = tb.rx_rsp_check_2_tx_sched_nack.read();
             const bool trimNack = tc.exp_nack == NACK_TRIMMED || tc.exp_nack == NACK_TRIMMED_LASTHOP;
             expect("nack.qpn",         e.qpn,         tc.dest_qp);
             expect("nack.psn",         e.psn,         tc.psn);
@@ -347,10 +347,10 @@ namespace
             expect("nack.udpLen",      e.udpLen,      trimNack ? tc.udp_len : 0);
         }
 
-        // ibhEventFifo: NAKs (Invalid Request, Remote Access, Remote Operational Error). A duplicate's ACK is in metaOut
-        expect("event count", tb.ibhEventFifo.size(), tc.exp_event ? 1 : 0);
-        if (tc.exp_event && !tb.ibhEventFifo.empty()) {
-            const ackEvent e = tb.ibhEventFifo.read();
+        // rx_rsp_check_2_rx_ack_merge: NAKs (Invalid Request, Remote Access, Remote Operational Error). A duplicate's ACK is in rx_rsp_check_2_rx_rsp_fsm
+        expect("event count", tb.rx_rsp_check_2_rx_ack_merge.size(), tc.exp_event ? 1 : 0);
+        if (tc.exp_event && !tb.rx_rsp_check_2_rx_ack_merge.empty()) {
+            const ackEvent e = tb.rx_rsp_check_2_rx_ack_merge.read();
             expect("event.qpn",      e.qpn,      tc.dest_qp);
             expect("event.psn",      e.psn,      tc.exp_event_psn);
             expect("event.validPsn", e.validPsn, true);
@@ -359,33 +359,33 @@ namespace
         }
 
         // drop decision: one value on each stream for every packet
-        expect("ibhDropFifo count", tb.ibhDropFifo.size(), 1);
-        if (!tb.ibhDropFifo.empty()) expect("ibhDropFifo", tb.ibhDropFifo.read(), tc.exp_drop);
-        expect("ibhDropMetaFifo count", tb.ibhDropMetaFifo.size(), 1);
-        if (!tb.ibhDropMetaFifo.empty()) {
-            const fwdPolicy p = tb.ibhDropMetaFifo.read();
+        expect("rx_rsp_check_2_rx_rsp_drop count", tb.rx_rsp_check_2_rx_rsp_drop.size(), 1);
+        if (!tb.rx_rsp_check_2_rx_rsp_drop.empty()) expect("rx_rsp_check_2_rx_rsp_drop", tb.rx_rsp_check_2_rx_rsp_drop.read(), tc.exp_drop);
+        expect("rx_rsp_check_2_rx_rsp_length count", tb.rx_rsp_check_2_rx_rsp_length.size(), 1);
+        if (!tb.rx_rsp_check_2_rx_rsp_length.empty()) {
+            const fwdPolicy p = tb.rx_rsp_check_2_rx_rsp_length.read();
             expect("fwdPolicy.isDrop",  p.isDrop,  tc.exp_isDrop);
             expect("fwdPolicy.ackOnly", p.ackOnly, false);
         }
         expect("regInvalidPsnDropCount", tb.regInvalidPsnDropCount, tc.exp_regInvalidPsnDropCount);
 
         // both inputs consumed
-        if (!tb.metaIn.empty())         fail("metaIn not consumed");
-        if (!tb.exhMetaFifo.empty())    fail("exhMetaFifo not consumed");
-        if (!tb.stateTable_rsp.empty()) fail("stateTable_rsp not consumed");
-        if (!tb.udpInfoIn.empty())      fail("udpInfoIn not consumed");
+        if (!tb.rx_parse_bth_2_rx_rsp_check.empty())         fail("rx_parse_bth_2_rx_rsp_check not consumed");
+        if (!tb.rx_rsp_parse_reth_2_rx_rsp_check.empty())    fail("rx_rsp_parse_reth_2_rx_rsp_check not consumed");
+        if (!tb.state_table_2_rx_rsp_check.empty()) fail("state_table_2_rx_rsp_check not consumed");
+        if (!tb.rx_route_meta_2_rx_rsp_check.empty())      fail("rx_route_meta_2_rx_rsp_check not consumed");
 
         // whatever is left must not leak into the next test case
-        while (!tb.metaOut.empty())         tb.metaOut.read();
-        while (!tb.ibhEventFifo.empty())    tb.ibhEventFifo.read();
-        while (!tb.sackOut.empty())         tb.sackOut.read();
-        while (!tb.nackOut.empty())         tb.nackOut.read();
-        while (!tb.ibhDropFifo.empty())     tb.ibhDropFifo.read();
-        while (!tb.ibhDropMetaFifo.empty()) tb.ibhDropMetaFifo.read();
-        while (!tb.metaIn.empty())          tb.metaIn.read();
-        while (!tb.udpInfoIn.empty())       tb.udpInfoIn.read();
-        while (!tb.exhMetaFifo.empty())     tb.exhMetaFifo.read();
-        while (!tb.stateTable_rsp.empty())  tb.stateTable_rsp.read();
+        while (!tb.rx_rsp_check_2_rx_rsp_fsm.empty())         tb.rx_rsp_check_2_rx_rsp_fsm.read();
+        while (!tb.rx_rsp_check_2_rx_ack_merge.empty())    tb.rx_rsp_check_2_rx_ack_merge.read();
+        while (!tb.rx_rsp_check_2_tx_sched_sack.empty())         tb.rx_rsp_check_2_tx_sched_sack.read();
+        while (!tb.rx_rsp_check_2_tx_sched_nack.empty())         tb.rx_rsp_check_2_tx_sched_nack.read();
+        while (!tb.rx_rsp_check_2_rx_rsp_drop.empty())     tb.rx_rsp_check_2_rx_rsp_drop.read();
+        while (!tb.rx_rsp_check_2_rx_rsp_length.empty()) tb.rx_rsp_check_2_rx_rsp_length.read();
+        while (!tb.rx_parse_bth_2_rx_rsp_check.empty())          tb.rx_parse_bth_2_rx_rsp_check.read();
+        while (!tb.rx_route_meta_2_rx_rsp_check.empty())       tb.rx_route_meta_2_rx_rsp_check.read();
+        while (!tb.rx_rsp_parse_reth_2_rx_rsp_check.empty())     tb.rx_rsp_parse_reth_2_rx_rsp_check.read();
+        while (!tb.state_table_2_rx_rsp_check.empty())  tb.state_table_2_rx_rsp_check.read();
         tb.reads = 0;
         tb.writes.clear();
 
@@ -403,7 +403,7 @@ namespace
     // out of window (epsn + 128 or more ahead): a Write of a valid QP is NACKed PSN_OOR_WINDOW (Table 7-3), drop, policy (true, false), nothing written.
     // preloaded QPs start like after a QP setup: lowest_unsacked_psn = epsn - 1, counters 0, max_rcv_psn from the bitmap.
     // rows: designated initializers in the order of IbhFsmTestCase, a field that is not listed is 0 / false.
-    // one line per group: packet, preloaded state, expected state write, expected metaOut, expected event and drop
+    // one line per group: packet, preloaded state, expected state write, expected rx_rsp_check_2_rx_rsp_fsm, expected event and drop
     const IbhFsmTestCase ibhFsmTestCases[] = {
         {.name = "RSP CHECK 01 in order ONLY a", .op_code = MRC_RDMA_WRITE_ONLY, .partition_key = 0xFFFF, .dest_qp = 1, .psn = 0x100, .ar = true, .udp_len = 1080,
          .preload = true, .epsn = 0x100,
@@ -582,7 +582,7 @@ namespace
          .exp_drop = true, .exp_ackOnly = true, .exp_regInvalidPsnDropCount = 8},
         // receive WQEs: every WriteIMM completion consumes one. A packet that completes more WriteIMMs than the receives left:
         // NAK Remote Operational Error with the PSN of the first released WriteIMM that finds no receive WQE (the packet psn when it is the
-        // only one), packet dropped, no metaOut, none of its completions released, QP to ERROR (6.3.3, Table 6-15)
+        // only one), packet dropped, no rx_rsp_check_2_rx_rsp_fsm, none of its completions released, QP to ERROR (6.3.3, Table 6-15)
         {.name = "RSP CHECK 43 IMM ahead of hole, 1 recv", .op_code = MRC_RDMA_WRITE_ONLY_IMM, .partition_key = 0xFFFF, .dest_qp = 10, .psn = 0xA01, .udp_len = 1080, .rqmsn = 2,
          .preload = true, .epsn = 0xA00, .recvs = 1,
          .exp_write = true, .exp_epsn = 0xA00, .exp_bitmap = BIT(1), .exp_lastmap = BIT(1), .exp_immmap = BIT(1), .exp_maxRcvPsn = 0xA01, .exp_lowestUnsackedPsn = 0x9FF, .exp_rcvdBytes = 1120, .exp_sackTriggerCnt = 1032, .exp_rqmsn = 1, .exp_recvsUsed = 0,
@@ -681,7 +681,7 @@ namespace
          .exp_metaOut = true, .exp_msnInc = 1, .exp_sackReq = true, .exp_cack = 0x1101,
          .exp_regInvalidPsnDropCount = 10},
         // Length errors (Table 6-14 2 and 3, "Same as RC"), only on a new PSN: NAK Invalid Request with the packet PSN, packet dropped,
-        // no metaOut and no SACK (even with a and CE), QP to ERROR. The QP state is written back as it was (counters apart) with error.
+        // no rx_rsp_check_2_rx_rsp_fsm and no SACK (even with a and CE), QP to ERROR. The QP state is written back as it was (counters apart) with error.
         // payload = UDP length - headers (Table 6-2: UDP 8, BTH 12, METH 4, [TSETH 4], RETH 16, [ImmDt 4], ICRC 4) - BTH PadCnt
         // 2) ONLY must carry exactly the DMA length (the whole message, Table 6-5), any other packet at most the DMA length
         // 3) a: 0 <= ONLY <= PMTU, b: FIRST, MIDDLE == PMTU, c: 1 <= LAST <= PMTU
@@ -930,31 +930,31 @@ static int runProbeChecks(RxIbhFsmTestBench& tb)
         if (got != exp) fail(field + " " + got.to_string(16) + " != " + exp.to_string(16));
     };
     auto noSideOutputs = [&]() {
-        expect("metaOut count",         tb.metaOut.size(),         0);
-        expect("event count",           tb.ibhEventFifo.size(),    0);
-        expect("nackOut count",         tb.nackOut.size(),         0);
-        expect("ibhDropFifo count",     tb.ibhDropFifo.size(),     0);
-        expect("ibhDropMetaFifo count", tb.ibhDropMetaFifo.size(), 0);
-        if (!tb.probeIn.empty())        fail("probeIn not consumed");
-        if (!tb.stateTable_rsp.empty()) fail("stateTable_rsp not consumed");
+        expect("rx_rsp_check_2_rx_rsp_fsm count",         tb.rx_rsp_check_2_rx_rsp_fsm.size(),         0);
+        expect("event count",           tb.rx_rsp_check_2_rx_ack_merge.size(),    0);
+        expect("rx_rsp_check_2_tx_sched_nack count",         tb.rx_rsp_check_2_tx_sched_nack.size(),         0);
+        expect("rx_rsp_check_2_rx_rsp_drop count",     tb.rx_rsp_check_2_rx_rsp_drop.size(),     0);
+        expect("rx_rsp_check_2_rx_rsp_length count", tb.rx_rsp_check_2_rx_rsp_length.size(), 0);
+        if (!tb.rx_req_dispatch_2_rx_rsp_check.empty())        fail("rx_req_dispatch_2_rx_rsp_check not consumed");
+        if (!tb.state_table_2_rx_rsp_check.empty()) fail("state_table_2_rx_rsp_check not consumed");
     };
     auto drain = [&]() {
-        while (!tb.metaOut.empty())         tb.metaOut.read();
-        while (!tb.ibhEventFifo.empty())    tb.ibhEventFifo.read();
-        while (!tb.ibhDropFifo.empty())     tb.ibhDropFifo.read();
-        while (!tb.ibhDropMetaFifo.empty()) tb.ibhDropMetaFifo.read();
-        while (!tb.sackOut.empty())         tb.sackOut.read();
-        while (!tb.nackOut.empty())         tb.nackOut.read();
-        while (!tb.probeIn.empty())         tb.probeIn.read();
-        while (!tb.stateTable_rsp.empty())  tb.stateTable_rsp.read();
+        while (!tb.rx_rsp_check_2_rx_rsp_fsm.empty())         tb.rx_rsp_check_2_rx_rsp_fsm.read();
+        while (!tb.rx_rsp_check_2_rx_ack_merge.empty())    tb.rx_rsp_check_2_rx_ack_merge.read();
+        while (!tb.rx_rsp_check_2_rx_rsp_drop.empty())     tb.rx_rsp_check_2_rx_rsp_drop.read();
+        while (!tb.rx_rsp_check_2_rx_rsp_length.empty()) tb.rx_rsp_check_2_rx_rsp_length.read();
+        while (!tb.rx_rsp_check_2_tx_sched_sack.empty())         tb.rx_rsp_check_2_tx_sched_sack.read();
+        while (!tb.rx_rsp_check_2_tx_sched_nack.empty())         tb.rx_rsp_check_2_tx_sched_nack.read();
+        while (!tb.rx_req_dispatch_2_rx_rsp_check.empty())         tb.rx_req_dispatch_2_rx_rsp_check.read();
+        while (!tb.state_table_2_rx_rsp_check.empty())  tb.state_table_2_rx_rsp_check.read();
         tb.reads = 0;
         tb.writes.clear();
     };
     auto checkProbeSack = [&](uint32_t qpn, uint32_t cack, uint16_t id, uint32_t entropy, uint16_t ts,
                               uint32_t offset, ap_uint<64> bitmap, uint32_t ooo, uint32_t rcvd) {
-        expect("sackOut count", tb.sackOut.size(), 1);
-        if (tb.sackOut.empty()) return;
-        const sackEvent e = tb.sackOut.read();
+        expect("rx_rsp_check_2_tx_sched_sack count", tb.rx_rsp_check_2_tx_sched_sack.size(), 1);
+        if (tb.rx_rsp_check_2_tx_sched_sack.empty()) return;
+        const sackEvent e = tb.rx_rsp_check_2_tx_sched_sack.read();
         expect("sack.qpn",          e.qpn,          qpn);
         expect("sack.cack",         e.cack,         cack);
         expect("sack.ackPsnOffset", e.ackPsnOffset, id);
@@ -997,7 +997,7 @@ static int runProbeChecks(RxIbhFsmTestBench& tb)
 
     name = "RSP CHECK P1 probe";
     std::cout << "\n" << name << "\n" << std::endl;
-    tb.probeIn.write(probeEvent(20, 0xBEEF, 0x1234C0DE, 0x5555));
+    tb.rx_req_dispatch_2_rx_rsp_check.write(probeEvent(20, 0xBEEF, 0x1234C0DE, 0x5555));
     for (int c = 0; c < 4; ++c) tb.tickOneCycle();
     expect("state table reads", tb.reads, 1);
     // max_rcv_psn - lowest = 71 > 64: no rotation, sack_base = cack. bit 0 = 0x1FFF, bit 3 = 0x2002, 0x2046 is bit 71 (outside)
@@ -1009,7 +1009,7 @@ static int runProbeChecks(RxIbhFsmTestBench& tb)
     name = "RSP CHECK P2 probe again, window rotated";
     std::cout << "\n" << name << "\n" << std::endl;
     rxStateRsp before = tb.stateTable[20];
-    tb.probeIn.write(probeEvent(20, 0x0001, 0xABCD0001, 0));
+    tb.rx_req_dispatch_2_rx_rsp_check.write(probeEvent(20, 0x0001, 0xABCD0001, 0));
     for (int c = 0; c < 4; ++c) tb.tickOneCycle();
     expect("state table reads", tb.reads, 1);
     // max_rcv_psn - lowest (0x203F) = 7 <= 64: sack_base = max_rcv_psn - 64 = 0x2006, offset 7 from cack
@@ -1022,34 +1022,34 @@ static int runProbeChecks(RxIbhFsmTestBench& tb)
     std::cout << "\n" << name << "\n" << std::endl;
     rxStateRsp qp21(0x100, 0); qp21.valid = false;
     tb.stateTable[21] = qp21;
-    tb.probeIn.write(probeEvent(21, 0x0002, 0, 0));
+    tb.rx_req_dispatch_2_rx_rsp_check.write(probeEvent(21, 0x0002, 0, 0));
     for (int c = 0; c < 4; ++c) tb.tickOneCycle();
     expect("state table reads", tb.reads, 1);
     expect("state table writes", tb.writes.size(), 0);
-    expect("sackOut count", tb.sackOut.size(), 0);
+    expect("rx_rsp_check_2_tx_sched_sack count", tb.rx_rsp_check_2_tx_sched_sack.size(), 0);
     noSideOutputs();
     drain();
 
     // a request and a probe both waiting: the request is served first, the probe SACK carries its cack
     name = "RSP CHECK P4 request before probe";
     std::cout << "\n" << name << "\n" << std::endl;
-    tb.metaIn.write(ibhMeta(MRC_RDMA_WRITE_ONLY, 0xFFFF, 20, 0x2000, true, false, false, false));
-    tb.udpInfoIn.write(rxUdpInfo(1080, 0x11, false));
-    tb.exhMetaFifo.write(exhMeta(1, 0, 0, 1080 - 44));
-    tb.probeIn.write(probeEvent(20, 0x0003, 0x22, 0x33));
+    tb.rx_parse_bth_2_rx_rsp_check.write(ibhMeta(MRC_RDMA_WRITE_ONLY, 0xFFFF, 20, 0x2000, true, false, false, false));
+    tb.rx_route_meta_2_rx_rsp_check.write(rxUdpInfo(1080, 0x11, false));
+    tb.rx_rsp_parse_reth_2_rx_rsp_check.write(exhMeta(1, 0, 0, 1080 - 44));
+    tb.rx_req_dispatch_2_rx_rsp_check.write(probeEvent(20, 0x0003, 0x22, 0x33));
     for (int c = 0; c < 6; ++c) tb.tickOneCycle();
     expect("state table reads", tb.reads, 2);
     expect("state table writes", tb.writes.size(), 2);
-    expect("metaOut count", tb.metaOut.size(), 1);
-    expect("sackOut count", tb.sackOut.size(), 1);
-    if (!tb.sackOut.empty()) {
-        const sackEvent e = tb.sackOut.read();
+    expect("rx_rsp_check_2_rx_rsp_fsm count", tb.rx_rsp_check_2_rx_rsp_fsm.size(), 1);
+    expect("rx_rsp_check_2_tx_sched_sack count", tb.rx_rsp_check_2_tx_sched_sack.size(), 1);
+    if (!tb.rx_rsp_check_2_tx_sched_sack.empty()) {
+        const sackEvent e = tb.rx_rsp_check_2_tx_sched_sack.read();
         expect("sack.pr",   e.pr,   true);
         expect("sack.cack", e.cack, 0x2000);
         expect("sack.ackPsnOffset", e.ackPsnOffset, 0x0003);
     }
-    expect("ibhDropFifo count", tb.ibhDropFifo.size(), 1);
-    if (!tb.probeIn.empty()) fail("probeIn not consumed");
+    expect("rx_rsp_check_2_rx_rsp_drop count", tb.rx_rsp_check_2_rx_rsp_drop.size(), 1);
+    if (!tb.rx_req_dispatch_2_rx_rsp_check.empty()) fail("rx_req_dispatch_2_rx_rsp_check not consumed");
     drain();
 
     expect("regInvalidPsnDropCount", tb.regInvalidPsnDropCount, regBefore);
@@ -1071,12 +1071,12 @@ int runRxRspCheckTest()
             //tb.stateTableInv.write(tc.dest_qp & 0xFFFF); // like state_table does on a QP setup
         }
         tb.stateTable[tc.dest_qp & 0xFFFF].recvsPosted += tc.post; // like qp_ctrl does on a post
-        tb.metaIn.write(buildIbhMeta(tc));
-        tb.udpInfoIn.write(rxUdpInfo(tc.udp_len, rowEntropy(tcIndex), tc.ecn, tc.dscp));
+        tb.rx_parse_bth_2_rx_rsp_check.write(buildIbhMeta(tc));
+        tb.rx_route_meta_2_rx_rsp_check.write(rxUdpInfo(tc.udp_len, rowEntropy(tcIndex), tc.ecn, tc.dscp));
         exhMeta em(1, tc.rqmsn, rowTimestamp(tcIndex), rowDmaLen(tc));
         em.keyOk = !tc.key_bad;
         if (tc.room >= 0) em.room = (uint32_t) tc.room;
-        tb.exhMetaFifo.write(em);
+        tb.rx_rsp_parse_reth_2_rx_rsp_check.write(em);
         const uint16_t head = tb.stateTable[tc.dest_qp & 0xFFFF].rqmsn.to_uint();
 
         // 5 is the number of cycles needed for every input to be processed (would be 4 without cache! Reason about it)

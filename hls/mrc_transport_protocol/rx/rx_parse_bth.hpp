@@ -7,15 +7,15 @@
 template <int WIDTH, int INSTID = 0>
 void rx_parse_bth(
 #ifdef DBG_IBV
-	stream<psnPkg>& m_axis_dbg,
+	stream<psnPkg>& m_axis_dbg_0,
 #endif
-	stream<net_axis<WIDTH> >& input,
-	stream<ibhMeta>& rspCheckMetaOut,           // WRITEs only
-	stream<mrcEthMeta>& rspMethMetaOut,         // WRITEs only: does it carry a TSETH
-	stream<mrcCtrlBthMeta>& reqMetaOut,         // control packets only
-	stream<bool>& isCtrlDataOut,                // every packet, true = control
-	stream<bool>& isCtrlUdpOut,                 // every packet, true = control
-	stream<net_axis<WIDTH> >& forwardInputOut,
+	stream<net_axis<WIDTH> >& s_axis_rx_data,
+	stream<ibhMeta>& rx_parse_bth_2_rx_rsp_check,           // WRITEs only
+	stream<mrcEthMeta>& rx_parse_bth_2_rx_rsp_parse_meth,         // WRITEs only: does it carry a TSETH
+	stream<mrcCtrlBthMeta>& rx_parse_bth_2_rx_req_parse,         // control packets only
+	stream<bool>& rx_parse_bth_2_rx_route_data,                // every packet, true = control
+	stream<bool>& rx_parse_bth_2_rx_route_meta,                 // every packet, true = control
+	stream<net_axis<WIDTH> >& rx_parse_bth_2_rx_shift_bth,
 	ap_uint<32>& regIbvCountRx
 ) {
 #pragma HLS inline off
@@ -27,33 +27,33 @@ void rx_parse_bth(
 
 	net_axis<WIDTH> currWord;
 
-	if (!input.empty()) {
-		input.read(currWord);
+	if (!s_axis_rx_data.empty()) {
+		s_axis_rx_data.read(currWord);
 		bth.parseWord(currWord.data);
 
 		if (bth.isReady()) {
-			forwardInputOut.write(currWord);
+			rx_parse_bth_2_rx_shift_bth.write(currWord);
 
 			if (!metaWritten) {
 				mrcOpCode opCode = bth.getOpCode();
 				bool isCtrl = checkIfMrcCtrl(opCode);
-				std::cout << "[rx_parse_bth " << INSTID << "]: input psn " << std::hex << bth.getPsn() << std::endl;
+				std::cout << "[rx_parse_bth " << INSTID << "]: s_axis_rx_data psn " << std::hex << bth.getPsn() << std::endl;
 
-				isCtrlDataOut.write(isCtrl);
-				isCtrlUdpOut.write(isCtrl);
+				rx_parse_bth_2_rx_route_data.write(isCtrl);
+				rx_parse_bth_2_rx_route_meta.write(isCtrl);
 				if (isCtrl)
 				{
 					// SACK/NACK/PROBE/EP: dqp and psn have an opcode-dependent meaning (Table 7-6),
 					// these packets never go through the RC PSN checks of rx_rsp_check
-					reqMetaOut.write(mrcCtrlBthMeta(opCode, bth.getPartitionKey(), bth.getDstQP(), bth.getPsn(),
+					rx_parse_bth_2_rx_req_parse.write(mrcCtrlBthMeta(opCode, bth.getPartitionKey(), bth.getDstQP(), bth.getPsn(),
 					                                 bth.getAckReq(), bth.getRtx()));
 				}
 				else
 				{
 					ibhMeta m(opCode, bth.getPartitionKey(), bth.getDstQP(), bth.getPsn(), true, bth.getAckReq(), bth.getRtx(), bth.getTs());
 					m.padCnt = bth.getPadCnt();
-					rspCheckMetaOut.write(m);
-					rspMethMetaOut.write(mrcEthMeta(opCode, bth.getTs(), bth.getDstQP()(15, 0)));
+					rx_parse_bth_2_rx_rsp_check.write(m);
+					rx_parse_bth_2_rx_rsp_parse_meth.write(mrcEthMeta(opCode, bth.getTs(), bth.getDstQP()(15, 0)));
 				}
 				metaWritten = true;
 
@@ -69,7 +69,7 @@ void rx_parse_bth(
 			metaWritten = false;
 
 #ifdef DBG_IBV
-		m_axis_dbg.write(psnPkg(bth.getOpCode(), bth.getPsn(), bth.getDstQP(), currWord.last));
+		m_axis_dbg_0.write(psnPkg(bth.getOpCode(), bth.getPsn(), bth.getDstQP(), currWord.last));
 #endif
 		}
 	}

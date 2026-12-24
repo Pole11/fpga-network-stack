@@ -33,8 +33,8 @@ EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "retransmitter_types.hpp"
 
 template <int INSTID = 0>
-void freelist_handler(	stream<ap_uint<16> >& rt_releaseFifo,
-						stream<ap_uint<16> >& rt_freeListFifo)
+void freelist_handler(	stream<ap_uint<16> >& process_retransmissions_2_freelist_handler,
+						stream<ap_uint<16> >& freelist_handler_2_process_retransmissions)
 {
 #pragma HLS PIPELINE II=1
 #pragma HLS INLINE off
@@ -42,14 +42,14 @@ void freelist_handler(	stream<ap_uint<16> >& rt_releaseFifo,
 	static ap_uint<16> freeListCounter = 0;
 	#pragma HLS reset variable=freeListCounter
 
-	if (!rt_releaseFifo.empty())
+	if (!process_retransmissions_2_freelist_handler.empty())
 	{
-		rt_freeListFifo.write(rt_releaseFifo.read());
+		freelist_handler_2_process_retransmissions.write(process_retransmissions_2_freelist_handler.read());
 	}
 	// at start, loads every pointer into the free list
-	else if (freeListCounter < META_TABLE_SIZE && !rt_freeListFifo.full())
+	else if (freeListCounter < META_TABLE_SIZE && !freelist_handler_2_process_retransmissions.full())
 	{
-		rt_freeListFifo.write(freeListCounter);
+		freelist_handler_2_process_retransmissions.write(freeListCounter);
 		freeListCounter++;
 	}
 }

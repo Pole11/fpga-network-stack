@@ -40,54 +40,54 @@ EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 // Releases them on ACK (and completes their work requests), and sends them again on NACK or timeout
 template <int INSTID = 0>
 void retransmitter(
-	stream<retransUpdate>&	rx2retrans_upd,
-    stream<retransRdInit>&  retrans2rx_init,
-	stream<retransmission>& rx2retrans_req,
-	stream<retransmission>& timer2retrans_req,
-	stream<retransEntry>&	tx2retrans_insertRequest,
-	stream<retransEvent>&	retrans2event,
-	stream<qpStateEvent>&	state2retrans_evt
+	stream<retransUpdate>&	rx_req_fsm_2_retransmitter_upd,
+    stream<retransRdInit>&  retransmitter_2_rx_req_out,
+	stream<retransmission>& rx_req_fsm_2_retransmitter_req,
+	stream<retransmission>& transport_timer_2_retransmitter,
+	stream<retransEntry>&	retrans_insert_merge_2_retransmitter,
+	stream<retransEvent>&	retransmitter_2_tx_req_wqe,
+	stream<qpStateEvent>&	tx_req_wqe_2_retransmitter
 ) {
 #pragma HLS INLINE
 
-	static stream<pointerReq>				rt_pointerReqFifo("rt_pointerReqFifo");
-	static stream<pointerUpdate>			rt_pointerUpdFifo("rt_pointerUpdFifo");
-	static stream<retransPointerEntry> 		rt_pointerRspFifo("rt_pointerRspFifo");
-	#pragma HLS STREAM depth=2 variable=rt_pointerReqFifo
-	#pragma HLS STREAM depth=2 variable=rt_pointerUpdFifo
-	#pragma HLS STREAM depth=2 variable=rt_pointerRspFifo
+	static stream<pointerReq>				process_retransmissions_2_retrans_pointer_table_req("process_retransmissions_2_retrans_pointer_table_req");
+	static stream<pointerUpdate>			process_retransmissions_2_retrans_pointer_table_upd("process_retransmissions_2_retrans_pointer_table_upd");
+	static stream<retransPointerEntry> 		retrans_pointer_table_2_process_retransmissions("retrans_pointer_table_2_process_retransmissions");
+	#pragma HLS STREAM depth=2 variable=process_retransmissions_2_retrans_pointer_table_req
+	#pragma HLS STREAM depth=2 variable=process_retransmissions_2_retrans_pointer_table_upd
+	#pragma HLS STREAM depth=2 variable=retrans_pointer_table_2_process_retransmissions
 
-	static stream<retransMetaReq>				rt_metaReqFifo("rt_metaReqFifo");
-	static stream<retransMetaEntry>			rt_metaRspFifo("rt_metaRspFifo");
-	#pragma HLS STREAM depth=2 variable=rt_metaReqFifo
-	#pragma HLS STREAM depth=2 variable=rt_metaRspFifo
+	static stream<retransMetaReq>				process_retransmissions_2_retrans_meta_table("process_retransmissions_2_retrans_meta_table");
+	static stream<retransMetaEntry>			retrans_meta_table_2_process_retransmissions("retrans_meta_table_2_process_retransmissions");
+	#pragma HLS STREAM depth=2 variable=process_retransmissions_2_retrans_meta_table
+	#pragma HLS STREAM depth=2 variable=retrans_meta_table_2_process_retransmissions
 
-	static stream<ap_uint<16> > rt_freeListFifo("rt_freeListFifo");
-	#pragma HLS STREAM depth=META_TABLE_SIZE variable=rt_freeListFifo
-	static stream<ap_uint<16> > rt_releaseFifo("rt_releaseFifo");
-	#pragma HLS STREAM depth=2 variable=rt_releaseFifo
+	static stream<ap_uint<16> > freelist_handler_2_process_retransmissions("freelist_handler_2_process_retransmissions");
+	#pragma HLS STREAM depth=META_TABLE_SIZE variable=freelist_handler_2_process_retransmissions
+	static stream<ap_uint<16> > process_retransmissions_2_freelist_handler("process_retransmissions_2_freelist_handler");
+	#pragma HLS STREAM depth=2 variable=process_retransmissions_2_freelist_handler
 
-	freelist_handler<INSTID>(rt_releaseFifo, rt_freeListFifo);
+	freelist_handler<INSTID>(process_retransmissions_2_freelist_handler, freelist_handler_2_process_retransmissions);
 
-	retrans_pointer_table<INSTID>(rt_pointerReqFifo, rt_pointerUpdFifo, rt_pointerRspFifo);
+	retrans_pointer_table<INSTID>(process_retransmissions_2_retrans_pointer_table_req, process_retransmissions_2_retrans_pointer_table_upd, retrans_pointer_table_2_process_retransmissions);
 
-	retrans_meta_table<INSTID>( rt_metaReqFifo,
-						rt_metaRspFifo);
+	retrans_meta_table<INSTID>( process_retransmissions_2_retrans_meta_table,
+						retrans_meta_table_2_process_retransmissions);
 
 	process_retransmissions<INSTID>(
-		rx2retrans_upd,
-        retrans2rx_init,
-		rx2retrans_req,
-		timer2retrans_req,
-		tx2retrans_insertRequest,
-		rt_pointerReqFifo,
-		rt_pointerUpdFifo,
-		rt_pointerRspFifo,
-		rt_metaReqFifo,
-		rt_metaRspFifo,
-		rt_freeListFifo,
-		rt_releaseFifo,
-		retrans2event,
-		state2retrans_evt
+		rx_req_fsm_2_retransmitter_upd,
+        retransmitter_2_rx_req_out,
+		rx_req_fsm_2_retransmitter_req,
+		transport_timer_2_retransmitter,
+		retrans_insert_merge_2_retransmitter,
+		process_retransmissions_2_retrans_pointer_table_req,
+		process_retransmissions_2_retrans_pointer_table_upd,
+		retrans_pointer_table_2_process_retransmissions,
+		process_retransmissions_2_retrans_meta_table,
+		retrans_meta_table_2_process_retransmissions,
+		freelist_handler_2_process_retransmissions,
+		process_retransmissions_2_freelist_handler,
+		retransmitter_2_tx_req_wqe,
+		tx_req_wqe_2_retransmitter
 	);
 }

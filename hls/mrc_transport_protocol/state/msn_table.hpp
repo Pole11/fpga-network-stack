@@ -80,18 +80,18 @@ struct dmaState
 
 
 template <int INSTID>
-void msn_table(hls::stream<rxMsnReq>& rxRspFsm_req,
-					hls::stream<ap_uint<16> >& txExt_req,
-					hls::stream<ifMsnReq>& qpCtrl_init,
-					hls::stream<dmaState>& rxRspFsm_rsp,
-					hls::stream<txMsnRsp>& txExt_rsp);
+void msn_table(hls::stream<rxMsnReq>& rx_rsp_fsm_2_msn_table,
+					hls::stream<ap_uint<16> >& tx_hdr_ext_2_msn_table,
+					hls::stream<ifMsnReq>& qp_ctrl_2_msn_table,
+					hls::stream<dmaState>& msn_table_2_rx_rsp_fsm,
+					hls::stream<txMsnRsp>& msn_table_2_tx_hdr_ext);
 
 template <int INSTID = 0>
-void msn_table(hls::stream<rxMsnReq>&		rxRspFsm_req,
-					hls::stream<ap_uint<16> >&	txExt_req,
-					hls::stream<ifMsnReq>&	qpCtrl_init,
-					hls::stream<dmaState>&		rxRspFsm_rsp,
-					hls::stream<txMsnRsp>&	txExt_rsp)
+void msn_table(hls::stream<rxMsnReq>&		rx_rsp_fsm_2_msn_table,
+					hls::stream<ap_uint<16> >&	tx_hdr_ext_2_msn_table,
+					hls::stream<ifMsnReq>&	qp_ctrl_2_msn_table,
+					hls::stream<dmaState>&		msn_table_2_rx_rsp_fsm,
+					hls::stream<txMsnRsp>&	msn_table_2_tx_hdr_ext)
 {
 #pragma HLS PIPELINE II=1
 #pragma HLS INLINE off
@@ -107,9 +107,9 @@ void msn_table(hls::stream<rxMsnReq>&		rxRspFsm_req,
 	ifMsnReq ifRequest;
 	ap_uint<16> qpn;
 
-	if (!rxRspFsm_req.empty())
+	if (!rx_rsp_fsm_2_msn_table.empty())
 	{
-		rxRspFsm_req.read(rxRequest);
+		rx_rsp_fsm_2_msn_table.read(rxRequest);
 		if (rxRequest.write && rxRequest.qpn < MAX_QPS)
 		{
 			msn_table[rxRequest.qpn].msn = rxRequest.msn;
@@ -119,17 +119,17 @@ void msn_table(hls::stream<rxMsnReq>&		rxRspFsm_req,
 		}
 		else if (!rxRequest.write)
 		{
-			rxRspFsm_rsp.write(dmaState(msn_table[rxRequest.qpn % MAX_QPS]));
+			msn_table_2_rx_rsp_fsm.write(dmaState(msn_table[rxRequest.qpn % MAX_QPS]));
 		}
 	}
-	else if (!txExt_req.empty())
+	else if (!tx_hdr_ext_2_msn_table.empty())
 	{
-		txExt_req.read(qpn);
-		txExt_rsp.write(txMsnRsp(msn_table[qpn % MAX_QPS].msn, msn_table[qpn % MAX_QPS].r_key));
+		tx_hdr_ext_2_msn_table.read(qpn);
+		msn_table_2_tx_hdr_ext.write(txMsnRsp(msn_table[qpn % MAX_QPS].msn, msn_table[qpn % MAX_QPS].r_key));
 	}
-	else if (!qpCtrl_init.empty())
+	else if (!qp_ctrl_2_msn_table.empty())
 	{
-		qpCtrl_init.read(ifRequest);
+		qp_ctrl_2_msn_table.read(ifRequest);
 		std::cout << std::hex << "[msn_table " << INSTID << "]: MSN init " << ifRequest.init << " for qpn " << ifRequest.qpn << std::endl;
 		if (ifRequest.qpn < MAX_QPS)
 			msn_table[ifRequest.qpn].r_key = ifRequest.r_key;

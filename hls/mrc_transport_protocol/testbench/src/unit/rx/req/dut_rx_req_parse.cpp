@@ -14,10 +14,10 @@
 
 // it receives:
 // 1. input         control packets after the BTH (AETH, SETH + CC_STATE, NETH, PETH, ERTH, EETH)
-// 2. bthMetaIn     op_code, partition_key, dest_qp, psn, ackReq, rtx
-// 3. udpMetaIn     their_address, their_port, my_port, length
+// 2. rx_parse_bth_2_rx_req_parse     op_code, partition_key, dest_qp, psn, ackReq, rtx
+// 3. rx_route_meta_2_rx_req_parse     their_address, their_port, my_port, length
 // it outputs
-// 1. metaOut       BTH fields, udpLength, srcAddress, srcPort, lengthOk, raw (first MRC_CTRL_HDR_SIZE bits of the packet)
+// 1. rx_req_parse_2_rx_req_dispatch       BTH fields, udpLength, srcAddress, srcPort, lengthOk, raw (first MRC_CTRL_HDR_SIZE bits of the packet)
 
 namespace
 {
@@ -44,25 +44,25 @@ namespace
         // input: packet after the BTH
         std::vector<uint8_t> header;
 
-        // expected (the other metaOut fields are the inputs, raw is the first 36 bytes of the packet)
+        // expected (the other rx_req_parse_2_rx_req_dispatch fields are the inputs, raw is the first 36 bytes of the packet)
         bool exp_lengthOk;
     };
 
     struct RxProcessCtrlTestBench
     {
-        hls::stream<net_axis<DATA_WIDTH> >  input;
-        hls::stream<mrcCtrlBthMeta>         bthMetaIn;
-        hls::stream<ipUdpMeta>              udpMetaIn;
+        hls::stream<net_axis<DATA_WIDTH> >  rx_route_data_2_rx_req_parse;
+        hls::stream<mrcCtrlBthMeta>         rx_parse_bth_2_rx_req_parse;
+        hls::stream<ipUdpMeta>              rx_route_meta_2_rx_req_parse;
 
-        hls::stream<mrcCtrlMeta<DATA_WIDTH> > metaOut;
+        hls::stream<mrcCtrlMeta<DATA_WIDTH> > rx_req_parse_2_rx_req_dispatch;
 
         void tickOneCycle()
         {
             rx_req_parse<DATA_WIDTH, RX_PROCESS_CTRL_INSTID>(
-                input,
-                bthMetaIn,
-                udpMetaIn,
-                metaOut
+                rx_route_data_2_rx_req_parse,
+                rx_parse_bth_2_rx_req_parse,
+                rx_route_meta_2_rx_req_parse,
+                rx_req_parse_2_rx_req_dispatch
             );
         }
     };
@@ -83,10 +83,10 @@ namespace
         for (size_t b = 0; b < std::min<size_t>(tc.header.size(), MRC_CTRL_HDR_SIZE / 8); ++b)
             expRaw(b * 8 + 7, b * 8) = tc.header[b];
 
-        // metaOut: exactly one per packet, however long the packet is
-        expect("metaOut count", tb.metaOut.size(), 1);
-        if (!tb.metaOut.empty()) {
-            mrcCtrlMeta<DATA_WIDTH> m = tb.metaOut.read();
+        // rx_req_parse_2_rx_req_dispatch: exactly one per packet, however long the packet is
+        expect("rx_req_parse_2_rx_req_dispatch count", tb.rx_req_parse_2_rx_req_dispatch.size(), 1);
+        if (!tb.rx_req_parse_2_rx_req_dispatch.empty()) {
+            mrcCtrlMeta<DATA_WIDTH> m = tb.rx_req_parse_2_rx_req_dispatch.read();
             expect("op_code",       m.op_code,       tc.op_code);
             expect("partition_key", m.partition_key, tc.partition_key);
             expect("dest_qp",       m.dest_qp,       tc.dest_qp);
@@ -101,15 +101,15 @@ namespace
         }
 
         // all inputs consumed: the words after the header are drained, not left for the next packet
-        if (!tb.input.empty())     fail("input words not consumed");
-        if (!tb.bthMetaIn.empty()) fail("bthMetaIn not consumed");
-        if (!tb.udpMetaIn.empty()) fail("udpMetaIn not consumed");
+        if (!tb.rx_route_data_2_rx_req_parse.empty())     fail("input words not consumed");
+        if (!tb.rx_parse_bth_2_rx_req_parse.empty()) fail("rx_parse_bth_2_rx_req_parse not consumed");
+        if (!tb.rx_route_meta_2_rx_req_parse.empty()) fail("rx_route_meta_2_rx_req_parse not consumed");
 
         // whatever is left must not leak into the next test case
-        while (!tb.metaOut.empty())   tb.metaOut.read();
-        while (!tb.input.empty())     tb.input.read();
-        while (!tb.bthMetaIn.empty()) tb.bthMetaIn.read();
-        while (!tb.udpMetaIn.empty()) tb.udpMetaIn.read();
+        while (!tb.rx_req_parse_2_rx_req_dispatch.empty())   tb.rx_req_parse_2_rx_req_dispatch.read();
+        while (!tb.rx_route_data_2_rx_req_parse.empty())     tb.rx_route_data_2_rx_req_parse.read();
+        while (!tb.rx_parse_bth_2_rx_req_parse.empty()) tb.rx_parse_bth_2_rx_req_parse.read();
+        while (!tb.rx_route_meta_2_rx_req_parse.empty()) tb.rx_route_meta_2_rx_req_parse.read();
 
         return returnValue;
     }
@@ -196,8 +196,8 @@ int runRxReqParseTest()
         const ProcessCtrlTestCase& tc = processCtrlTestCases[tcIndex];
         std::cout << "\n" << tc.name << "\n" << std::endl;
 
-        tb.bthMetaIn.write(mrcCtrlBthMeta(tc.op_code, tc.partition_key, tc.dest_qp, tc.psn, tc.ackReq, tc.rtx));
-        tb.udpMetaIn.write(ipUdpMeta(tc.their_address, tc.their_port, RDMA_DEFAULT_PORT, tc.udp_length));
+        tb.rx_parse_bth_2_rx_req_parse.write(mrcCtrlBthMeta(tc.op_code, tc.partition_key, tc.dest_qp, tc.psn, tc.ackReq, tc.rtx));
+        tb.rx_route_meta_2_rx_req_parse.write(ipUdpMeta(tc.their_address, tc.their_port, RDMA_DEFAULT_PORT, tc.udp_length));
 
         size_t wordCount = 0;
         const size_t bytesPerWord = DATA_WIDTH / 8;
@@ -213,7 +213,7 @@ int runRxReqParseTest()
             }
             wordToSend.last = byteIndex + bytesPerWord >= tc.header.size();
 
-            tb.input.write(wordToSend);
+            tb.rx_route_data_2_rx_req_parse.write(wordToSend);
             ++wordCount;
         }
 

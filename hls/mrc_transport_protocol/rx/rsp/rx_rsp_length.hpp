@@ -6,11 +6,11 @@
 // Only packets whose payload is written go on to rx_rsp_fsm
 template <int WIDTH, int INSTID = 0>
 void rx_rsp_length(
-	stream<ipUdpMeta>&        input,
-	stream<ExHeader<WIDTH> >& exHeaderInput,
-	stream<fwdPolicy>&        dropMetaIn,
-	stream<ap_uint<16> >&     exh_lengthFifo,
-	stream<ExHeader<WIDTH> >& exHeaderOutput
+	stream<ipUdpMeta>&        rx_route_meta_2_rx_rsp_length,
+	stream<ExHeader<WIDTH> >& rx_rsp_parse_reth_2_rx_rsp_length,
+	stream<fwdPolicy>&        rx_rsp_check_2_rx_rsp_length,
+	stream<ap_uint<16> >&     rx_rsp_length_2_rx_rsp_fsm_len,
+	stream<ExHeader<WIDTH> >& rx_rsp_length_2_rx_rsp_fsm_hdr
 ) {
 #pragma HLS inline off
 #pragma HLS pipeline II=1
@@ -19,15 +19,15 @@ void rx_rsp_length(
 	ExHeader<WIDTH> header;
 	fwdPolicy policy;
 
-	if (!input.empty() && !exHeaderInput.empty() && !dropMetaIn.empty())
+	if (!rx_route_meta_2_rx_rsp_length.empty() && !rx_rsp_parse_reth_2_rx_rsp_length.empty() && !rx_rsp_check_2_rx_rsp_length.empty())
 	{
-		input.read(meta);
-		exHeaderInput.read(header);
-		dropMetaIn.read(policy);
+		rx_route_meta_2_rx_rsp_length.read(meta);
+		rx_rsp_parse_reth_2_rx_rsp_length.read(header);
+		rx_rsp_check_2_rx_rsp_length.read(policy);
 		if (!policy.isDrop && !policy.ackOnly)
 		{
-			exh_lengthFifo.write(meta.length);
-			exHeaderOutput.write(header);
+			rx_rsp_length_2_rx_rsp_fsm_len.write(meta.length);
+			rx_rsp_length_2_rx_rsp_fsm_hdr.write(header);
 		}
 	}
 }

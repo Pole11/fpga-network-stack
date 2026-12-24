@@ -17,15 +17,15 @@
 #include "mrc_transport_protocol/ctrl/qp_ctrl.hpp"
 
 // qp_ctrl: one host command (qpContext) per transaction, selected by virtual_address:
-//   QP_CMD_SET_RKEY        r_key update only            -> msnTable_init (qpn, r_key, init = false)
-//   QP_CMD_SET_REMOTE_PSN  remote PSN only              -> stateTable_req selective (requestor PSNs reset, responder kept)
-//   QP_CMD_MR_SET_KEY      local memory region key      -> mrTable_upd  (MR_SET_KEY, value = r_key)
-//   QP_CMD_MR_SET_REGION   local memory region          -> mrTable_upd  (MR_SET_REGION, base = {remote_psn, local_psn}, len = r_key)
-//   QP_CMD_LMR_SET_REGION  local source buffer          -> lmrTable_upd (MR_SET_REGION, base = {remote_psn, local_psn}, len = r_key)
-//   QP_CMD_POST_RECV       post r_key receive WQEs      -> stateTable_req post_recv, recvs = posted (from the state read) + r_key, 16 bits
+//   QP_CMD_SET_RKEY        r_key update only            -> qp_ctrl_2_msn_table (qpn, r_key, init = false)
+//   QP_CMD_SET_REMOTE_PSN  remote PSN only              -> qp_ctrl_2_state_table selective (requestor PSNs reset, responder kept)
+//   QP_CMD_MR_SET_KEY      local memory region key      -> qp_ctrl_2_mr_table  (MR_SET_KEY, value = r_key)
+//   QP_CMD_MR_SET_REGION   local memory region          -> qp_ctrl_2_mr_table  (MR_SET_REGION, base = {remote_psn, local_psn}, len = r_key)
+//   QP_CMD_LMR_SET_REGION  local source buffer          -> qp_ctrl_2_lmr_table (MR_SET_REGION, base = {remote_psn, local_psn}, len = r_key)
+//   QP_CMD_POST_RECV       post r_key receive WQEs      -> qp_ctrl_2_state_table post_recv, recvs = posted (from the state read) + r_key, 16 bits
 //   anything else          full setup (new connection)  -> state (newState, remote_psn, local_psn), MSN init (r_key, init = true),
 //                                                          MR_CLEAR on both MR tables
-// Every command first reads the state of its QP (one read on stateTable_req, answered on stateTable_rsp)
+// Every command first reads the state of its QP (one read on qp_ctrl_2_state_table, answered on state_table_2_qp_ctrl)
 // and produces its outputs once the answer is there. Nothing else is produced.
 //
 // runQpCtrlTest:           qp_ctrl alone (INSTID 30), the testbench plays the state table
@@ -110,31 +110,31 @@ namespace
 
     struct QpiTestBench
     {
-        hls::stream<qpContext>       contextIn;
-        hls::stream<stateTableEntry> stateTable2qpi_rsp;
-        hls::stream<ifStateReq>      qpi2stateTable_upd_req;
-        hls::stream<ifMsnReq>        if2msnTable_init;
-        hls::stream<ifMrReq>         if2mrTable_upd;
-        hls::stream<ifMrReq>         if2lmrTable_upd;
+        hls::stream<qpContext>       s_axis_qp_interface;
+        hls::stream<stateTableEntry> state_table_2_qp_ctrl;
+        hls::stream<ifStateReq>      qp_ctrl_2_state_table;
+        hls::stream<ifMsnReq>        qp_ctrl_2_msn_table;
+        hls::stream<ifMrReq>         qp_ctrl_2_mr_table;
+        hls::stream<ifMrReq>         qp_ctrl_2_lmr_table;
 
         void tickOneCycle()
         {
-            qp_ctrl<QPI_INSTID>(contextIn, stateTable2qpi_rsp, qpi2stateTable_upd_req, if2msnTable_init, if2mrTable_upd, if2lmrTable_upd);
+            qp_ctrl<QPI_INSTID>(s_axis_qp_interface, state_table_2_qp_ctrl, qp_ctrl_2_state_table, qp_ctrl_2_msn_table, qp_ctrl_2_mr_table, qp_ctrl_2_lmr_table);
         }
 
         bool outputsEmpty()
         {
-            return qpi2stateTable_upd_req.empty() && if2msnTable_init.empty() && if2mrTable_upd.empty() && if2lmrTable_upd.empty();
+            return qp_ctrl_2_state_table.empty() && qp_ctrl_2_msn_table.empty() && qp_ctrl_2_mr_table.empty() && qp_ctrl_2_lmr_table.empty();
         }
 
         void drain()
         {
-            while (!contextIn.empty()) contextIn.read();
-            while (!stateTable2qpi_rsp.empty()) stateTable2qpi_rsp.read();
-            while (!qpi2stateTable_upd_req.empty()) qpi2stateTable_upd_req.read();
-            while (!if2msnTable_init.empty()) if2msnTable_init.read();
-            while (!if2mrTable_upd.empty()) if2mrTable_upd.read();
-            while (!if2lmrTable_upd.empty()) if2lmrTable_upd.read();
+            while (!s_axis_qp_interface.empty()) s_axis_qp_interface.read();
+            while (!state_table_2_qp_ctrl.empty()) state_table_2_qp_ctrl.read();
+            while (!qp_ctrl_2_state_table.empty()) qp_ctrl_2_state_table.read();
+            while (!qp_ctrl_2_msn_table.empty()) qp_ctrl_2_msn_table.read();
+            while (!qp_ctrl_2_mr_table.empty()) qp_ctrl_2_mr_table.read();
+            while (!qp_ctrl_2_lmr_table.empty()) qp_ctrl_2_lmr_table.read();
         }
     };
 
@@ -213,12 +213,12 @@ namespace
         std::cout << "\n" << tc.name << "\n" << std::endl;
 
         // 1. the command is taken and the state of its QP is read, nothing else yet
-        tb.contextIn.write(qpContext(tc.newState, tc.qpn, tc.remote_psn, tc.local_psn, tc.r_key, tc.vaddr));
+        tb.s_axis_qp_interface.write(qpContext(tc.newState, tc.qpn, tc.remote_psn, tc.local_psn, tc.r_key, tc.vaddr));
         tb.tickOneCycle();
-        expect("command consumed", tb.contextIn.empty(), true);
-        expect("state reads", tb.qpi2stateTable_upd_req.size(), 1);
-        if (!tb.qpi2stateTable_upd_req.empty()) {
-            const ifStateReq r = tb.qpi2stateTable_upd_req.read();
+        expect("command consumed", tb.s_axis_qp_interface.empty(), true);
+        expect("state reads", tb.qp_ctrl_2_state_table.size(), 1);
+        if (!tb.qp_ctrl_2_state_table.empty()) {
+            const ifStateReq r = tb.qp_ctrl_2_state_table.read();
             expect("state read: write", r.write, false);
             expect("state read: qpn", r.qpn, tc.qpn);
         }
@@ -230,21 +230,21 @@ namespace
         if (!tb.outputsEmpty()) fail("output without the state answer");
 
         // 3. the answer: exactly the outputs of the command
-        tb.stateTable2qpi_rsp.write(qpiResponse(tc.posted));
+        tb.state_table_2_qp_ctrl.write(qpiResponse(tc.posted));
         tb.tickOneCycle();
-        expect("state answer consumed", tb.stateTable2qpi_rsp.empty(), true);
+        expect("state answer consumed", tb.state_table_2_qp_ctrl.empty(), true);
 
         const bool expState = tc.cmd == CMD_SETUP || tc.cmd == CMD_RPSN || tc.cmd == CMD_POST;
         const bool expMsn   = tc.cmd == CMD_SETUP || tc.cmd == CMD_RKEY;
         const bool expMr    = tc.cmd == CMD_SETUP || tc.cmd == CMD_MR_KEY || tc.cmd == CMD_MR_REGION;
         const bool expLmr   = tc.cmd == CMD_SETUP || tc.cmd == CMD_LMR_REGION;
-        expect("state writes", tb.qpi2stateTable_upd_req.size(), expState);
-        expect("msn requests", tb.if2msnTable_init.size(), expMsn);
-        expect("mr requests", tb.if2mrTable_upd.size(), expMr);
-        expect("lmr requests", tb.if2lmrTable_upd.size(), expLmr);
+        expect("state writes", tb.qp_ctrl_2_state_table.size(), expState);
+        expect("msn requests", tb.qp_ctrl_2_msn_table.size(), expMsn);
+        expect("mr requests", tb.qp_ctrl_2_mr_table.size(), expMr);
+        expect("lmr requests", tb.qp_ctrl_2_lmr_table.size(), expLmr);
 
-        if (expState && !tb.qpi2stateTable_upd_req.empty()) {
-            const ifStateReq r = tb.qpi2stateTable_upd_req.read();
+        if (expState && !tb.qp_ctrl_2_state_table.empty()) {
+            const ifStateReq r = tb.qp_ctrl_2_state_table.read();
             expect("state: qpn", r.qpn, tc.qpn);
             expect("state: write", r.write, true);
             expect("state: post_recv", r.post_recv, tc.cmd == CMD_POST);
@@ -259,15 +259,15 @@ namespace
                 }
             }
         }
-        if (expMsn && !tb.if2msnTable_init.empty()) {
-            const ifMsnReq r = tb.if2msnTable_init.read();
+        if (expMsn && !tb.qp_ctrl_2_msn_table.empty()) {
+            const ifMsnReq r = tb.qp_ctrl_2_msn_table.read();
             expect("msn: qpn", r.qpn, tc.qpn);
             expect("msn: r_key", r.r_key, tc.r_key);
             expect("msn: init", r.init, tc.cmd == CMD_SETUP);
         }
         for (int t = 0; t < 2; ++t) {
             const bool exp = t == 0 ? expMr : expLmr;
-            hls::stream<ifMrReq>& s = t == 0 ? tb.if2mrTable_upd : tb.if2lmrTable_upd;
+            hls::stream<ifMrReq>& s = t == 0 ? tb.qp_ctrl_2_mr_table : tb.qp_ctrl_2_lmr_table;
             const std::string p = t == 0 ? "mr: " : "lmr: ";
             if (!exp || s.empty()) continue;
             const ifMrReq r = s.read();
@@ -316,17 +316,17 @@ namespace
             qpContext(READY_RECV, 9, 0, 0, 0xFFFF, 0xCAFEBEEF),              // post 0xFFFF -> 9 (wrap)
         };
         const size_t n = sizeof(cmds) / sizeof(cmds[0]);
-        for (const qpContext& c : cmds) tb.contextIn.write(c);
+        for (const qpContext& c : cmds) tb.s_axis_qp_interface.write(c);
 
         uint16_t posted = 7; // whatever the QP had: the setup does not reset it in the model, qp_ctrl only adds
         size_t reads = 0, pendingReads = 0;
-        std::vector<std::string> order; // what came out on qpi2stateTable_upd_req
+        std::vector<std::string> order; // what came out on qp_ctrl_2_state_table
         std::vector<uint16_t> recvs;
         size_t msn = 0, mr = 0, lmr = 0;
         for (int cycle = 0; cycle < 100; ++cycle) {
             tb.tickOneCycle();
-            while (!tb.qpi2stateTable_upd_req.empty()) {
-                const ifStateReq r = tb.qpi2stateTable_upd_req.read();
+            while (!tb.qp_ctrl_2_state_table.empty()) {
+                const ifStateReq r = tb.qp_ctrl_2_state_table.read();
                 if (!r.write) {
                     order.push_back("read");
                     ++reads;
@@ -340,13 +340,13 @@ namespace
                     if (!r.selective_update_remote_psn) posted = 0; // a full setup clears it in the table
                 }
             }
-            while (!tb.if2msnTable_init.empty()) { tb.if2msnTable_init.read(); ++msn; }
-            while (!tb.if2mrTable_upd.empty()) { tb.if2mrTable_upd.read(); ++mr; }
-            while (!tb.if2lmrTable_upd.empty()) { tb.if2lmrTable_upd.read(); ++lmr; }
+            while (!tb.qp_ctrl_2_msn_table.empty()) { tb.qp_ctrl_2_msn_table.read(); ++msn; }
+            while (!tb.qp_ctrl_2_mr_table.empty()) { tb.qp_ctrl_2_mr_table.read(); ++mr; }
+            while (!tb.qp_ctrl_2_lmr_table.empty()) { tb.qp_ctrl_2_lmr_table.read(); ++lmr; }
             // the state table answers one cycle later
             if (pendingReads > 0) {
                 if (pendingReads > 1) fail("a second state read before the answer of the first");
-                tb.stateTable2qpi_rsp.write(qpiResponse(posted));
+                tb.state_table_2_qp_ctrl.write(qpiResponse(posted));
                 pendingReads = 0;
             }
         }
@@ -363,8 +363,8 @@ namespace
         if (msn != 2) fail("msn requests " + std::to_string(msn) + " != 2");
         if (mr != 3)  fail("mr requests " + std::to_string(mr) + " != 3");
         if (lmr != 2) fail("lmr requests " + std::to_string(lmr) + " != 2");
-        if (!tb.contextIn.empty()) fail("commands left");
-        if (!tb.stateTable2qpi_rsp.empty()) fail("state answer not consumed");
+        if (!tb.s_axis_qp_interface.empty()) fail("commands left");
+        if (!tb.state_table_2_qp_ctrl.empty()) fail("state answer not consumed");
         tb.drain();
         return ok ? 0 : 1;
     }
@@ -379,21 +379,21 @@ namespace
             ok = false;
         };
         std::cout << "\n" << name << "\n" << std::endl;
-        tb.contextIn.write(qpContext(READY_RECV, qpn, 0x123, 0x456, 3, vaddr));
+        tb.s_axis_qp_interface.write(qpContext(READY_RECV, qpn, 0x123, 0x456, 3, vaddr));
         for (int cycle = 0; cycle < 6; ++cycle) {
             tb.tickOneCycle();
-            while (!tb.qpi2stateTable_upd_req.empty()) {
-                const ifStateReq r = tb.qpi2stateTable_upd_req.read();
-                if (!r.write) { tb.stateTable2qpi_rsp.write(qpiResponse(5)); continue; }
+            while (!tb.qp_ctrl_2_state_table.empty()) {
+                const ifStateReq r = tb.qp_ctrl_2_state_table.read();
+                if (!r.write) { tb.state_table_2_qp_ctrl.write(qpiResponse(5)); continue; }
                 // DUT BUG?: a 24-bit qp_num is cut to 16 bits by the request structs, 0x010005 becomes a write to QP 5
                 if (r.qpn < MAX_QPS) fail("state write for valid QP " + hex(r.qpn.to_uint()));
             }
-            while (!tb.if2msnTable_init.empty()) {
-                const ifMsnReq r = tb.if2msnTable_init.read();
+            while (!tb.qp_ctrl_2_msn_table.empty()) {
+                const ifMsnReq r = tb.qp_ctrl_2_msn_table.read();
                 // DUT BUG?: as above, 24-bit qp_num truncated to a valid QP
                 if (r.qpn < MAX_QPS) fail("msn request for valid QP " + hex(r.qpn.to_uint()));
             }
-            for (hls::stream<ifMrReq>* s : {&tb.if2mrTable_upd, &tb.if2lmrTable_upd}) {
+            for (hls::stream<ifMrReq>* s : {&tb.qp_ctrl_2_mr_table, &tb.qp_ctrl_2_lmr_table}) {
                 while (!s->empty()) {
                     const ifMrReq r = s->read();
                     // DUT BUG?: as above, 24-bit qp_num truncated to a valid QP
@@ -401,8 +401,8 @@ namespace
                 }
             }
         }
-        if (!tb.contextIn.empty()) fail("command not consumed");
-        if (!tb.stateTable2qpi_rsp.empty()) fail("state answer not consumed: the FSM is stuck");
+        if (!tb.s_axis_qp_interface.empty()) fail("command not consumed");
+        if (!tb.state_table_2_qp_ctrl.empty()) fail("state answer not consumed: the FSM is stuck");
         tb.drain();
         return ok ? 0 : 1;
     }
@@ -412,40 +412,40 @@ namespace
     struct QpConfigTestBench
     {
         // host
-        hls::stream<qpContext>       contextIn;
+        hls::stream<qpContext>       s_axis_qp_interface;
         // qp_ctrl <-> tables, like mrc_transport_protocol.cpp
-        hls::stream<stateTableEntry> stateTable2qpi_rsp;
-        hls::stream<ifStateReq>      qpi2stateTable_upd_req;
-        hls::stream<ifMsnReq>        if2msnTable_init;
-        hls::stream<ifMrReq>         if2mrTable_upd;
-        hls::stream<ifMrReq>         if2lmrTable_upd;
+        hls::stream<stateTableEntry> state_table_2_qp_ctrl;
+        hls::stream<ifStateReq>      qp_ctrl_2_state_table;
+        hls::stream<ifMsnReq>        qp_ctrl_2_msn_table;
+        hls::stream<ifMrReq>         qp_ctrl_2_mr_table;
+        hls::stream<ifMrReq>         qp_ctrl_2_lmr_table;
         // the other clients of the tables: the testbench uses them to dirty and to read the state
-        hls::stream<rxStateReq>      rxIbh2stateTable_upd_req;
-        hls::stream<reqStateReq>     rxCtrl2stateTable_upd_req;
-        hls::stream<txStateReq>      txIbh2stateTable_upd_req;
-        hls::stream<rxStateRsp>      stateTable2rxIbh_rsp;
-        hls::stream<reqStateRsp>     stateTable2rxCtrl_rsp;
-        hls::stream<stateTableEntry> stateTable2txIbh_rsp;
-        hls::stream<qpStateEvent>    stateTable2evt;
+        hls::stream<rxStateReq>      rx_rsp_check_2_state_table;
+        hls::stream<reqStateReq>     rx_req_fsm_2_state_table;
+        hls::stream<txStateReq>      tx_hdr_bth_2_state_table;
+        hls::stream<rxStateRsp>      state_table_2_rx_rsp_check;
+        hls::stream<reqStateRsp>     state_table_2_rx_req_fsm;
+        hls::stream<stateTableEntry> state_table_2_tx_hdr_bth;
+        hls::stream<qpStateEvent>    state_table_2_tx_req_wqe;
         hls::stream<qpStateEvent>    m_axis_qp_state;
-        hls::stream<rxMsnReq>        rxExh2msnTable_upd_req;
-        hls::stream<ap_uint<16> >    txExh2msnTable_req;
-        hls::stream<dmaState>        msnTable2rxExh_rsp;
-        hls::stream<txMsnRsp>        msnTable2txExh_rsp;
-        hls::stream<ap_uint<16> >    rxExh2mrTable_req;
-        hls::stream<mrEntry>         mrTable2rxExh_rsp;
-        hls::stream<ap_uint<16> >    txLocal2lmrTable_req;
-        hls::stream<mrEntry>         lmrTable2txLocal_rsp;
+        hls::stream<rxMsnReq>        rx_rsp_fsm_2_msn_table;
+        hls::stream<ap_uint<16> >    tx_hdr_ext_2_msn_table;
+        hls::stream<dmaState>        msn_table_2_rx_rsp_fsm;
+        hls::stream<txMsnRsp>        msn_table_2_tx_hdr_ext;
+        hls::stream<ap_uint<16> >    rx_rsp_parse_reth_2_mr_table;
+        hls::stream<mrEntry>         mr_table_2_rx_rsp_parse_reth;
+        hls::stream<ap_uint<16> >    tx_req_wqe_2_lmr_table;
+        hls::stream<mrEntry>         lmr_table_2_tx_req_wqe;
 
         void tickOneCycle()
         {
-            qp_ctrl<QPI_PIPELINE_INSTID>(contextIn, stateTable2qpi_rsp, qpi2stateTable_upd_req, if2msnTable_init, if2mrTable_upd, if2lmrTable_upd);
-            mr_table<QPI_PIPELINE_INSTID, 0>(rxExh2mrTable_req, mrTable2rxExh_rsp, if2mrTable_upd);
-            mr_table<QPI_PIPELINE_INSTID, 1>(txLocal2lmrTable_req, lmrTable2txLocal_rsp, if2lmrTable_upd);
-            state_table<QPI_PIPELINE_INSTID>(rxIbh2stateTable_upd_req, rxCtrl2stateTable_upd_req, txIbh2stateTable_upd_req, qpi2stateTable_upd_req,
-                                             stateTable2rxIbh_rsp, stateTable2rxCtrl_rsp, stateTable2txIbh_rsp, stateTable2qpi_rsp,
-                                             stateTable2evt, m_axis_qp_state);
-            msn_table<QPI_PIPELINE_INSTID>(rxExh2msnTable_upd_req, txExh2msnTable_req, if2msnTable_init, msnTable2rxExh_rsp, msnTable2txExh_rsp);
+            qp_ctrl<QPI_PIPELINE_INSTID>(s_axis_qp_interface, state_table_2_qp_ctrl, qp_ctrl_2_state_table, qp_ctrl_2_msn_table, qp_ctrl_2_mr_table, qp_ctrl_2_lmr_table);
+            mr_table<QPI_PIPELINE_INSTID, 0>(rx_rsp_parse_reth_2_mr_table, mr_table_2_rx_rsp_parse_reth, qp_ctrl_2_mr_table);
+            mr_table<QPI_PIPELINE_INSTID, 1>(tx_req_wqe_2_lmr_table, lmr_table_2_tx_req_wqe, qp_ctrl_2_lmr_table);
+            state_table<QPI_PIPELINE_INSTID>(rx_rsp_check_2_state_table, rx_req_fsm_2_state_table, tx_hdr_bth_2_state_table, qp_ctrl_2_state_table,
+                                             state_table_2_rx_rsp_check, state_table_2_rx_req_fsm, state_table_2_tx_hdr_bth, state_table_2_qp_ctrl,
+                                             state_table_2_tx_req_wqe, m_axis_qp_state);
+            msn_table<QPI_PIPELINE_INSTID>(rx_rsp_fsm_2_msn_table, tx_hdr_ext_2_msn_table, qp_ctrl_2_msn_table, msn_table_2_rx_rsp_fsm, msn_table_2_tx_hdr_ext);
         }
 
         void settle(int cycles = 16)
@@ -472,21 +472,21 @@ namespace
         v.st = zeroEntry();
         v.msn.msn = 0; v.msn.vaddr = 0; v.msn.dma_length = 0; v.msn.r_key = 0; v.msn.lst = 0;
         v.rxValid = v.ctrlValid = false;
-        tb.txIbh2stateTable_upd_req.write(txStateReq(qpn));
-        tb.rxIbh2stateTable_upd_req.write(rxStateReq(qpn, false));
-        tb.rxCtrl2stateTable_upd_req.write(reqStateReq(qpn));
-        tb.rxExh2msnTable_upd_req.write(rxMsnReq(qpn));
-        tb.rxExh2mrTable_req.write(qpn);
-        tb.txLocal2lmrTable_req.write(qpn);
+        tb.tx_hdr_bth_2_state_table.write(txStateReq(qpn));
+        tb.rx_rsp_check_2_state_table.write(rxStateReq(qpn, false));
+        tb.rx_req_fsm_2_state_table.write(reqStateReq(qpn));
+        tb.rx_rsp_fsm_2_msn_table.write(rxMsnReq(qpn));
+        tb.rx_rsp_parse_reth_2_mr_table.write(qpn);
+        tb.tx_req_wqe_2_lmr_table.write(qpn);
         tb.settle(8);
-        v.answered = !tb.stateTable2txIbh_rsp.empty() && !tb.stateTable2rxIbh_rsp.empty() && !tb.stateTable2rxCtrl_rsp.empty() &&
-                     !tb.msnTable2rxExh_rsp.empty() && !tb.mrTable2rxExh_rsp.empty() && !tb.lmrTable2txLocal_rsp.empty();
-        if (!tb.stateTable2txIbh_rsp.empty())  v.st = tb.stateTable2txIbh_rsp.read();
-        if (!tb.stateTable2rxIbh_rsp.empty())  v.rxValid = tb.stateTable2rxIbh_rsp.read().valid;
-        if (!tb.stateTable2rxCtrl_rsp.empty()) v.ctrlValid = tb.stateTable2rxCtrl_rsp.read().valid;
-        if (!tb.msnTable2rxExh_rsp.empty())    v.msn = tb.msnTable2rxExh_rsp.read();
-        if (!tb.mrTable2rxExh_rsp.empty())     v.mr = tb.mrTable2rxExh_rsp.read();
-        if (!tb.lmrTable2txLocal_rsp.empty())  v.lmr = tb.lmrTable2txLocal_rsp.read();
+        v.answered = !tb.state_table_2_tx_hdr_bth.empty() && !tb.state_table_2_rx_rsp_check.empty() && !tb.state_table_2_rx_req_fsm.empty() &&
+                     !tb.msn_table_2_rx_rsp_fsm.empty() && !tb.mr_table_2_rx_rsp_parse_reth.empty() && !tb.lmr_table_2_tx_req_wqe.empty();
+        if (!tb.state_table_2_tx_hdr_bth.empty())  v.st = tb.state_table_2_tx_hdr_bth.read();
+        if (!tb.state_table_2_rx_rsp_check.empty())  v.rxValid = tb.state_table_2_rx_rsp_check.read().valid;
+        if (!tb.state_table_2_rx_req_fsm.empty()) v.ctrlValid = tb.state_table_2_rx_req_fsm.read().valid;
+        if (!tb.msn_table_2_rx_rsp_fsm.empty())    v.msn = tb.msn_table_2_rx_rsp_fsm.read();
+        if (!tb.mr_table_2_rx_rsp_parse_reth.empty())     v.mr = tb.mr_table_2_rx_rsp_parse_reth.read();
+        if (!tb.lmr_table_2_tx_req_wqe.empty())  v.lmr = tb.lmr_table_2_tx_req_wqe.read();
         return v;
     }
 
@@ -544,8 +544,8 @@ namespace
     void expectEvents(const std::function<void(const std::string&)>& fail, QpConfigTestBench& tb, const std::vector<qpStateEvent>& exp)
     {
         for (int t = 0; t < 2; ++t) {
-            hls::stream<qpStateEvent>& s = t == 0 ? tb.stateTable2evt : tb.m_axis_qp_state;
-            const std::string p = t == 0 ? "stateTable2evt" : "m_axis_qp_state";
+            hls::stream<qpStateEvent>& s = t == 0 ? tb.state_table_2_tx_req_wqe : tb.m_axis_qp_state;
+            const std::string p = t == 0 ? "state_table_2_tx_req_wqe" : "m_axis_qp_state";
             if (s.size() != exp.size()) fail(p + " events " + std::to_string(s.size()) + " != " + std::to_string(exp.size()));
             for (size_t i = 0; i < exp.size() && !s.empty(); ++i) {
                 const qpStateEvent ev = s.read();
@@ -560,30 +560,30 @@ namespace
     // nothing left anywhere: every request consumed, every answer read
     void expectQuiet(const std::function<void(const std::string&)>& fail, QpConfigTestBench& tb)
     {
-        if (!tb.contextIn.empty())              fail("host command not consumed");
-        if (!tb.stateTable2qpi_rsp.empty())     fail("stray state answer to qp_ctrl");
-        if (!tb.qpi2stateTable_upd_req.empty()) fail("qp_ctrl request not consumed");
-        if (!tb.if2msnTable_init.empty())       fail("msn request not consumed");
-        if (!tb.if2mrTable_upd.empty())         fail("mr request not consumed");
-        if (!tb.if2lmrTable_upd.empty())        fail("lmr request not consumed");
-        if (!tb.stateTable2rxIbh_rsp.empty() || !tb.stateTable2rxCtrl_rsp.empty() || !tb.stateTable2txIbh_rsp.empty()) fail("stray state response");
-        if (!tb.msnTable2rxExh_rsp.empty() || !tb.msnTable2txExh_rsp.empty()) fail("stray msn response");
-        if (!tb.mrTable2rxExh_rsp.empty() || !tb.lmrTable2txLocal_rsp.empty()) fail("stray mr response");
-        if (!tb.stateTable2evt.empty() || !tb.m_axis_qp_state.empty()) fail("stray state event");
-        while (!tb.contextIn.empty()) tb.contextIn.read();
-        while (!tb.stateTable2qpi_rsp.empty()) tb.stateTable2qpi_rsp.read();
-        while (!tb.qpi2stateTable_upd_req.empty()) tb.qpi2stateTable_upd_req.read();
-        while (!tb.if2msnTable_init.empty()) tb.if2msnTable_init.read();
-        while (!tb.if2mrTable_upd.empty()) tb.if2mrTable_upd.read();
-        while (!tb.if2lmrTable_upd.empty()) tb.if2lmrTable_upd.read();
-        while (!tb.stateTable2rxIbh_rsp.empty()) tb.stateTable2rxIbh_rsp.read();
-        while (!tb.stateTable2rxCtrl_rsp.empty()) tb.stateTable2rxCtrl_rsp.read();
-        while (!tb.stateTable2txIbh_rsp.empty()) tb.stateTable2txIbh_rsp.read();
-        while (!tb.msnTable2rxExh_rsp.empty()) tb.msnTable2rxExh_rsp.read();
-        while (!tb.msnTable2txExh_rsp.empty()) tb.msnTable2txExh_rsp.read();
-        while (!tb.mrTable2rxExh_rsp.empty()) tb.mrTable2rxExh_rsp.read();
-        while (!tb.lmrTable2txLocal_rsp.empty()) tb.lmrTable2txLocal_rsp.read();
-        while (!tb.stateTable2evt.empty()) tb.stateTable2evt.read();
+        if (!tb.s_axis_qp_interface.empty())              fail("host command not consumed");
+        if (!tb.state_table_2_qp_ctrl.empty())     fail("stray state answer to qp_ctrl");
+        if (!tb.qp_ctrl_2_state_table.empty()) fail("qp_ctrl request not consumed");
+        if (!tb.qp_ctrl_2_msn_table.empty())       fail("msn request not consumed");
+        if (!tb.qp_ctrl_2_mr_table.empty())         fail("mr request not consumed");
+        if (!tb.qp_ctrl_2_lmr_table.empty())        fail("lmr request not consumed");
+        if (!tb.state_table_2_rx_rsp_check.empty() || !tb.state_table_2_rx_req_fsm.empty() || !tb.state_table_2_tx_hdr_bth.empty()) fail("stray state response");
+        if (!tb.msn_table_2_rx_rsp_fsm.empty() || !tb.msn_table_2_tx_hdr_ext.empty()) fail("stray msn response");
+        if (!tb.mr_table_2_rx_rsp_parse_reth.empty() || !tb.lmr_table_2_tx_req_wqe.empty()) fail("stray mr response");
+        if (!tb.state_table_2_tx_req_wqe.empty() || !tb.m_axis_qp_state.empty()) fail("stray state event");
+        while (!tb.s_axis_qp_interface.empty()) tb.s_axis_qp_interface.read();
+        while (!tb.state_table_2_qp_ctrl.empty()) tb.state_table_2_qp_ctrl.read();
+        while (!tb.qp_ctrl_2_state_table.empty()) tb.qp_ctrl_2_state_table.read();
+        while (!tb.qp_ctrl_2_msn_table.empty()) tb.qp_ctrl_2_msn_table.read();
+        while (!tb.qp_ctrl_2_mr_table.empty()) tb.qp_ctrl_2_mr_table.read();
+        while (!tb.qp_ctrl_2_lmr_table.empty()) tb.qp_ctrl_2_lmr_table.read();
+        while (!tb.state_table_2_rx_rsp_check.empty()) tb.state_table_2_rx_rsp_check.read();
+        while (!tb.state_table_2_rx_req_fsm.empty()) tb.state_table_2_rx_req_fsm.read();
+        while (!tb.state_table_2_tx_hdr_bth.empty()) tb.state_table_2_tx_hdr_bth.read();
+        while (!tb.msn_table_2_rx_rsp_fsm.empty()) tb.msn_table_2_rx_rsp_fsm.read();
+        while (!tb.msn_table_2_tx_hdr_ext.empty()) tb.msn_table_2_tx_hdr_ext.read();
+        while (!tb.mr_table_2_rx_rsp_parse_reth.empty()) tb.mr_table_2_rx_rsp_parse_reth.read();
+        while (!tb.lmr_table_2_tx_req_wqe.empty()) tb.lmr_table_2_tx_req_wqe.read();
+        while (!tb.state_table_2_tx_req_wqe.empty()) tb.state_table_2_tx_req_wqe.read();
         while (!tb.m_axis_qp_state.empty()) tb.m_axis_qp_state.read();
     }
 
@@ -653,14 +653,14 @@ namespace
         rx.rqmsn = 0x4000 + q;
         rx.recvsUsed = 0x50 + q;
         rx.error = false;
-        tb.rxIbh2stateTable_upd_req.write(rx);
-        tb.rxCtrl2stateTable_upd_req.write(reqStateReq(q, 0x600000 + q, 5, false));
-        tb.txIbh2stateTable_upd_req.write(txStateReq(q, 0x700000 + q));
-        tb.rxExh2msnTable_upd_req.write(rxMsnReq(q, 0x800000 + q, 0x123400000000ULL + q, 0x9000 + q, 1));
-        tb.contextIn.write(qpContext(READY_RECV, q, 0, 0, 0x60 + q, 0xCAFEBEEF));
-        tb.contextIn.write(qpContext(READY_RECV, q, 0, 0, 0xC0DE0000 + q, QP_CMD_MR_SET_KEY));
-        tb.contextIn.write(qpContext(READY_RECV, q, 0x00AB00 + q, 0x00CD00 + q, 0x10000 + q, QP_CMD_MR_SET_REGION));
-        tb.contextIn.write(qpContext(READY_RECV, q, 0x00EF00 + q, 0x001200 + q, 0x20000 + q, QP_CMD_LMR_SET_REGION));
+        tb.rx_rsp_check_2_state_table.write(rx);
+        tb.rx_req_fsm_2_state_table.write(reqStateReq(q, 0x600000 + q, 5, false));
+        tb.tx_hdr_bth_2_state_table.write(txStateReq(q, 0x700000 + q));
+        tb.rx_rsp_fsm_2_msn_table.write(rxMsnReq(q, 0x800000 + q, 0x123400000000ULL + q, 0x9000 + q, 1));
+        tb.s_axis_qp_interface.write(qpContext(READY_RECV, q, 0, 0, 0x60 + q, 0xCAFEBEEF));
+        tb.s_axis_qp_interface.write(qpContext(READY_RECV, q, 0, 0, 0xC0DE0000 + q, QP_CMD_MR_SET_KEY));
+        tb.s_axis_qp_interface.write(qpContext(READY_RECV, q, 0x00AB00 + q, 0x00CD00 + q, 0x10000 + q, QP_CMD_MR_SET_REGION));
+        tb.s_axis_qp_interface.write(qpContext(READY_RECV, q, 0x00EF00 + q, 0x001200 + q, 0x20000 + q, QP_CMD_LMR_SET_REGION));
         tb.settle(40);
     }
 
@@ -675,7 +675,7 @@ namespace
     {
         std::vector<qpStateEvent> exp;
         for (uint16_t q : PIPE_QPS) {
-            tb.contextIn.write(qpContext(READY_RECV, q, setupRpsn(q), setupLpsn(q), 0xAA000000 + q, 0x70000 + q));
+            tb.s_axis_qp_interface.write(qpContext(READY_RECV, q, setupRpsn(q), setupLpsn(q), 0xAA000000 + q, 0x70000 + q));
             exp.push_back(qpStateEvent(q, false));
         }
         tb.settle(40);
@@ -697,7 +697,7 @@ namespace
     {
         std::vector<QpView> before;
         for (uint16_t q : PIPE_QPS) before.push_back(readView(tb, q));
-        tb.contextIn.write(qpContext(READY_RECV, QP_X, 0x0F0F0F, 0x0E0E0E, 0xBB000007, 0x123456789ABCULL));
+        tb.s_axis_qp_interface.write(qpContext(READY_RECV, QP_X, 0x0F0F0F, 0x0E0E0E, 0xBB000007, 0x123456789ABCULL));
         tb.settle(20);
         expectEvents(fail, tb, {qpStateEvent(QP_X, false)});
         for (size_t i = 0; i < sizeof(PIPE_QPS) / sizeof(PIPE_QPS[0]); ++i) {
@@ -715,7 +715,7 @@ namespace
         for (uint16_t q : {(uint16_t) 255, (uint16_t) 0}) {
             std::vector<QpView> before;
             for (uint16_t o : PIPE_QPS) before.push_back(readView(tb, o));
-            tb.contextIn.write(qpContext(READY_RECV, q, 0xFFFFFF, 0, 0xFFFFFFFF, 0));
+            tb.s_axis_qp_interface.write(qpContext(READY_RECV, q, 0xFFFFFF, 0, 0xFFFFFFFF, 0));
             tb.settle(20);
             expectEvents(fail, tb, {qpStateEvent(q, false)});
             for (size_t i = 0; i < sizeof(PIPE_QPS) / sizeof(PIPE_QPS[0]); ++i) {
@@ -736,12 +736,12 @@ namespace
     {
         std::vector<QpView> before;
         for (uint16_t q : PIPE_QPS) before.push_back(readView(tb, q));
-        tb.contextIn.write(qpContext(READY_RECV, QP_X, 0, 0, 5, 0xCAFEBEEF));
-        tb.contextIn.write(qpContext(READY_RECV, QP_X, 0, 0, 7, 0xCAFEBEEF));
-        tb.contextIn.write(qpContext(READY_RECV, 0, 0, 0, 3, 0xCAFEBEEF));
-        tb.contextIn.write(qpContext(READY_RECV, QP_X, 0, 0, 1, 0xCAFEBEEF));
-        tb.contextIn.write(qpContext(READY_RECV, 255, 0, 0, 0xFFFF, 0xCAFEBEEF)); // -1 in 16 bits
-        tb.contextIn.write(qpContext(READY_RECV, 0, 0, 0, 4, 0xCAFEBEEF));
+        tb.s_axis_qp_interface.write(qpContext(READY_RECV, QP_X, 0, 0, 5, 0xCAFEBEEF));
+        tb.s_axis_qp_interface.write(qpContext(READY_RECV, QP_X, 0, 0, 7, 0xCAFEBEEF));
+        tb.s_axis_qp_interface.write(qpContext(READY_RECV, 0, 0, 0, 3, 0xCAFEBEEF));
+        tb.s_axis_qp_interface.write(qpContext(READY_RECV, QP_X, 0, 0, 1, 0xCAFEBEEF));
+        tb.s_axis_qp_interface.write(qpContext(READY_RECV, 255, 0, 0, 0xFFFF, 0xCAFEBEEF)); // -1 in 16 bits
+        tb.s_axis_qp_interface.write(qpContext(READY_RECV, 0, 0, 0, 4, 0xCAFEBEEF));
         tb.settle(60);
         expectEvents(fail, tb, {});
         for (size_t i = 0; i < sizeof(PIPE_QPS) / sizeof(PIPE_QPS[0]); ++i) {
@@ -760,17 +760,17 @@ namespace
     int pipePostDuringRx(QpConfigTestBench& tb, const std::function<void(const std::string&)>& fail)
     {
         const QpView before = readView(tb, QP_X);
-        tb.rxIbh2stateTable_upd_req.write(rxStateReq(QP_X, false)); // RX read
-        tb.contextIn.write(qpContext(READY_RECV, QP_X, 0, 0, 2, 0xCAFEBEEF));
+        tb.rx_rsp_check_2_state_table.write(rxStateReq(QP_X, false)); // RX read
+        tb.s_axis_qp_interface.write(qpContext(READY_RECV, QP_X, 0, 0, 2, 0xCAFEBEEF));
         tb.settle(10);
         rxStateRsp r;
-        if (tb.stateTable2rxIbh_rsp.empty()) fail("no RX answer");
-        else r = tb.stateTable2rxIbh_rsp.read();
+        if (tb.state_table_2_rx_rsp_check.empty()) fail("no RX answer");
+        else r = tb.state_table_2_rx_rsp_check.read();
         // RX writes back what it read with one more receive used
         rxStateReq w(QP_X, r);
         w.retryCounter = r.retryCounter;
         w.recvsUsed = r.recvsUsed + 1;
-        tb.rxIbh2stateTable_upd_req.write(w);
+        tb.rx_rsp_check_2_state_table.write(w);
         tb.settle(4);
         QpView exp = before;
         exp.st.resp_recvs_posted = (ap_uint<16>) (before.st.resp_recvs_posted + 2);
@@ -785,7 +785,7 @@ namespace
     {
         std::vector<QpView> before;
         for (uint16_t q : PIPE_QPS) before.push_back(readView(tb, q));
-        tb.contextIn.write(qpContext(READY_RECV, QP_X, 0x777777, 0x111111, 0x22222222, 0xFEEDBEEF));
+        tb.s_axis_qp_interface.write(qpContext(READY_RECV, QP_X, 0x777777, 0x111111, 0x22222222, 0xFEEDBEEF));
         tb.settle(20);
         expectEvents(fail, tb, {});
         for (size_t i = 0; i < sizeof(PIPE_QPS) / sizeof(PIPE_QPS[0]); ++i) {
@@ -807,7 +807,7 @@ namespace
     {
         std::vector<QpView> before;
         for (uint16_t q : PIPE_QPS) before.push_back(readView(tb, q));
-        tb.contextIn.write(qpContext(READY_RECV, QP_X, 0x777777, 0x111111, 0x5EC0FFEE, 0xDEADBEEF));
+        tb.s_axis_qp_interface.write(qpContext(READY_RECV, QP_X, 0x777777, 0x111111, 0x5EC0FFEE, 0xDEADBEEF));
         tb.settle(20);
         expectEvents(fail, tb, {});
         for (size_t i = 0; i < sizeof(PIPE_QPS) / sizeof(PIPE_QPS[0]); ++i) {
@@ -817,11 +817,11 @@ namespace
             expectView(fail, "QP " + std::to_string(q), readView(tb, q), exp);
         }
         // the TX view of the MSN table gets the new r_key too
-        tb.txExh2msnTable_req.write(QP_X);
+        tb.tx_hdr_ext_2_msn_table.write(QP_X);
         tb.settle(2);
-        if (tb.msnTable2txExh_rsp.empty()) fail("no TX msn answer");
+        if (tb.msn_table_2_tx_hdr_ext.empty()) fail("no TX msn answer");
         else {
-            const txMsnRsp r = tb.msnTable2txExh_rsp.read();
+            const txMsnRsp r = tb.msn_table_2_tx_hdr_ext.read();
             if (r.r_key != 0x5EC0FFEE) fail("TX r_key " + hex(r.r_key.to_uint()));
             if (r.msn != before[2].msn.msn) fail("TX msn " + hex(r.msn.to_uint()));
         }
@@ -834,8 +834,8 @@ namespace
         std::vector<QpView> before;
         for (uint16_t q : PIPE_QPS) before.push_back(readView(tb, q));
         // a setup first: both MRs cleared
-        tb.contextIn.write(qpContext(READY_RECV, QP_X, 0x0F0F0F, 0x0E0E0E, 0xBB000007, 0x70000));
-        tb.contextIn.write(qpContext(READY_RECV, QP_X, 0, 0, 0x0000C0DE, QP_CMD_MR_SET_KEY));
+        tb.s_axis_qp_interface.write(qpContext(READY_RECV, QP_X, 0x0F0F0F, 0x0E0E0E, 0xBB000007, 0x70000));
+        tb.s_axis_qp_interface.write(qpContext(READY_RECV, QP_X, 0, 0, 0x0000C0DE, QP_CMD_MR_SET_KEY));
         tb.settle(20);
         expectEvents(fail, tb, {qpStateEvent(QP_X, false)});
         QpView v = readView(tb, QP_X);
@@ -844,7 +844,7 @@ namespace
         if (v.lmr.valid)        fail("LMR valid after setup + MR key");
         if (v.lmr.key != 0)     fail("LMR key changed by the MR key");
 
-        tb.contextIn.write(qpContext(READY_RECV, QP_X, 0xFFFFFF, 0xFFFFFF, 0xFFFFFFFF, QP_CMD_MR_SET_REGION));
+        tb.s_axis_qp_interface.write(qpContext(READY_RECV, QP_X, 0xFFFFFF, 0xFFFFFF, 0xFFFFFFFF, QP_CMD_MR_SET_REGION));
         tb.settle(20);
         QpView exp = readView(tb, QP_X);
         v = exp;
@@ -852,7 +852,7 @@ namespace
             fail("MR region max: valid " + std::to_string(v.mr.valid) + " base " + v.mr.base.to_string(16) + " len " + v.mr.len.to_string(16));
         if (v.lmr.valid) fail("LMR valid after an MR region");
 
-        tb.contextIn.write(qpContext(READY_RECV, QP_X, 0x000012, 0x345678, 0, QP_CMD_LMR_SET_REGION));
+        tb.s_axis_qp_interface.write(qpContext(READY_RECV, QP_X, 0x000012, 0x345678, 0, QP_CMD_LMR_SET_REGION));
         tb.settle(20);
         exp.lmr.valid = true;
         exp.lmr.base = 0x000012345678ULL;
@@ -868,14 +868,14 @@ namespace
     // a QP in ERROR is set up again: event (X, false), valid again, the other QPs untouched
     int pipeSetupFromError(QpConfigTestBench& tb, const std::function<void(const std::string&)>& fail)
     {
-        tb.rxCtrl2stateTable_upd_req.write(reqStateReq(QP_X, 0x600007, 7, true));
+        tb.rx_req_fsm_2_state_table.write(reqStateReq(QP_X, 0x600007, 7, true));
         tb.settle(4);
         expectEvents(fail, tb, {qpStateEvent(QP_X, true)});
         QpView v = readView(tb, QP_X);
         if (v.rxValid || v.ctrlValid) fail("QP X valid in ERROR");
         // the receive WQE post and the MR commands on a QP in ERROR change their field and do not leave ERROR
-        tb.contextIn.write(qpContext(READY_RECV, QP_X, 0, 0, 1, 0xCAFEBEEF));
-        tb.contextIn.write(qpContext(READY_RECV, QP_X, 0x123123, 0, 0, 0xFEEDBEEF));
+        tb.s_axis_qp_interface.write(qpContext(READY_RECV, QP_X, 0, 0, 1, 0xCAFEBEEF));
+        tb.s_axis_qp_interface.write(qpContext(READY_RECV, QP_X, 0x123123, 0, 0, 0xFEEDBEEF));
         tb.settle(20);
         expectEvents(fail, tb, {});
         v = readView(tb, QP_X);
@@ -883,7 +883,7 @@ namespace
 
         std::vector<QpView> before;
         for (uint16_t q : PIPE_QPS) before.push_back(readView(tb, q));
-        tb.contextIn.write(qpContext(READY_RECV, QP_X, 0x0A0B0C, 0x0D0E0F, 0x77, 0x70000));
+        tb.s_axis_qp_interface.write(qpContext(READY_RECV, QP_X, 0x0A0B0C, 0x0D0E0F, 0x77, 0x70000));
         tb.settle(20);
         expectEvents(fail, tb, {qpStateEvent(QP_X, false)});
         for (size_t i = 0; i < sizeof(PIPE_QPS) / sizeof(PIPE_QPS[0]); ++i) {
@@ -904,7 +904,7 @@ namespace
         std::vector<qpStateEvent> exp;
         for (int q = 0; q < MAX_QPS; ++q) {
             if (std::find(done.begin(), done.end(), q) == done.end()) {
-                tb.contextIn.write(qpContext(READY_RECV, q, setupRpsn(q), setupLpsn(q), 0xAA000000 + q, 0x70000 + q));
+                tb.s_axis_qp_interface.write(qpContext(READY_RECV, q, setupRpsn(q), setupLpsn(q), 0xAA000000 + q, 0x70000 + q));
                 exp.push_back(qpStateEvent(q, false));
                 tb.settle(4);
             }
@@ -975,7 +975,7 @@ namespace
         // every QP of every table: in C-sim an out-of-bounds write lands wherever the memory after the array is
         std::vector<QpView> before;
         for (int q = 0; q < MAX_QPS; ++q) before.push_back(readView(tb, q));
-        tb.contextIn.write(qpContext(READY_RECV, tc.qpn, 0x0ABCDE, 0x012345, tc.r_key, tc.vaddr));
+        tb.s_axis_qp_interface.write(qpContext(READY_RECV, tc.qpn, 0x0ABCDE, 0x012345, tc.r_key, tc.vaddr));
         tb.settle(20);
         // DUT BUG?: msn_table / mr_table index with an unchecked qpn (C-sim: out of bounds, hardware: aliases QP qpn % 256),
         // qp_ctrl cuts a 24-bit qp_num to 16 bits (0x010005 is QP 5)

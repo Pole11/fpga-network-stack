@@ -3,22 +3,22 @@
 #include "../../mrc_transport_protocol.hpp"
 
 // Sends each control packet where it is handled: ACK, SACK and NACK to rx_req_fsm, PROBE to rx_rsp_check.
-// EP packets are only printed. It reads metaIn every cycle so that it never stalls RX.
-// reqOut is a blocking write and rx_req_fsm needs a few cycles per packet: its FIFO must absorb ACK bursts
+// EP packets are only printed. It reads rx_req_parse_2_rx_req_dispatch every cycle so that it never stalls RX.
+// rx_req_dispatch_2_rx_req_fsm is a blocking write and rx_req_fsm needs a few cycles per packet: its FIFO must absorb ACK bursts
 template <int WIDTH, int INSTID = 0>
 void rx_req_dispatch(
-	stream<mrcCtrlMeta<WIDTH> >& metaIn,
-	stream<mrcCtrlMeta<WIDTH> >& reqOut,    // ACK, SACK, NACK -> rx_req_fsm
-	stream<probeEvent>& probeOut            // PROBE -> rx_rsp_check, which owns the responder state
+	stream<mrcCtrlMeta<WIDTH> >& rx_req_parse_2_rx_req_dispatch,
+	stream<mrcCtrlMeta<WIDTH> >& rx_req_dispatch_2_rx_req_fsm,    // ACK, SACK, NACK -> rx_req_fsm
+	stream<probeEvent>& rx_req_dispatch_2_rx_rsp_check            // PROBE -> rx_rsp_check, which owns the responder state
 ) {
 #pragma HLS inline off
 #pragma HLS pipeline II=1
 
 	mrcCtrlMeta<WIDTH> m;
 
-	if (!metaIn.empty())
+	if (!rx_req_parse_2_rx_req_dispatch.empty())
 	{
-		metaIn.read(m);
+		rx_req_parse_2_rx_req_dispatch.read(m);
 
 		if (!m.lengthOk)
 		{
@@ -35,14 +35,14 @@ void rx_req_dispatch(
 		case MRC_NACK: // reliability NACK      (7.5.3, 7.5.5.6, Table 7-3)
 		{
 			// requestor side: rx_req_fsm owns the requestor reliability state
-			reqOut.write(m);
+			rx_req_dispatch_2_rx_req_fsm.write(m);
 			break;
 		}
 		case MRC_PROBE_REQ: // responder side (6.5.1)
 		{
 			ProbeExHeader<WIDTH> h = m.getProbeHeader();
 			// TODO: flow label in entropy[31:16] once ipUdpMeta carries it (7.5.2.1)
-			probeOut.write(probeEvent(m.dest_qp, h.getProbeId(), m.srcPort, h.hasTimestamp() ? h.getTxTimestamp() : (ap_uint<16>) 0));
+			rx_req_dispatch_2_rx_rsp_check.write(probeEvent(m.dest_qp, h.getProbeId(), m.srcPort, h.hasTimestamp() ? h.getTxTimestamp() : (ap_uint<16>) 0));
 			break;
 		}
 		case MRC_EP_REQ: // 7.3, 6.5.2, 6.6

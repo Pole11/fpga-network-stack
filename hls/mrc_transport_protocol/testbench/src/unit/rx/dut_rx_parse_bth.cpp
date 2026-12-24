@@ -54,32 +54,32 @@ namespace
     struct RxProcessIbhTestBench
     {
 #ifdef DBG_IBV
-        hls::stream<psnPkg> m_axis_dbg;
+        hls::stream<psnPkg> m_axis_dbg_0;
 #endif
-        hls::stream<net_axis<DATA_WIDTH> > input;
+        hls::stream<net_axis<DATA_WIDTH> > s_axis_rx_data;
     
-        hls::stream<ibhMeta> metaToIbhFsmOut;           // data path only (requests), to rx_rsp_check, contains op_code, partition_key, dest_qp, psn, ...
-        hls::stream<mrcEthMeta> metaToStripCtrlOut;     // data path only, you only need to know if it has METH and TSETH, to rx_rsp_parse_meth, contains op_code and ts (bool saying if it has tseth with timestamp or not)
-        hls::stream<mrcCtrlBthMeta> metaToProcCtrlOut;  // control path only, you must have all the possible information of BTH needed for ctrl, to rx_req_parse, contains op_code, partition_key, dest_qp, psn, ackReq, rtx
-        hls::stream<bool> isCtrlDataOut;                // every packet, true = control
-        hls::stream<bool> isCtrlUdpOut;                 // every packet, true = control
-        hls::stream<net_axis<DATA_WIDTH> > forwardInputOut;
+        hls::stream<ibhMeta> rx_parse_bth_2_rx_rsp_check;           // data path only (requests), to rx_rsp_check, contains op_code, partition_key, dest_qp, psn, ...
+        hls::stream<mrcEthMeta> rx_parse_bth_2_rx_rsp_parse_meth;     // data path only, you only need to know if it has METH and TSETH, to rx_rsp_parse_meth, contains op_code and ts (bool saying if it has tseth with timestamp or not)
+        hls::stream<mrcCtrlBthMeta> rx_parse_bth_2_rx_req_parse;  // control path only, you must have all the possible information of BTH needed for ctrl, to rx_req_parse, contains op_code, partition_key, dest_qp, psn, ackReq, rtx
+        hls::stream<bool> rx_parse_bth_2_rx_route_data;                // every packet, true = control
+        hls::stream<bool> rx_parse_bth_2_rx_route_meta;                 // every packet, true = control
+        hls::stream<net_axis<DATA_WIDTH> > rx_parse_bth_2_rx_shift_bth;
         ap_uint<32>		regIbvCountRx;
     
         void tickOneCycle()
         {
             rx_parse_bth<DATA_WIDTH, RX_PROCESS_IBH_INSTID>(
 #ifdef DBG_IBV
-                m_axis_dbg,
+                m_axis_dbg_0,
 #endif
-                input,
-                metaToIbhFsmOut, metaToStripCtrlOut, metaToProcCtrlOut,
-                isCtrlDataOut, isCtrlUdpOut,
-                forwardInputOut,
+                s_axis_rx_data,
+                rx_parse_bth_2_rx_rsp_check, rx_parse_bth_2_rx_rsp_parse_meth, rx_parse_bth_2_rx_req_parse,
+                rx_parse_bth_2_rx_route_data, rx_parse_bth_2_rx_route_meta,
+                rx_parse_bth_2_rx_shift_bth,
                 regIbvCountRx
             );
 #ifdef DBG_IBV
-            while (!m_axis_dbg.empty()) m_axis_dbg.read();
+            while (!m_axis_dbg_0.empty()) m_axis_dbg_0.read();
 #endif
         }
     };
@@ -111,17 +111,17 @@ namespace
         };
 
         // control flags: exactly one per packet on each stream, also for packets of many words
-        if (tb.isCtrlDataOut.size() != 1) fail("isCtrlDataOut: expected 1 value, got " + std::to_string(tb.isCtrlDataOut.size()));
-        if (!tb.isCtrlDataOut.empty())    expect("isCtrlDataOut", tb.isCtrlDataOut.read(), tc.exp_isCtrlDataOut);
-        if (tb.isCtrlUdpOut.size() != 1)  fail("isCtrlUdpOut: expected 1 value, got " + std::to_string(tb.isCtrlUdpOut.size()));
-        if (!tb.isCtrlUdpOut.empty())     expect("isCtrlUdpOut", tb.isCtrlUdpOut.read(), tc.exp_isCtrlUdpOut);
+        if (tb.rx_parse_bth_2_rx_route_data.size() != 1) fail("rx_parse_bth_2_rx_route_data: expected 1 value, got " + std::to_string(tb.rx_parse_bth_2_rx_route_data.size()));
+        if (!tb.rx_parse_bth_2_rx_route_data.empty())    expect("rx_parse_bth_2_rx_route_data", tb.rx_parse_bth_2_rx_route_data.read(), tc.exp_isCtrlDataOut);
+        if (tb.rx_parse_bth_2_rx_route_meta.size() != 1)  fail("rx_parse_bth_2_rx_route_meta: expected 1 value, got " + std::to_string(tb.rx_parse_bth_2_rx_route_meta.size()));
+        if (!tb.rx_parse_bth_2_rx_route_meta.empty())     expect("rx_parse_bth_2_rx_route_meta", tb.rx_parse_bth_2_rx_route_meta.read(), tc.exp_isCtrlUdpOut);
 
         // data path metadata: one ibhMeta and one mrcEthMeta for a request, none for a control packet
         const size_t expDataMetas = tc.exp_isCtrlDataOut ? 0 : 1;
-        if (tb.metaToIbhFsmOut.size() != expDataMetas)    fail("metaToIbhFsmOut: expected " + std::to_string(expDataMetas) + " meta, got " + std::to_string(tb.metaToIbhFsmOut.size()));
-        if (tb.metaToStripCtrlOut.size() != expDataMetas) fail("metaToStripCtrlOut: expected " + std::to_string(expDataMetas) + " meta, got " + std::to_string(tb.metaToStripCtrlOut.size()));
-        if (expDataMetas && !tb.metaToIbhFsmOut.empty()) {
-            const ibhMeta m = tb.metaToIbhFsmOut.read();
+        if (tb.rx_parse_bth_2_rx_rsp_check.size() != expDataMetas)    fail("rx_parse_bth_2_rx_rsp_check: expected " + std::to_string(expDataMetas) + " meta, got " + std::to_string(tb.rx_parse_bth_2_rx_rsp_check.size()));
+        if (tb.rx_parse_bth_2_rx_rsp_parse_meth.size() != expDataMetas) fail("rx_parse_bth_2_rx_rsp_parse_meth: expected " + std::to_string(expDataMetas) + " meta, got " + std::to_string(tb.rx_parse_bth_2_rx_rsp_parse_meth.size()));
+        if (expDataMetas && !tb.rx_parse_bth_2_rx_rsp_check.empty()) {
+            const ibhMeta m = tb.rx_parse_bth_2_rx_rsp_check.read();
             const ibhMeta& e = tc.exp_metaToIbhFsmOut;
             expect("ibhMeta.op_code",       m.op_code,       e.op_code);
             expect("ibhMeta.partition_key", m.partition_key, e.partition_key);
@@ -134,8 +134,8 @@ namespace
             expect("ibhMeta.ts",            m.ts,            e.ts);
             // do not check msnInc and cack because they are untouched by this module
         }
-        if (expDataMetas && !tb.metaToStripCtrlOut.empty()) {
-            const mrcEthMeta m = tb.metaToStripCtrlOut.read();
+        if (expDataMetas && !tb.rx_parse_bth_2_rx_rsp_parse_meth.empty()) {
+            const mrcEthMeta m = tb.rx_parse_bth_2_rx_rsp_parse_meth.read();
             const mrcEthMeta& e = tc.exp_metaToStripCtrlOut;
             expect("mrcEthMeta.op_code", m.op_code, e.op_code);
             expect("mrcEthMeta.ts",      m.ts,      e.ts);
@@ -143,9 +143,9 @@ namespace
 
         // control path metadata: one mrcCtrlBthMeta for a control packet, none for a request
         const size_t expCtrlMetas = tc.exp_isCtrlDataOut ? 1 : 0;
-        if (tb.metaToProcCtrlOut.size() != expCtrlMetas) fail("metaToProcCtrlOut: expected " + std::to_string(expCtrlMetas) + " meta, got " + std::to_string(tb.metaToProcCtrlOut.size()));
-        if (expCtrlMetas && !tb.metaToProcCtrlOut.empty()) {
-            const mrcCtrlBthMeta m = tb.metaToProcCtrlOut.read();
+        if (tb.rx_parse_bth_2_rx_req_parse.size() != expCtrlMetas) fail("rx_parse_bth_2_rx_req_parse: expected " + std::to_string(expCtrlMetas) + " meta, got " + std::to_string(tb.rx_parse_bth_2_rx_req_parse.size()));
+        if (expCtrlMetas && !tb.rx_parse_bth_2_rx_req_parse.empty()) {
+            const mrcCtrlBthMeta m = tb.rx_parse_bth_2_rx_req_parse.read();
             const mrcCtrlBthMeta& e = tc.exp_metaToProcCtrlOut;
             expect("mrcCtrlBthMeta.op_code",       m.op_code,       e.op_code);
             expect("mrcCtrlBthMeta.partition_key", m.partition_key, e.partition_key);
@@ -156,10 +156,10 @@ namespace
         }
 
         // forwarded packet: every word, unchanged, BTH included
-        if (tb.forwardInputOut.size() != sentWords.size())
-            fail("forwardInputOut: expected " + std::to_string(sentWords.size()) + " word(s), got " + std::to_string(tb.forwardInputOut.size()));
-        for (size_t i = 0; i < sentWords.size() && !tb.forwardInputOut.empty(); ++i) {
-            const net_axis<DATA_WIDTH> word = tb.forwardInputOut.read();
+        if (tb.rx_parse_bth_2_rx_shift_bth.size() != sentWords.size())
+            fail("rx_parse_bth_2_rx_shift_bth: expected " + std::to_string(sentWords.size()) + " word(s), got " + std::to_string(tb.rx_parse_bth_2_rx_shift_bth.size()));
+        for (size_t i = 0; i < sentWords.size() && !tb.rx_parse_bth_2_rx_shift_bth.empty(); ++i) {
+            const net_axis<DATA_WIDTH> word = tb.rx_parse_bth_2_rx_shift_bth.read();
             if (word.data != sentWords[i].data) fail("forwarded word " + std::to_string(i) + ": data changed");
             if (word.keep != sentWords[i].keep) fail("forwarded word " + std::to_string(i) + ": keep changed");
             if (word.last != sentWords[i].last) fail("forwarded word " + std::to_string(i) + ": last " + std::to_string(word.last.to_uint()));
@@ -169,12 +169,12 @@ namespace
         expect("regIbvCountRx", tb.regIbvCountRx, tc.exp_regIbvCountRx);
 
         // whatever is left (wrong counts above) must not leak into the next test case
-        while (!tb.isCtrlDataOut.empty())      tb.isCtrlDataOut.read();
-        while (!tb.isCtrlUdpOut.empty())       tb.isCtrlUdpOut.read();
-        while (!tb.metaToIbhFsmOut.empty())    tb.metaToIbhFsmOut.read();
-        while (!tb.metaToStripCtrlOut.empty()) tb.metaToStripCtrlOut.read();
-        while (!tb.metaToProcCtrlOut.empty())  tb.metaToProcCtrlOut.read();
-        while (!tb.forwardInputOut.empty())    tb.forwardInputOut.read();
+        while (!tb.rx_parse_bth_2_rx_route_data.empty())      tb.rx_parse_bth_2_rx_route_data.read();
+        while (!tb.rx_parse_bth_2_rx_route_meta.empty())       tb.rx_parse_bth_2_rx_route_meta.read();
+        while (!tb.rx_parse_bth_2_rx_rsp_check.empty())    tb.rx_parse_bth_2_rx_rsp_check.read();
+        while (!tb.rx_parse_bth_2_rx_rsp_parse_meth.empty()) tb.rx_parse_bth_2_rx_rsp_parse_meth.read();
+        while (!tb.rx_parse_bth_2_rx_req_parse.empty())  tb.rx_parse_bth_2_rx_req_parse.read();
+        while (!tb.rx_parse_bth_2_rx_shift_bth.empty())    tb.rx_parse_bth_2_rx_shift_bth.read();
 
         return returnValue;
     }
@@ -277,7 +277,7 @@ int runRxParseBthTest()
             wordToSend.last = byteIndex + bytesPerWord >= packet.size();
 
             words.push_back(wordToSend);
-            tb.input.write(wordToSend);
+            tb.s_axis_rx_data.write(wordToSend);
         }
 
         for (size_t c = 0; c < words.size() + 1; ++c) tb.tickOneCycle(); // one word per call

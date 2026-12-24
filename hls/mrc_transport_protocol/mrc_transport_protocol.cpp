@@ -66,7 +66,8 @@ EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "tx/tx_out_data.hpp"
 #include "tx/tx_out_meta.hpp"
 
-// Stream names are <producer>2<consumer>_<content>
+// Stream names are <producer>_2_<consumer>, plus _<content> only when two streams join the same two processes.
+// rx_shift_*, tx_shift_* (shifters), rx_ack_merge (stream_merger) and lmr_table (mr_table<INSTID, 1>) are instance names
 template <int WIDTH, int INSTID = 0>
 void mrc_transport_protocol(
 	// network: UDP payload and its IP/UDP meta
@@ -106,84 +107,84 @@ void mrc_transport_protocol(
 
 	// QP configuration and memory regions
 
-	static stream<ifStateReq>     qpCtrl2stateTable_req("qpCtrl2stateTable_req");
-	static stream<stateTableEntry> stateTable2qpCtrl_rsp("stateTable2qpCtrl_rsp");
-	static stream<ifMsnReq>       qpCtrl2msnTable_init("qpCtrl2msnTable_init");
-	static stream<ifMrReq>        qpCtrl2mrTable_upd("qpCtrl2mrTable_upd");
-	static stream<ifMrReq>        qpCtrl2lmrTable_upd("qpCtrl2lmrTable_upd");
-	static stream<ap_uint<16> >   rxReth2mrTable_req("rxReth2mrTable_req");
-	static stream<mrEntry>        mrTable2rxReth_rsp("mrTable2rxReth_rsp");
-	static stream<ap_uint<16> >   txWqe2lmrTable_req("txWqe2lmrTable_req");
-	static stream<mrEntry>        lmrTable2txWqe_rsp("lmrTable2txWqe_rsp");
-	#pragma HLS STREAM depth=2 variable=qpCtrl2stateTable_req
-	#pragma HLS STREAM depth=2 variable=stateTable2qpCtrl_rsp
-	#pragma HLS STREAM depth=2 variable=qpCtrl2msnTable_init
-	#pragma HLS STREAM depth=2 variable=qpCtrl2mrTable_upd
-	#pragma HLS STREAM depth=2 variable=qpCtrl2lmrTable_upd
-	#pragma HLS STREAM depth=2 variable=rxReth2mrTable_req
-	#pragma HLS STREAM depth=2 variable=mrTable2rxReth_rsp
-	#pragma HLS STREAM depth=2 variable=txWqe2lmrTable_req
-	#pragma HLS STREAM depth=2 variable=lmrTable2txWqe_rsp
+	static stream<ifStateReq>     qp_ctrl_2_state_table("qp_ctrl_2_state_table");
+	static stream<stateTableEntry> state_table_2_qp_ctrl("state_table_2_qp_ctrl");
+	static stream<ifMsnReq>       qp_ctrl_2_msn_table("qp_ctrl_2_msn_table");
+	static stream<ifMrReq>        qp_ctrl_2_mr_table("qp_ctrl_2_mr_table");
+	static stream<ifMrReq>        qp_ctrl_2_lmr_table("qp_ctrl_2_lmr_table");
+	static stream<ap_uint<16> >   rx_rsp_parse_reth_2_mr_table("rx_rsp_parse_reth_2_mr_table");
+	static stream<mrEntry>        mr_table_2_rx_rsp_parse_reth("mr_table_2_rx_rsp_parse_reth");
+	static stream<ap_uint<16> >   tx_req_wqe_2_lmr_table("tx_req_wqe_2_lmr_table");
+	static stream<mrEntry>        lmr_table_2_tx_req_wqe("lmr_table_2_tx_req_wqe");
+	#pragma HLS STREAM depth=2 variable=qp_ctrl_2_state_table
+	#pragma HLS STREAM depth=2 variable=state_table_2_qp_ctrl
+	#pragma HLS STREAM depth=2 variable=qp_ctrl_2_msn_table
+	#pragma HLS STREAM depth=2 variable=qp_ctrl_2_mr_table
+	#pragma HLS STREAM depth=2 variable=qp_ctrl_2_lmr_table
+	#pragma HLS STREAM depth=2 variable=rx_rsp_parse_reth_2_mr_table
+	#pragma HLS STREAM depth=2 variable=mr_table_2_rx_rsp_parse_reth
+	#pragma HLS STREAM depth=2 variable=tx_req_wqe_2_lmr_table
+	#pragma HLS STREAM depth=2 variable=lmr_table_2_tx_req_wqe
 #if defined( __VITIS_HLS__)
-	#pragma HLS aggregate variable=qpCtrl2stateTable_req compact=bit
-	#pragma HLS aggregate variable=stateTable2qpCtrl_rsp compact=bit
-	#pragma HLS aggregate variable=qpCtrl2msnTable_init compact=bit
-	#pragma HLS aggregate variable=qpCtrl2mrTable_upd compact=bit
-	#pragma HLS aggregate variable=qpCtrl2lmrTable_upd compact=bit
-	#pragma HLS aggregate variable=mrTable2rxReth_rsp compact=bit
-	#pragma HLS aggregate variable=lmrTable2txWqe_rsp compact=bit
+	#pragma HLS aggregate variable=qp_ctrl_2_state_table compact=bit
+	#pragma HLS aggregate variable=state_table_2_qp_ctrl compact=bit
+	#pragma HLS aggregate variable=qp_ctrl_2_msn_table compact=bit
+	#pragma HLS aggregate variable=qp_ctrl_2_mr_table compact=bit
+	#pragma HLS aggregate variable=qp_ctrl_2_lmr_table compact=bit
+	#pragma HLS aggregate variable=mr_table_2_rx_rsp_parse_reth compact=bit
+	#pragma HLS aggregate variable=lmr_table_2_tx_req_wqe compact=bit
 #else
-	#pragma HLS DATA_PACK variable=qpCtrl2stateTable_req
-	#pragma HLS DATA_PACK variable=stateTable2qpCtrl_rsp
-	#pragma HLS DATA_PACK variable=qpCtrl2msnTable_init
-	#pragma HLS DATA_PACK variable=qpCtrl2mrTable_upd
-	#pragma HLS DATA_PACK variable=qpCtrl2lmrTable_upd
-	#pragma HLS DATA_PACK variable=mrTable2rxReth_rsp
-	#pragma HLS DATA_PACK variable=lmrTable2txWqe_rsp
+	#pragma HLS DATA_PACK variable=qp_ctrl_2_state_table
+	#pragma HLS DATA_PACK variable=state_table_2_qp_ctrl
+	#pragma HLS DATA_PACK variable=qp_ctrl_2_msn_table
+	#pragma HLS DATA_PACK variable=qp_ctrl_2_mr_table
+	#pragma HLS DATA_PACK variable=qp_ctrl_2_lmr_table
+	#pragma HLS DATA_PACK variable=mr_table_2_rx_rsp_parse_reth
+	#pragma HLS DATA_PACK variable=lmr_table_2_tx_req_wqe
 #endif
 
-	qp_ctrl<INSTID>(s_axis_qp_interface, stateTable2qpCtrl_rsp, qpCtrl2stateTable_req, qpCtrl2msnTable_init, qpCtrl2mrTable_upd, qpCtrl2lmrTable_upd);
-	mr_table<INSTID, 0>(rxReth2mrTable_req, mrTable2rxReth_rsp, qpCtrl2mrTable_upd);
-	mr_table<INSTID, 1>(txWqe2lmrTable_req, lmrTable2txWqe_rsp, qpCtrl2lmrTable_upd);
+	qp_ctrl<INSTID>(s_axis_qp_interface, state_table_2_qp_ctrl, qp_ctrl_2_state_table, qp_ctrl_2_msn_table, qp_ctrl_2_mr_table, qp_ctrl_2_lmr_table);
+	mr_table<INSTID, 0>(rx_rsp_parse_reth_2_mr_table, mr_table_2_rx_rsp_parse_reth, qp_ctrl_2_mr_table);
+	mr_table<INSTID, 1>(tx_req_wqe_2_lmr_table, lmr_table_2_tx_req_wqe, qp_ctrl_2_lmr_table);
 
 	// RX: parse the BTH and send each packet to the responder (WRITE) or the requestor (control) path
 
-	static stream<net_axis<WIDTH> > rxBth2shift_data("rxBth2shift_data");
-	static stream<net_axis<WIDTH> > rxShift2route_data("rxShift2route_data");
-	static stream<ibhMeta>          rxBth2rxCheck_meta("rxBth2rxCheck_meta");
-	static stream<mrcEthMeta>       rxBth2rxMeth_meta("rxBth2rxMeth_meta");
-	static stream<mrcCtrlBthMeta>   rxBth2rxReqParse_meta("rxBth2rxReqParse_meta");
-	static stream<bool>             rxBth2routeData_isCtrl("rxBth2routeData_isCtrl");
-	static stream<bool>             rxBth2routeMeta_isCtrl("rxBth2routeMeta_isCtrl");
-	static stream<net_axis<WIDTH> > rxRoute2rsp_data("rxRoute2rsp_data");
-	static stream<net_axis<WIDTH> > rxRoute2req_data("rxRoute2req_data");
-	static stream<ipUdpMeta>        rxRoute2rxLength_meta("rxRoute2rxLength_meta");
-	static stream<rxUdpInfo>        rxRoute2rxCheck_udp("rxRoute2rxCheck_udp");
-	static stream<ipUdpMeta>        rxRoute2rxReqParse_meta("rxRoute2rxReqParse_meta");
-	#pragma HLS STREAM depth=2 variable=rxBth2shift_data
-	#pragma HLS STREAM depth=2 variable=rxShift2route_data
-	#pragma HLS STREAM depth=2 variable=rxBth2rxCheck_meta
-	#pragma HLS STREAM depth=2 variable=rxBth2rxMeth_meta
-	#pragma HLS STREAM depth=4 variable=rxBth2rxReqParse_meta
-	#pragma HLS STREAM depth=4 variable=rxBth2routeData_isCtrl
-	#pragma HLS STREAM depth=4 variable=rxBth2routeMeta_isCtrl
-	#pragma HLS STREAM depth=2 variable=rxRoute2rsp_data
-	#pragma HLS STREAM depth=8 variable=rxRoute2req_data
-	#pragma HLS STREAM depth=8 variable=rxRoute2rxLength_meta
-	#pragma HLS STREAM depth=8 variable=rxRoute2rxCheck_udp
-	#pragma HLS STREAM depth=4 variable=rxRoute2rxReqParse_meta
+	static stream<net_axis<WIDTH> > rx_parse_bth_2_rx_shift_bth("rx_parse_bth_2_rx_shift_bth");
+	static stream<net_axis<WIDTH> > rx_shift_bth_2_rx_route_data("rx_shift_bth_2_rx_route_data");
+	static stream<ibhMeta>          rx_parse_bth_2_rx_rsp_check("rx_parse_bth_2_rx_rsp_check");
+	static stream<mrcEthMeta>       rx_parse_bth_2_rx_rsp_parse_meth("rx_parse_bth_2_rx_rsp_parse_meth");
+	static stream<mrcCtrlBthMeta>   rx_parse_bth_2_rx_req_parse("rx_parse_bth_2_rx_req_parse");
+	static stream<bool>             rx_parse_bth_2_rx_route_data("rx_parse_bth_2_rx_route_data");
+	static stream<bool>             rx_parse_bth_2_rx_route_meta("rx_parse_bth_2_rx_route_meta");
+	static stream<net_axis<WIDTH> > rx_route_data_2_rx_rsp_parse_meth("rx_route_data_2_rx_rsp_parse_meth");
+	static stream<net_axis<WIDTH> > rx_route_data_2_rx_req_parse("rx_route_data_2_rx_req_parse");
+	static stream<ipUdpMeta>        rx_route_meta_2_rx_rsp_length("rx_route_meta_2_rx_rsp_length");
+	static stream<rxUdpInfo>        rx_route_meta_2_rx_rsp_check("rx_route_meta_2_rx_rsp_check");
+	static stream<ipUdpMeta>        rx_route_meta_2_rx_req_parse("rx_route_meta_2_rx_req_parse");
+	#pragma HLS STREAM depth=2 variable=rx_parse_bth_2_rx_shift_bth
+	#pragma HLS STREAM depth=2 variable=rx_shift_bth_2_rx_route_data
+	#pragma HLS STREAM depth=2 variable=rx_parse_bth_2_rx_rsp_check
+	#pragma HLS STREAM depth=2 variable=rx_parse_bth_2_rx_rsp_parse_meth
+	#pragma HLS STREAM depth=4 variable=rx_parse_bth_2_rx_req_parse
+	#pragma HLS STREAM depth=4 variable=rx_parse_bth_2_rx_route_data
+	#pragma HLS STREAM depth=4 variable=rx_parse_bth_2_rx_route_meta
+	#pragma HLS STREAM depth=2 variable=rx_route_data_2_rx_rsp_parse_meth
+	#pragma HLS STREAM depth=8 variable=rx_route_data_2_rx_req_parse
+	#pragma HLS STREAM depth=8 variable=rx_route_meta_2_rx_rsp_length
+	#pragma HLS STREAM depth=8 variable=rx_route_meta_2_rx_rsp_check
+	#pragma HLS STREAM depth=4 variable=rx_route_meta_2_rx_req_parse
 #if defined( __VITIS_HLS__)
-	#pragma HLS aggregate variable=rxBth2rxCheck_meta compact=bit
-	#pragma HLS aggregate variable=rxBth2rxMeth_meta compact=bit
-	#pragma HLS aggregate variable=rxBth2rxReqParse_meta compact=bit
-	#pragma HLS aggregate variable=rxRoute2rxLength_meta compact=bit
-	#pragma HLS aggregate variable=rxRoute2rxReqParse_meta compact=bit
+	#pragma HLS aggregate variable=rx_parse_bth_2_rx_rsp_check compact=bit
+	#pragma HLS aggregate variable=rx_parse_bth_2_rx_rsp_parse_meth compact=bit
+	#pragma HLS aggregate variable=rx_parse_bth_2_rx_req_parse compact=bit
+	#pragma HLS aggregate variable=rx_route_meta_2_rx_rsp_length compact=bit
+	#pragma HLS aggregate variable=rx_route_meta_2_rx_req_parse compact=bit
 #else
-	#pragma HLS DATA_PACK variable=rxBth2rxCheck_meta
-	#pragma HLS DATA_PACK variable=rxBth2rxMeth_meta
-	#pragma HLS DATA_PACK variable=rxBth2rxReqParse_meta
-	#pragma HLS DATA_PACK variable=rxRoute2rxLength_meta
-	#pragma HLS DATA_PACK variable=rxRoute2rxReqParse_meta
+	#pragma HLS DATA_PACK variable=rx_parse_bth_2_rx_rsp_check
+	#pragma HLS DATA_PACK variable=rx_parse_bth_2_rx_rsp_parse_meth
+	#pragma HLS DATA_PACK variable=rx_parse_bth_2_rx_req_parse
+	#pragma HLS DATA_PACK variable=rx_route_meta_2_rx_rsp_length
+	#pragma HLS DATA_PACK variable=rx_route_meta_2_rx_req_parse
 #endif
 
 	rx_parse_bth<WIDTH, INSTID>(
@@ -191,494 +192,494 @@ void mrc_transport_protocol(
 		m_axis_dbg_0,
 #endif
 		s_axis_rx_data,
-		rxBth2rxCheck_meta,
-		rxBth2rxMeth_meta,
-		rxBth2rxReqParse_meta,
-		rxBth2routeData_isCtrl,
-		rxBth2routeMeta_isCtrl,
-		rxBth2shift_data,
+		rx_parse_bth_2_rx_rsp_check,
+		rx_parse_bth_2_rx_rsp_parse_meth,
+		rx_parse_bth_2_rx_req_parse,
+		rx_parse_bth_2_rx_route_data,
+		rx_parse_bth_2_rx_route_meta,
+		rx_parse_bth_2_rx_shift_bth,
 		regIbvCountRx
 	);
 
 	// remove the 12 byte BTH from the payload
-	rshiftWordByOffset<net_axis<WIDTH>, WIDTH, 11, ((BTH_SIZE%WIDTH)/8), INSTID>(rxBth2shift_data, rxShift2route_data);
+	rshiftWordByOffset<net_axis<WIDTH>, WIDTH, 11, ((BTH_SIZE%WIDTH)/8), INSTID>(rx_parse_bth_2_rx_shift_bth, rx_shift_bth_2_rx_route_data);
 
-	rx_route_data<WIDTH, INSTID>(rxShift2route_data, rxBth2routeData_isCtrl, rxRoute2rsp_data, rxRoute2req_data);
-	rx_route_meta<INSTID>(s_axis_rx_meta, rxBth2routeMeta_isCtrl, rxRoute2rxLength_meta, rxRoute2rxCheck_udp, rxRoute2rxReqParse_meta);
+	rx_route_data<WIDTH, INSTID>(rx_shift_bth_2_rx_route_data, rx_parse_bth_2_rx_route_data, rx_route_data_2_rx_rsp_parse_meth, rx_route_data_2_rx_req_parse);
+	rx_route_meta<INSTID>(s_axis_rx_meta, rx_parse_bth_2_rx_route_meta, rx_route_meta_2_rx_rsp_length, rx_route_meta_2_rx_rsp_check, rx_route_meta_2_rx_req_parse);
 
 	// RX requestor: ACK, SACK, NACK, PROBE and EP packets for the WRITEs this node sent
 
-	static stream<mrcCtrlMeta<WIDTH> > rxReqParse2rxDispatch_meta("rxReqParse2rxDispatch_meta");
-	static stream<mrcCtrlMeta<WIDTH> > rxDispatch2rxReqFsm_meta("rxDispatch2rxReqFsm_meta");
-	static stream<probeEvent>          rxDispatch2rxCheck_probe("rxDispatch2rxCheck_probe");
-	static stream<reqStateReq>         rxReqFsm2stateTable_req("rxReqFsm2stateTable_req");
-	static stream<reqStateRsp>         stateTable2rxReqFsm_rsp("stateTable2rxReqFsm_rsp");
-	static stream<reqErrEvent>         rxReqFsm2rxReqOut_evt("rxReqFsm2rxReqOut_evt");
-	static stream<wqeErr>              txWqe2rxReqFsm_err("txWqe2rxReqFsm_err");
-	static stream<retransRdInit>       txWqe2rxReqOut_err("txWqe2rxReqOut_err");
-	static stream<qpStateEvent>        stateTable2txWqe_evt("stateTable2txWqe_evt");
-	#pragma HLS STREAM depth=2 variable=rxReqParse2rxDispatch_meta
-	#pragma HLS STREAM depth=8 variable=rxDispatch2rxReqFsm_meta
-	#pragma HLS STREAM depth=4 variable=rxDispatch2rxCheck_probe
-	#pragma HLS STREAM depth=2 variable=rxReqFsm2stateTable_req
-	#pragma HLS STREAM depth=2 variable=stateTable2rxReqFsm_rsp
-	#pragma HLS STREAM depth=4 variable=rxReqFsm2rxReqOut_evt
-	#pragma HLS STREAM depth=2 variable=txWqe2rxReqFsm_err
-	#pragma HLS STREAM depth=4 variable=txWqe2rxReqOut_err
-	#pragma HLS STREAM depth=4 variable=stateTable2txWqe_evt
+	static stream<mrcCtrlMeta<WIDTH> > rx_req_parse_2_rx_req_dispatch("rx_req_parse_2_rx_req_dispatch");
+	static stream<mrcCtrlMeta<WIDTH> > rx_req_dispatch_2_rx_req_fsm("rx_req_dispatch_2_rx_req_fsm");
+	static stream<probeEvent>          rx_req_dispatch_2_rx_rsp_check("rx_req_dispatch_2_rx_rsp_check");
+	static stream<reqStateReq>         rx_req_fsm_2_state_table("rx_req_fsm_2_state_table");
+	static stream<reqStateRsp>         state_table_2_rx_req_fsm("state_table_2_rx_req_fsm");
+	static stream<reqErrEvent>         rx_req_fsm_2_rx_req_out("rx_req_fsm_2_rx_req_out");
+	static stream<wqeErr>              tx_req_wqe_2_rx_req_fsm("tx_req_wqe_2_rx_req_fsm");
+	static stream<retransRdInit>       tx_req_wqe_2_rx_req_out("tx_req_wqe_2_rx_req_out");
+	static stream<qpStateEvent>        state_table_2_tx_req_wqe("state_table_2_tx_req_wqe");
+	#pragma HLS STREAM depth=2 variable=rx_req_parse_2_rx_req_dispatch
+	#pragma HLS STREAM depth=8 variable=rx_req_dispatch_2_rx_req_fsm
+	#pragma HLS STREAM depth=4 variable=rx_req_dispatch_2_rx_rsp_check
+	#pragma HLS STREAM depth=2 variable=rx_req_fsm_2_state_table
+	#pragma HLS STREAM depth=2 variable=state_table_2_rx_req_fsm
+	#pragma HLS STREAM depth=4 variable=rx_req_fsm_2_rx_req_out
+	#pragma HLS STREAM depth=2 variable=tx_req_wqe_2_rx_req_fsm
+	#pragma HLS STREAM depth=4 variable=tx_req_wqe_2_rx_req_out
+	#pragma HLS STREAM depth=4 variable=state_table_2_tx_req_wqe
 #if defined( __VITIS_HLS__)
-	#pragma HLS aggregate variable=rxReqParse2rxDispatch_meta compact=bit
-	#pragma HLS aggregate variable=rxDispatch2rxCheck_probe compact=bit
-	#pragma HLS aggregate variable=rxReqFsm2stateTable_req compact=bit
-	#pragma HLS aggregate variable=stateTable2rxReqFsm_rsp compact=bit
-	#pragma HLS aggregate variable=rxReqFsm2rxReqOut_evt compact=bit
+	#pragma HLS aggregate variable=rx_req_parse_2_rx_req_dispatch compact=bit
+	#pragma HLS aggregate variable=rx_req_dispatch_2_rx_rsp_check compact=bit
+	#pragma HLS aggregate variable=rx_req_fsm_2_state_table compact=bit
+	#pragma HLS aggregate variable=state_table_2_rx_req_fsm compact=bit
+	#pragma HLS aggregate variable=rx_req_fsm_2_rx_req_out compact=bit
 #else
-	#pragma HLS DATA_PACK variable=rxReqParse2rxDispatch_meta
-	#pragma HLS DATA_PACK variable=rxDispatch2rxCheck_probe
-	#pragma HLS DATA_PACK variable=rxReqFsm2stateTable_req
-	#pragma HLS DATA_PACK variable=stateTable2rxReqFsm_rsp
-	#pragma HLS DATA_PACK variable=rxReqFsm2rxReqOut_evt
+	#pragma HLS DATA_PACK variable=rx_req_parse_2_rx_req_dispatch
+	#pragma HLS DATA_PACK variable=rx_req_dispatch_2_rx_rsp_check
+	#pragma HLS DATA_PACK variable=rx_req_fsm_2_state_table
+	#pragma HLS DATA_PACK variable=state_table_2_rx_req_fsm
+	#pragma HLS DATA_PACK variable=rx_req_fsm_2_rx_req_out
 #endif
 
 #ifdef RETRANS_EN
-	static stream<rxTimerUpdate>  rxReqFsm2timer_clear("rxReqFsm2timer_clear");
-	static stream<ap_uint<24> >   txExt2timer_set("txExt2timer_set");
-	static stream<ap_uint<16> >   timer2rxReqFsm_err("timer2rxReqFsm_err");
-	static stream<retransmission> timer2retrans_req("timer2retrans_req");
-	static stream<retransUpdate>  rxReqFsm2retrans_upd("rxReqFsm2retrans_upd");
-	static stream<retransmission> rxReqFsm2retrans_req("rxReqFsm2retrans_req");
-	static stream<retransRdInit>  retrans2rxReqOut_init("retrans2rxReqOut_init");
-	static stream<retransEvent>   retrans2txWqe_evt("retrans2txWqe_evt");
-	static stream<qpStateEvent>   txWqe2retrans_evt("txWqe2retrans_evt");
-	static stream<retransAddrLen> txWqe2retrans_addrLen("txWqe2retrans_addrLen");
-	static stream<retransMeta>    txBth2retrans_meta("txBth2retrans_meta");
-	static stream<retransEntry>   retransInsert2retrans_req("retransInsert2retrans_req");
-	#pragma HLS STREAM depth=2 variable=rxReqFsm2timer_clear
-	#pragma HLS STREAM depth=2 variable=txExt2timer_set
-	#pragma HLS STREAM depth=2 variable=timer2rxReqFsm_err
-	#pragma HLS STREAM depth=2 variable=timer2retrans_req
-	#pragma HLS STREAM depth=2 variable=rxReqFsm2retrans_upd
-	#pragma HLS STREAM depth=2 variable=rxReqFsm2retrans_req
-	#pragma HLS STREAM depth=16 variable=retrans2rxReqOut_init
-	#pragma HLS STREAM depth=8 variable=retrans2txWqe_evt
-	#pragma HLS STREAM depth=4 variable=txWqe2retrans_evt
-	#pragma HLS STREAM depth=8 variable=txWqe2retrans_addrLen
-	#pragma HLS STREAM depth=2 variable=txBth2retrans_meta
-	#pragma HLS STREAM depth=2 variable=retransInsert2retrans_req
+	static stream<rxTimerUpdate>  rx_req_fsm_2_transport_timer("rx_req_fsm_2_transport_timer");
+	static stream<ap_uint<24> >   tx_hdr_ext_2_transport_timer("tx_hdr_ext_2_transport_timer");
+	static stream<ap_uint<16> >   transport_timer_2_rx_req_fsm("transport_timer_2_rx_req_fsm");
+	static stream<retransmission> transport_timer_2_retransmitter("transport_timer_2_retransmitter");
+	static stream<retransUpdate>  rx_req_fsm_2_retransmitter_upd("rx_req_fsm_2_retransmitter_upd");
+	static stream<retransmission> rx_req_fsm_2_retransmitter_req("rx_req_fsm_2_retransmitter_req");
+	static stream<retransRdInit>  retransmitter_2_rx_req_out("retransmitter_2_rx_req_out");
+	static stream<retransEvent>   retransmitter_2_tx_req_wqe("retransmitter_2_tx_req_wqe");
+	static stream<qpStateEvent>   tx_req_wqe_2_retransmitter("tx_req_wqe_2_retransmitter");
+	static stream<retransAddrLen> tx_req_wqe_2_retrans_insert_merge("tx_req_wqe_2_retrans_insert_merge");
+	static stream<retransMeta>    tx_hdr_bth_2_retrans_insert_merge("tx_hdr_bth_2_retrans_insert_merge");
+	static stream<retransEntry>   retrans_insert_merge_2_retransmitter("retrans_insert_merge_2_retransmitter");
+	#pragma HLS STREAM depth=2 variable=rx_req_fsm_2_transport_timer
+	#pragma HLS STREAM depth=2 variable=tx_hdr_ext_2_transport_timer
+	#pragma HLS STREAM depth=2 variable=transport_timer_2_rx_req_fsm
+	#pragma HLS STREAM depth=2 variable=transport_timer_2_retransmitter
+	#pragma HLS STREAM depth=2 variable=rx_req_fsm_2_retransmitter_upd
+	#pragma HLS STREAM depth=2 variable=rx_req_fsm_2_retransmitter_req
+	#pragma HLS STREAM depth=16 variable=retransmitter_2_rx_req_out
+	#pragma HLS STREAM depth=8 variable=retransmitter_2_tx_req_wqe
+	#pragma HLS STREAM depth=4 variable=tx_req_wqe_2_retransmitter
+	#pragma HLS STREAM depth=8 variable=tx_req_wqe_2_retrans_insert_merge
+	#pragma HLS STREAM depth=2 variable=tx_hdr_bth_2_retrans_insert_merge
+	#pragma HLS STREAM depth=2 variable=retrans_insert_merge_2_retransmitter
 #endif
 
-	rx_req_parse<WIDTH, INSTID>(rxRoute2req_data, rxBth2rxReqParse_meta, rxRoute2rxReqParse_meta, rxReqParse2rxDispatch_meta);
-	rx_req_dispatch<WIDTH, INSTID>(rxReqParse2rxDispatch_meta, rxDispatch2rxReqFsm_meta, rxDispatch2rxCheck_probe);
+	rx_req_parse<WIDTH, INSTID>(rx_route_data_2_rx_req_parse, rx_parse_bth_2_rx_req_parse, rx_route_meta_2_rx_req_parse, rx_req_parse_2_rx_req_dispatch);
+	rx_req_dispatch<WIDTH, INSTID>(rx_req_parse_2_rx_req_dispatch, rx_req_dispatch_2_rx_req_fsm, rx_req_dispatch_2_rx_rsp_check);
 
 	rx_req_fsm<WIDTH, INSTID>(
-		rxDispatch2rxReqFsm_meta,
-		stateTable2rxReqFsm_rsp,
-		rxReqFsm2stateTable_req,
+		rx_req_dispatch_2_rx_req_fsm,
+		state_table_2_rx_req_fsm,
+		rx_req_fsm_2_state_table,
 #ifdef RETRANS_EN
-		rxReqFsm2timer_clear,
-		rxReqFsm2retrans_upd,
-		rxReqFsm2retrans_req,
-		timer2rxReqFsm_err,
+		rx_req_fsm_2_transport_timer,
+		rx_req_fsm_2_retransmitter_upd,
+		rx_req_fsm_2_retransmitter_req,
+		transport_timer_2_rx_req_fsm,
 #endif
-		txWqe2rxReqFsm_err,
-		rxReqFsm2rxReqOut_evt
+		tx_req_wqe_2_rx_req_fsm,
+		rx_req_fsm_2_rx_req_out
 	);
 
 	rx_req_out<INSTID>(
 #ifdef RETRANS_EN
-		retrans2rxReqOut_init,
+		retransmitter_2_rx_req_out,
 #endif
-		txWqe2rxReqOut_err,
-		rxReqFsm2rxReqOut_evt,
+		tx_req_wqe_2_rx_req_out,
+		rx_req_fsm_2_rx_req_out,
 		m_axis_rx_ack_meta
 	);
 
 	// RX responder: WRITE packets, written to memory
 
-	static stream<exhOpMeta>        rxMeth2rxReth_meta("rxMeth2rxReth_meta");
-	static stream<net_axis<WIDTH> > rxMeth2rxReth_data("rxMeth2rxReth_data");
-	static stream<exhMeta>          rxReth2rxCheck_meta("rxReth2rxCheck_meta");
-	static stream<ExHeader<WIDTH> > rxReth2rxLength_hdr("rxReth2rxLength_hdr");
-	static stream<net_axis<WIDTH> > rxReth2rxDrop_data("rxReth2rxDrop_data");
-	static stream<rxStateReq>       rxCheck2stateTable_req("rxCheck2stateTable_req");
-	static stream<rxStateRsp>       stateTable2rxCheck_rsp("stateTable2rxCheck_rsp");
-	static stream<ibhMeta>          rxCheck2rxRspFsm_meta("rxCheck2rxRspFsm_meta");
-	static stream<ackEvent>         rxCheck2ackMerge_ack("rxCheck2ackMerge_ack");
-	static stream<sackEvent>        rxCheck2txSched_sack("rxCheck2txSched_sack");
-	static stream<nackEvent>        rxCheck2txSched_nack("rxCheck2txSched_nack");
-	static stream<bool>             rxCheck2rxDrop_drop("rxCheck2rxDrop_drop");
-	static stream<fwdPolicy>        rxCheck2rxLength_policy("rxCheck2rxLength_policy");
-	static stream<net_axis<WIDTH> > rxDrop2rxSplit_data("rxDrop2rxSplit_data");
-	static stream<ap_uint<16> >     rxLength2rxRspFsm_len("rxLength2rxRspFsm_len");
-	static stream<ExHeader<WIDTH> > rxLength2rxRspFsm_hdr("rxLength2rxRspFsm_hdr");
-	static stream<dmaState>         msnTable2rxRspFsm_rsp("msnTable2rxRspFsm_rsp");
-	static stream<rxMsnReq>         rxRspFsm2msnTable_req("rxRspFsm2msnTable_req");
-	static stream<rxImmReq>         rxRspFsm2immTable_req("rxRspFsm2immTable_req");
-	static stream<ackEvent>         rxRspFsm2ackMerge_ack("rxRspFsm2ackMerge_ack");
-	static stream<ackEvent>         ackMerge2txSched_ack("ackMerge2txSched_ack");
-	static stream<pkgSplit>         rxRspFsm2rxSplit_meta("rxRspFsm2rxSplit_meta");
-	static stream<pkgShift>         rxRspFsm2rxMerge_meta("rxRspFsm2rxMerge_meta");
-	static stream<net_axis<WIDTH> > rxSplit2rethShift_data("rxSplit2rethShift_data");
-	static stream<net_axis<WIDTH> > rxSplit2rethImmShift_data("rxSplit2rethImmShift_data");
-	static stream<net_axis<WIDTH> > rxSplit2rxMerge_data("rxSplit2rxMerge_data");
-	static stream<net_axis<WIDTH> > rethShift2rxMerge_data("rethShift2rxMerge_data");
-	static stream<net_axis<WIDTH> > rethImmShift2rxMerge_data("rethImmShift2rxMerge_data");
-	#pragma HLS STREAM depth=4 variable=rxMeth2rxReth_meta
-	#pragma HLS STREAM depth=4 variable=rxMeth2rxReth_data
-	#pragma HLS STREAM depth=2 variable=rxReth2rxCheck_meta
-	#pragma HLS STREAM depth=8 variable=rxReth2rxLength_hdr
-	#pragma HLS STREAM depth=32 variable=rxReth2rxDrop_data
-	#pragma HLS STREAM depth=2 variable=rxCheck2stateTable_req
-	#pragma HLS STREAM depth=2 variable=stateTable2rxCheck_rsp
-	#pragma HLS STREAM depth=2 variable=rxCheck2rxRspFsm_meta
-	#pragma HLS STREAM depth=2 variable=rxCheck2ackMerge_ack
-	#pragma HLS STREAM depth=8 variable=rxCheck2txSched_sack
-	#pragma HLS STREAM depth=8 variable=rxCheck2txSched_nack
-	#pragma HLS STREAM depth=2 variable=rxCheck2rxDrop_drop
-	#pragma HLS STREAM depth=2 variable=rxCheck2rxLength_policy
-	#pragma HLS STREAM depth=32 variable=rxDrop2rxSplit_data
-	#pragma HLS STREAM depth=4 variable=rxLength2rxRspFsm_len
-	#pragma HLS STREAM depth=2 variable=rxLength2rxRspFsm_hdr
-	#pragma HLS STREAM depth=2 variable=msnTable2rxRspFsm_rsp
-	#pragma HLS STREAM depth=2 variable=rxRspFsm2msnTable_req
-	#pragma HLS STREAM depth=8 variable=rxRspFsm2immTable_req
-	#pragma HLS STREAM depth=2 variable=rxRspFsm2ackMerge_ack
-	#pragma HLS STREAM depth=32 variable=ackMerge2txSched_ack
-	#pragma HLS STREAM depth=2 variable=rxRspFsm2rxSplit_meta
-	#pragma HLS STREAM depth=2 variable=rxRspFsm2rxMerge_meta
-	#pragma HLS STREAM depth=4 variable=rxSplit2rethShift_data
-	#pragma HLS STREAM depth=4 variable=rxSplit2rethImmShift_data
-	#pragma HLS STREAM depth=4 variable=rxSplit2rxMerge_data
-	#pragma HLS STREAM depth=4 variable=rethShift2rxMerge_data
-	#pragma HLS STREAM depth=4 variable=rethImmShift2rxMerge_data
+	static stream<exhOpMeta>        rx_rsp_parse_meth_2_rx_rsp_parse_reth_meta("rx_rsp_parse_meth_2_rx_rsp_parse_reth_meta");
+	static stream<net_axis<WIDTH> > rx_rsp_parse_meth_2_rx_rsp_parse_reth_data("rx_rsp_parse_meth_2_rx_rsp_parse_reth_data");
+	static stream<exhMeta>          rx_rsp_parse_reth_2_rx_rsp_check("rx_rsp_parse_reth_2_rx_rsp_check");
+	static stream<ExHeader<WIDTH> > rx_rsp_parse_reth_2_rx_rsp_length("rx_rsp_parse_reth_2_rx_rsp_length");
+	static stream<net_axis<WIDTH> > rx_rsp_parse_reth_2_rx_rsp_drop("rx_rsp_parse_reth_2_rx_rsp_drop");
+	static stream<rxStateReq>       rx_rsp_check_2_state_table("rx_rsp_check_2_state_table");
+	static stream<rxStateRsp>       state_table_2_rx_rsp_check("state_table_2_rx_rsp_check");
+	static stream<ibhMeta>          rx_rsp_check_2_rx_rsp_fsm("rx_rsp_check_2_rx_rsp_fsm");
+	static stream<ackEvent>         rx_rsp_check_2_rx_ack_merge("rx_rsp_check_2_rx_ack_merge");
+	static stream<sackEvent>        rx_rsp_check_2_tx_sched_sack("rx_rsp_check_2_tx_sched_sack");
+	static stream<nackEvent>        rx_rsp_check_2_tx_sched_nack("rx_rsp_check_2_tx_sched_nack");
+	static stream<bool>             rx_rsp_check_2_rx_rsp_drop("rx_rsp_check_2_rx_rsp_drop");
+	static stream<fwdPolicy>        rx_rsp_check_2_rx_rsp_length("rx_rsp_check_2_rx_rsp_length");
+	static stream<net_axis<WIDTH> > rx_rsp_drop_2_rx_rsp_payload_split("rx_rsp_drop_2_rx_rsp_payload_split");
+	static stream<ap_uint<16> >     rx_rsp_length_2_rx_rsp_fsm_len("rx_rsp_length_2_rx_rsp_fsm_len");
+	static stream<ExHeader<WIDTH> > rx_rsp_length_2_rx_rsp_fsm_hdr("rx_rsp_length_2_rx_rsp_fsm_hdr");
+	static stream<dmaState>         msn_table_2_rx_rsp_fsm("msn_table_2_rx_rsp_fsm");
+	static stream<rxMsnReq>         rx_rsp_fsm_2_msn_table("rx_rsp_fsm_2_msn_table");
+	static stream<rxImmReq>         rx_rsp_fsm_2_imm_table("rx_rsp_fsm_2_imm_table");
+	static stream<ackEvent>         rx_rsp_fsm_2_rx_ack_merge("rx_rsp_fsm_2_rx_ack_merge");
+	static stream<ackEvent>         rx_ack_merge_2_tx_sched("rx_ack_merge_2_tx_sched");
+	static stream<pkgSplit>         rx_rsp_fsm_2_rx_rsp_payload_split("rx_rsp_fsm_2_rx_rsp_payload_split");
+	static stream<pkgShift>         rx_rsp_fsm_2_rx_rsp_payload_merge("rx_rsp_fsm_2_rx_rsp_payload_merge");
+	static stream<net_axis<WIDTH> > rx_rsp_payload_split_2_rx_shift_reth("rx_rsp_payload_split_2_rx_shift_reth");
+	static stream<net_axis<WIDTH> > rx_rsp_payload_split_2_rx_shift_reth_imm("rx_rsp_payload_split_2_rx_shift_reth_imm");
+	static stream<net_axis<WIDTH> > rx_rsp_payload_split_2_rx_rsp_payload_merge("rx_rsp_payload_split_2_rx_rsp_payload_merge");
+	static stream<net_axis<WIDTH> > rx_shift_reth_2_rx_rsp_payload_merge("rx_shift_reth_2_rx_rsp_payload_merge");
+	static stream<net_axis<WIDTH> > rx_shift_reth_imm_2_rx_rsp_payload_merge("rx_shift_reth_imm_2_rx_rsp_payload_merge");
+	#pragma HLS STREAM depth=4 variable=rx_rsp_parse_meth_2_rx_rsp_parse_reth_meta
+	#pragma HLS STREAM depth=4 variable=rx_rsp_parse_meth_2_rx_rsp_parse_reth_data
+	#pragma HLS STREAM depth=2 variable=rx_rsp_parse_reth_2_rx_rsp_check
+	#pragma HLS STREAM depth=8 variable=rx_rsp_parse_reth_2_rx_rsp_length
+	#pragma HLS STREAM depth=32 variable=rx_rsp_parse_reth_2_rx_rsp_drop
+	#pragma HLS STREAM depth=2 variable=rx_rsp_check_2_state_table
+	#pragma HLS STREAM depth=2 variable=state_table_2_rx_rsp_check
+	#pragma HLS STREAM depth=2 variable=rx_rsp_check_2_rx_rsp_fsm
+	#pragma HLS STREAM depth=2 variable=rx_rsp_check_2_rx_ack_merge
+	#pragma HLS STREAM depth=8 variable=rx_rsp_check_2_tx_sched_sack
+	#pragma HLS STREAM depth=8 variable=rx_rsp_check_2_tx_sched_nack
+	#pragma HLS STREAM depth=2 variable=rx_rsp_check_2_rx_rsp_drop
+	#pragma HLS STREAM depth=2 variable=rx_rsp_check_2_rx_rsp_length
+	#pragma HLS STREAM depth=32 variable=rx_rsp_drop_2_rx_rsp_payload_split
+	#pragma HLS STREAM depth=4 variable=rx_rsp_length_2_rx_rsp_fsm_len
+	#pragma HLS STREAM depth=2 variable=rx_rsp_length_2_rx_rsp_fsm_hdr
+	#pragma HLS STREAM depth=2 variable=msn_table_2_rx_rsp_fsm
+	#pragma HLS STREAM depth=2 variable=rx_rsp_fsm_2_msn_table
+	#pragma HLS STREAM depth=8 variable=rx_rsp_fsm_2_imm_table
+	#pragma HLS STREAM depth=2 variable=rx_rsp_fsm_2_rx_ack_merge
+	#pragma HLS STREAM depth=32 variable=rx_ack_merge_2_tx_sched
+	#pragma HLS STREAM depth=2 variable=rx_rsp_fsm_2_rx_rsp_payload_split
+	#pragma HLS STREAM depth=2 variable=rx_rsp_fsm_2_rx_rsp_payload_merge
+	#pragma HLS STREAM depth=4 variable=rx_rsp_payload_split_2_rx_shift_reth
+	#pragma HLS STREAM depth=4 variable=rx_rsp_payload_split_2_rx_shift_reth_imm
+	#pragma HLS STREAM depth=4 variable=rx_rsp_payload_split_2_rx_rsp_payload_merge
+	#pragma HLS STREAM depth=4 variable=rx_shift_reth_2_rx_rsp_payload_merge
+	#pragma HLS STREAM depth=4 variable=rx_shift_reth_imm_2_rx_rsp_payload_merge
 #if defined( __VITIS_HLS__)
-	#pragma HLS aggregate variable=rxReth2rxCheck_meta compact=bit
-	#pragma HLS aggregate variable=rxReth2rxLength_hdr compact=bit
-	#pragma HLS aggregate variable=rxCheck2stateTable_req compact=bit
-	#pragma HLS aggregate variable=stateTable2rxCheck_rsp compact=bit
-	#pragma HLS aggregate variable=rxCheck2rxRspFsm_meta compact=bit
-	#pragma HLS aggregate variable=rxCheck2ackMerge_ack compact=bit
-	#pragma HLS aggregate variable=rxCheck2txSched_sack compact=bit
-	#pragma HLS aggregate variable=rxCheck2txSched_nack compact=bit
-	#pragma HLS aggregate variable=rxCheck2rxLength_policy compact=bit
-	#pragma HLS aggregate variable=rxLength2rxRspFsm_hdr compact=bit
-	#pragma HLS aggregate variable=msnTable2rxRspFsm_rsp compact=bit
-	#pragma HLS aggregate variable=rxRspFsm2msnTable_req compact=bit
-	#pragma HLS aggregate variable=rxRspFsm2immTable_req compact=bit
-	#pragma HLS aggregate variable=rxRspFsm2ackMerge_ack compact=bit
-	#pragma HLS aggregate variable=ackMerge2txSched_ack compact=bit
-	#pragma HLS bind_storage variable=ackMerge2txSched_ack type=FIFO impl=LUTRAM
-	#pragma HLS aggregate variable=rxRspFsm2rxSplit_meta compact=bit
-	#pragma HLS aggregate variable=rxRspFsm2rxMerge_meta compact=bit
+	#pragma HLS aggregate variable=rx_rsp_parse_reth_2_rx_rsp_check compact=bit
+	#pragma HLS aggregate variable=rx_rsp_parse_reth_2_rx_rsp_length compact=bit
+	#pragma HLS aggregate variable=rx_rsp_check_2_state_table compact=bit
+	#pragma HLS aggregate variable=state_table_2_rx_rsp_check compact=bit
+	#pragma HLS aggregate variable=rx_rsp_check_2_rx_rsp_fsm compact=bit
+	#pragma HLS aggregate variable=rx_rsp_check_2_rx_ack_merge compact=bit
+	#pragma HLS aggregate variable=rx_rsp_check_2_tx_sched_sack compact=bit
+	#pragma HLS aggregate variable=rx_rsp_check_2_tx_sched_nack compact=bit
+	#pragma HLS aggregate variable=rx_rsp_check_2_rx_rsp_length compact=bit
+	#pragma HLS aggregate variable=rx_rsp_length_2_rx_rsp_fsm_hdr compact=bit
+	#pragma HLS aggregate variable=msn_table_2_rx_rsp_fsm compact=bit
+	#pragma HLS aggregate variable=rx_rsp_fsm_2_msn_table compact=bit
+	#pragma HLS aggregate variable=rx_rsp_fsm_2_imm_table compact=bit
+	#pragma HLS aggregate variable=rx_rsp_fsm_2_rx_ack_merge compact=bit
+	#pragma HLS aggregate variable=rx_ack_merge_2_tx_sched compact=bit
+	#pragma HLS bind_storage variable=rx_ack_merge_2_tx_sched type=FIFO impl=LUTRAM
+	#pragma HLS aggregate variable=rx_rsp_fsm_2_rx_rsp_payload_split compact=bit
+	#pragma HLS aggregate variable=rx_rsp_fsm_2_rx_rsp_payload_merge compact=bit
 #else
-	#pragma HLS DATA_PACK variable=rxReth2rxCheck_meta
-	#pragma HLS DATA_PACK variable=rxReth2rxLength_hdr
-	#pragma HLS DATA_PACK variable=rxCheck2stateTable_req
-	#pragma HLS DATA_PACK variable=stateTable2rxCheck_rsp
-	#pragma HLS DATA_PACK variable=rxCheck2rxRspFsm_meta
-	#pragma HLS DATA_PACK variable=rxCheck2ackMerge_ack
-	#pragma HLS DATA_PACK variable=rxCheck2txSched_sack
-	#pragma HLS DATA_PACK variable=rxCheck2txSched_nack
-	#pragma HLS DATA_PACK variable=rxCheck2rxLength_policy
-	#pragma HLS DATA_PACK variable=rxLength2rxRspFsm_hdr
-	#pragma HLS DATA_PACK variable=msnTable2rxRspFsm_rsp
-	#pragma HLS DATA_PACK variable=rxRspFsm2msnTable_req
-	#pragma HLS DATA_PACK variable=rxRspFsm2immTable_req
-	#pragma HLS DATA_PACK variable=rxRspFsm2ackMerge_ack
-	#pragma HLS DATA_PACK variable=ackMerge2txSched_ack
-	#pragma HLS DATA_PACK variable=rxRspFsm2rxSplit_meta
-	#pragma HLS DATA_PACK variable=rxRspFsm2rxMerge_meta
+	#pragma HLS DATA_PACK variable=rx_rsp_parse_reth_2_rx_rsp_check
+	#pragma HLS DATA_PACK variable=rx_rsp_parse_reth_2_rx_rsp_length
+	#pragma HLS DATA_PACK variable=rx_rsp_check_2_state_table
+	#pragma HLS DATA_PACK variable=state_table_2_rx_rsp_check
+	#pragma HLS DATA_PACK variable=rx_rsp_check_2_rx_rsp_fsm
+	#pragma HLS DATA_PACK variable=rx_rsp_check_2_rx_ack_merge
+	#pragma HLS DATA_PACK variable=rx_rsp_check_2_tx_sched_sack
+	#pragma HLS DATA_PACK variable=rx_rsp_check_2_tx_sched_nack
+	#pragma HLS DATA_PACK variable=rx_rsp_check_2_rx_rsp_length
+	#pragma HLS DATA_PACK variable=rx_rsp_length_2_rx_rsp_fsm_hdr
+	#pragma HLS DATA_PACK variable=msn_table_2_rx_rsp_fsm
+	#pragma HLS DATA_PACK variable=rx_rsp_fsm_2_msn_table
+	#pragma HLS DATA_PACK variable=rx_rsp_fsm_2_imm_table
+	#pragma HLS DATA_PACK variable=rx_rsp_fsm_2_rx_ack_merge
+	#pragma HLS DATA_PACK variable=rx_ack_merge_2_tx_sched
+	#pragma HLS DATA_PACK variable=rx_rsp_fsm_2_rx_rsp_payload_split
+	#pragma HLS DATA_PACK variable=rx_rsp_fsm_2_rx_rsp_payload_merge
 #endif
 
 	rx_rsp_parse_meth<WIDTH, INSTID>(
-		rxRoute2rsp_data,
-		rxBth2rxMeth_meta,
-		rxMeth2rxReth_meta,
-		rxMeth2rxReth_data
+		rx_route_data_2_rx_rsp_parse_meth,
+		rx_parse_bth_2_rx_rsp_parse_meth,
+		rx_rsp_parse_meth_2_rx_rsp_parse_reth_meta,
+		rx_rsp_parse_meth_2_rx_rsp_parse_reth_data
 	);
 
 	rx_rsp_parse_reth<WIDTH, INSTID>(
-		rxMeth2rxReth_data,
-		rxMeth2rxReth_meta,
-		rxReth2rxCheck_meta,
-		rxReth2rxLength_hdr,
-		rxReth2rxDrop_data,
-		rxReth2mrTable_req,
-		mrTable2rxReth_rsp
+		rx_rsp_parse_meth_2_rx_rsp_parse_reth_data,
+		rx_rsp_parse_meth_2_rx_rsp_parse_reth_meta,
+		rx_rsp_parse_reth_2_rx_rsp_check,
+		rx_rsp_parse_reth_2_rx_rsp_length,
+		rx_rsp_parse_reth_2_rx_rsp_drop,
+		rx_rsp_parse_reth_2_mr_table,
+		mr_table_2_rx_rsp_parse_reth
 	);
 
 	rx_rsp_check<INSTID>(
 #ifdef DBG_IBV
 		m_axis_dbg_1,
 #endif
-		rxBth2rxCheck_meta,
-		rxRoute2rxCheck_udp,
-		rxReth2rxCheck_meta,
-		rxDispatch2rxCheck_probe,
-		stateTable2rxCheck_rsp,
-		rxCheck2stateTable_req,
-		rxCheck2rxRspFsm_meta,
-		rxCheck2ackMerge_ack,
-		rxCheck2txSched_sack,
-		rxCheck2txSched_nack,
-		rxCheck2rxDrop_drop,
-		rxCheck2rxLength_policy,
+		rx_parse_bth_2_rx_rsp_check,
+		rx_route_meta_2_rx_rsp_check,
+		rx_rsp_parse_reth_2_rx_rsp_check,
+		rx_req_dispatch_2_rx_rsp_check,
+		state_table_2_rx_rsp_check,
+		rx_rsp_check_2_state_table,
+		rx_rsp_check_2_rx_rsp_fsm,
+		rx_rsp_check_2_rx_ack_merge,
+		rx_rsp_check_2_tx_sched_sack,
+		rx_rsp_check_2_tx_sched_nack,
+		rx_rsp_check_2_rx_rsp_drop,
+		rx_rsp_check_2_rx_rsp_length,
 		regInvalidPsnDropCount
 	);
 
-	rx_rsp_drop<WIDTH, INSTID>(rxReth2rxDrop_data, rxCheck2rxDrop_drop, rxDrop2rxSplit_data);
+	rx_rsp_drop<WIDTH, INSTID>(rx_rsp_parse_reth_2_rx_rsp_drop, rx_rsp_check_2_rx_rsp_drop, rx_rsp_drop_2_rx_rsp_payload_split);
 
-	rx_rsp_length<WIDTH, INSTID>(rxRoute2rxLength_meta, rxReth2rxLength_hdr, rxCheck2rxLength_policy, rxLength2rxRspFsm_len, rxLength2rxRspFsm_hdr);
+	rx_rsp_length<WIDTH, INSTID>(rx_route_meta_2_rx_rsp_length, rx_rsp_parse_reth_2_rx_rsp_length, rx_rsp_check_2_rx_rsp_length, rx_rsp_length_2_rx_rsp_fsm_len, rx_rsp_length_2_rx_rsp_fsm_hdr);
 
 	rx_rsp_fsm<WIDTH, INSTID>(
 #ifdef DBG_IBV
 		m_axis_dbg_2,
 #endif
-		rxCheck2rxRspFsm_meta,
-		rxLength2rxRspFsm_len,
-		msnTable2rxRspFsm_rsp,
-		rxLength2rxRspFsm_hdr,
+		rx_rsp_check_2_rx_rsp_fsm,
+		rx_rsp_length_2_rx_rsp_fsm_len,
+		msn_table_2_rx_rsp_fsm,
+		rx_rsp_length_2_rx_rsp_fsm_hdr,
 		m_axis_mem_write_cmd,
-		rxRspFsm2msnTable_req,
-		rxRspFsm2immTable_req,
-		rxRspFsm2ackMerge_ack,
-		rxRspFsm2rxSplit_meta,
-		rxRspFsm2rxMerge_meta
+		rx_rsp_fsm_2_msn_table,
+		rx_rsp_fsm_2_imm_table,
+		rx_rsp_fsm_2_rx_ack_merge,
+		rx_rsp_fsm_2_rx_rsp_payload_split,
+		rx_rsp_fsm_2_rx_rsp_payload_merge
 	);
 
 	rx_rsp_payload_split<WIDTH, INSTID>(
-		rxRspFsm2rxSplit_meta,
-		rxDrop2rxSplit_data,
-		rxSplit2rethShift_data,
-		rxSplit2rethImmShift_data,
-		rxSplit2rxMerge_data
+		rx_rsp_fsm_2_rx_rsp_payload_split,
+		rx_rsp_drop_2_rx_rsp_payload_split,
+		rx_rsp_payload_split_2_rx_shift_reth,
+		rx_rsp_payload_split_2_rx_shift_reth_imm,
+		rx_rsp_payload_split_2_rx_rsp_payload_merge
 	);
 
 	// ACKs from rx_rsp_fsm and from rx_rsp_check go to the same TX queue
-	stream_merger<ackEvent>(rxRspFsm2ackMerge_ack, rxCheck2ackMerge_ack, ackMerge2txSched_ack);
+	stream_merger<ackEvent>(rx_rsp_fsm_2_rx_ack_merge, rx_rsp_check_2_rx_ack_merge, rx_ack_merge_2_tx_sched);
 
 	// remove the 16 byte RETH, or the 20 byte RETH + ImmDt, from the payload
-	rshiftWordByOffset<net_axis<WIDTH>, WIDTH, 12, ((RETH_SIZE%WIDTH)/8), INSTID>(rxSplit2rethShift_data, rethShift2rxMerge_data);
-	rshiftWordByOffset<net_axis<WIDTH>, WIDTH, 14, (((RETH_SIZE + IMMDT_SIZE)%WIDTH)/8), INSTID>(rxSplit2rethImmShift_data, rethImmShift2rxMerge_data);
+	rshiftWordByOffset<net_axis<WIDTH>, WIDTH, 12, ((RETH_SIZE%WIDTH)/8), INSTID>(rx_rsp_payload_split_2_rx_shift_reth, rx_shift_reth_2_rx_rsp_payload_merge);
+	rshiftWordByOffset<net_axis<WIDTH>, WIDTH, 14, (((RETH_SIZE + IMMDT_SIZE)%WIDTH)/8), INSTID>(rx_rsp_payload_split_2_rx_shift_reth_imm, rx_shift_reth_imm_2_rx_rsp_payload_merge);
 
-	rx_rsp_payload_merge<WIDTH, INSTID>(rxRspFsm2rxMerge_meta, rethShift2rxMerge_data, rethImmShift2rxMerge_data, rxSplit2rxMerge_data, m_axis_mem_write_data);
+	rx_rsp_payload_merge<WIDTH, INSTID>(rx_rsp_fsm_2_rx_rsp_payload_merge, rx_shift_reth_2_rx_rsp_payload_merge, rx_shift_reth_imm_2_rx_rsp_payload_merge, rx_rsp_payload_split_2_rx_rsp_payload_merge, m_axis_mem_write_data);
 
 	// TX: build WRITE, ACK, SACK and NACK packets
 
-	static stream<event>            txWqe2txSched_meta("txWqe2txSched_meta");
-	static stream<memCmdInternal>   txWqe2memRead_cmd("txWqe2memRead_cmd");
-	static stream<pkgInfo>          memRead2txSplit_info("memRead2txSplit_info");
-	static stream<net_axis<WIDTH> > txSplit2aethShift_data("txSplit2aethShift_data");
-	static stream<net_axis<WIDTH> > txSplit2rethShift_data("txSplit2rethShift_data");
-	static stream<net_axis<WIDTH> > txSplit2txAppend_raw("txSplit2txAppend_raw");
-	static stream<net_axis<WIDTH> > aethShift2txAppend_data("aethShift2txAppend_data");
-	static stream<net_axis<WIDTH> > rethShift2txAppend_data("rethShift2txAppend_data");
-	static stream<ibhMeta>          txSched2txBth_meta("txSched2txBth_meta");
-	static stream<event>            txSched2txExt_meta("txSched2txExt_meta");
-	static stream<sackEvent>        txSched2txExt_sack("txSched2txExt_sack");
-	static stream<nackEvent>        txSched2txExt_nack("txSched2txExt_nack");
-	static stream<ap_uint<16> >     txSched2connTable_req("txSched2connTable_req");
-	static stream<ap_uint<24> >     txSched2txOutMeta_ip("txSched2txOutMeta_ip"); // mrcTxIpInfo
-	static stream<ap_uint<16> >     txExt2msnTable_req("txExt2msnTable_req");
-	static stream<txMsnRsp>         msnTable2txExt_rsp("msnTable2txExt_rsp");
-	static stream<ap_uint<16> >     txExt2connTable_req("txExt2connTable_req");
-	static stream<ap_uint<24> >     connTable2txExt_rsp("connTable2txExt_rsp");
-	static stream<ap_uint<16> >     txExt2txOutMeta_len("txExt2txOutMeta_len");
-	static stream<txPacketInfo>     txExt2txAppend_info("txExt2txAppend_info");
-	static stream<net_axis<WIDTH> > txExt2txAppend_data("txExt2txAppend_data");
-	static stream<net_axis<WIDTH> > txAppend2bthShift_data("txAppend2bthShift_data");
-	static stream<net_axis<WIDTH> > bthShift2txOut_data("bthShift2txOut_data");
-	static stream<txStateReq>       txBth2stateTable_req("txBth2stateTable_req");
-	static stream<stateTableEntry>  stateTable2txBth_rsp("stateTable2txBth_rsp");
-	static stream<BaseTransportHeader<WIDTH> > txBth2txOut_hdr("txBth2txOut_hdr");
-	static stream<connTableEntry>   connTable2txOutMeta_rsp("connTable2txOutMeta_rsp");
-	static stream<ap_uint<24> >     txOutMeta2txBth_dstQp("txOutMeta2txBth_dstQp");
-	#pragma HLS STREAM depth=32 variable=txWqe2txSched_meta
-	#pragma HLS STREAM depth=2 variable=txWqe2memRead_cmd
-	#pragma HLS STREAM depth=128 variable=memRead2txSplit_info
-	#pragma HLS STREAM depth=4 variable=txSplit2aethShift_data
-	#pragma HLS STREAM depth=4 variable=txSplit2rethShift_data
-	#pragma HLS STREAM depth=4 variable=txSplit2txAppend_raw
-	#pragma HLS STREAM depth=2 variable=aethShift2txAppend_data
-	#pragma HLS STREAM depth=2 variable=rethShift2txAppend_data
-	#pragma HLS STREAM depth=8 variable=txSched2txBth_meta
-	#pragma HLS STREAM depth=4 variable=txSched2txExt_meta
-	#pragma HLS STREAM depth=4 variable=txSched2txExt_sack
-	#pragma HLS STREAM depth=4 variable=txSched2txExt_nack
-	#pragma HLS STREAM depth=2 variable=txSched2connTable_req
-	#pragma HLS STREAM depth=16 variable=txSched2txOutMeta_ip
-	#pragma HLS STREAM depth=2 variable=txExt2msnTable_req
-	#pragma HLS STREAM depth=2 variable=msnTable2txExt_rsp
-	#pragma HLS STREAM depth=2 variable=txExt2connTable_req
-	#pragma HLS STREAM depth=2 variable=connTable2txExt_rsp
-	#pragma HLS STREAM depth=4 variable=txExt2txOutMeta_len
-	#pragma HLS STREAM depth=2 variable=txExt2txAppend_info
-	#pragma HLS STREAM depth=4 variable=txExt2txAppend_data
-	#pragma HLS STREAM depth=2 variable=txAppend2bthShift_data
-	#pragma HLS STREAM depth=8 variable=bthShift2txOut_data
-	#pragma HLS STREAM depth=2 variable=txBth2stateTable_req
-	#pragma HLS STREAM depth=2 variable=stateTable2txBth_rsp
-	#pragma HLS STREAM depth=2 variable=txBth2txOut_hdr
-	#pragma HLS STREAM depth=8 variable=connTable2txOutMeta_rsp
-	#pragma HLS STREAM depth=2 variable=txOutMeta2txBth_dstQp
+	static stream<event>            tx_req_wqe_2_tx_sched("tx_req_wqe_2_tx_sched");
+	static stream<memCmdInternal>   tx_req_wqe_2_tx_req_mem_read("tx_req_wqe_2_tx_req_mem_read");
+	static stream<pkgInfo>          tx_req_mem_read_2_tx_payload_split("tx_req_mem_read_2_tx_payload_split");
+	static stream<net_axis<WIDTH> > tx_payload_split_2_tx_shift_aeth("tx_payload_split_2_tx_shift_aeth");
+	static stream<net_axis<WIDTH> > tx_payload_split_2_tx_shift_reth("tx_payload_split_2_tx_shift_reth");
+	static stream<net_axis<WIDTH> > tx_payload_split_2_tx_payload_append("tx_payload_split_2_tx_payload_append");
+	static stream<net_axis<WIDTH> > tx_shift_aeth_2_tx_payload_append("tx_shift_aeth_2_tx_payload_append");
+	static stream<net_axis<WIDTH> > tx_shift_reth_2_tx_payload_append("tx_shift_reth_2_tx_payload_append");
+	static stream<ibhMeta>          tx_sched_2_tx_hdr_bth("tx_sched_2_tx_hdr_bth");
+	static stream<event>            tx_sched_2_tx_hdr_ext_meta("tx_sched_2_tx_hdr_ext_meta");
+	static stream<sackEvent>        tx_sched_2_tx_hdr_ext_sack("tx_sched_2_tx_hdr_ext_sack");
+	static stream<nackEvent>        tx_sched_2_tx_hdr_ext_nack("tx_sched_2_tx_hdr_ext_nack");
+	static stream<ap_uint<16> >     tx_sched_2_conn_table("tx_sched_2_conn_table");
+	static stream<ap_uint<24> >     tx_sched_2_tx_out_meta("tx_sched_2_tx_out_meta"); // mrcTxIpInfo
+	static stream<ap_uint<16> >     tx_hdr_ext_2_msn_table("tx_hdr_ext_2_msn_table");
+	static stream<txMsnRsp>         msn_table_2_tx_hdr_ext("msn_table_2_tx_hdr_ext");
+	static stream<ap_uint<16> >     tx_hdr_ext_2_conn_table("tx_hdr_ext_2_conn_table");
+	static stream<ap_uint<24> >     conn_table_2_tx_hdr_ext("conn_table_2_tx_hdr_ext");
+	static stream<ap_uint<16> >     tx_hdr_ext_2_tx_out_meta("tx_hdr_ext_2_tx_out_meta");
+	static stream<txPacketInfo>     tx_hdr_ext_2_tx_payload_append_info("tx_hdr_ext_2_tx_payload_append_info");
+	static stream<net_axis<WIDTH> > tx_hdr_ext_2_tx_payload_append_data("tx_hdr_ext_2_tx_payload_append_data");
+	static stream<net_axis<WIDTH> > tx_payload_append_2_tx_shift_bth("tx_payload_append_2_tx_shift_bth");
+	static stream<net_axis<WIDTH> > tx_shift_bth_2_tx_out_data("tx_shift_bth_2_tx_out_data");
+	static stream<txStateReq>       tx_hdr_bth_2_state_table("tx_hdr_bth_2_state_table");
+	static stream<stateTableEntry>  state_table_2_tx_hdr_bth("state_table_2_tx_hdr_bth");
+	static stream<BaseTransportHeader<WIDTH> > tx_hdr_bth_2_tx_out_data("tx_hdr_bth_2_tx_out_data");
+	static stream<connTableEntry>   conn_table_2_tx_out_meta("conn_table_2_tx_out_meta");
+	static stream<ap_uint<24> >     tx_out_meta_2_tx_hdr_bth("tx_out_meta_2_tx_hdr_bth");
+	#pragma HLS STREAM depth=32 variable=tx_req_wqe_2_tx_sched
+	#pragma HLS STREAM depth=2 variable=tx_req_wqe_2_tx_req_mem_read
+	#pragma HLS STREAM depth=128 variable=tx_req_mem_read_2_tx_payload_split
+	#pragma HLS STREAM depth=4 variable=tx_payload_split_2_tx_shift_aeth
+	#pragma HLS STREAM depth=4 variable=tx_payload_split_2_tx_shift_reth
+	#pragma HLS STREAM depth=4 variable=tx_payload_split_2_tx_payload_append
+	#pragma HLS STREAM depth=2 variable=tx_shift_aeth_2_tx_payload_append
+	#pragma HLS STREAM depth=2 variable=tx_shift_reth_2_tx_payload_append
+	#pragma HLS STREAM depth=8 variable=tx_sched_2_tx_hdr_bth
+	#pragma HLS STREAM depth=4 variable=tx_sched_2_tx_hdr_ext_meta
+	#pragma HLS STREAM depth=4 variable=tx_sched_2_tx_hdr_ext_sack
+	#pragma HLS STREAM depth=4 variable=tx_sched_2_tx_hdr_ext_nack
+	#pragma HLS STREAM depth=2 variable=tx_sched_2_conn_table
+	#pragma HLS STREAM depth=16 variable=tx_sched_2_tx_out_meta
+	#pragma HLS STREAM depth=2 variable=tx_hdr_ext_2_msn_table
+	#pragma HLS STREAM depth=2 variable=msn_table_2_tx_hdr_ext
+	#pragma HLS STREAM depth=2 variable=tx_hdr_ext_2_conn_table
+	#pragma HLS STREAM depth=2 variable=conn_table_2_tx_hdr_ext
+	#pragma HLS STREAM depth=4 variable=tx_hdr_ext_2_tx_out_meta
+	#pragma HLS STREAM depth=2 variable=tx_hdr_ext_2_tx_payload_append_info
+	#pragma HLS STREAM depth=4 variable=tx_hdr_ext_2_tx_payload_append_data
+	#pragma HLS STREAM depth=2 variable=tx_payload_append_2_tx_shift_bth
+	#pragma HLS STREAM depth=8 variable=tx_shift_bth_2_tx_out_data
+	#pragma HLS STREAM depth=2 variable=tx_hdr_bth_2_state_table
+	#pragma HLS STREAM depth=2 variable=state_table_2_tx_hdr_bth
+	#pragma HLS STREAM depth=2 variable=tx_hdr_bth_2_tx_out_data
+	#pragma HLS STREAM depth=8 variable=conn_table_2_tx_out_meta
+	#pragma HLS STREAM depth=2 variable=tx_out_meta_2_tx_hdr_bth
 #if defined( __VITIS_HLS__)
-	#pragma HLS aggregate variable=txWqe2memRead_cmd compact=bit
-	#pragma HLS aggregate variable=txSched2txExt_meta compact=bit
-	#pragma HLS aggregate variable=txSched2txExt_sack compact=bit
-	#pragma HLS aggregate variable=txSched2txExt_nack compact=bit
-	#pragma HLS aggregate variable=msnTable2txExt_rsp compact=bit
-	#pragma HLS aggregate variable=txExt2txAppend_info compact=bit
-	#pragma HLS aggregate variable=txBth2stateTable_req compact=bit
-	#pragma HLS aggregate variable=stateTable2txBth_rsp compact=bit
-	#pragma HLS aggregate variable=txBth2txOut_hdr compact=bit
+	#pragma HLS aggregate variable=tx_req_wqe_2_tx_req_mem_read compact=bit
+	#pragma HLS aggregate variable=tx_sched_2_tx_hdr_ext_meta compact=bit
+	#pragma HLS aggregate variable=tx_sched_2_tx_hdr_ext_sack compact=bit
+	#pragma HLS aggregate variable=tx_sched_2_tx_hdr_ext_nack compact=bit
+	#pragma HLS aggregate variable=msn_table_2_tx_hdr_ext compact=bit
+	#pragma HLS aggregate variable=tx_hdr_ext_2_tx_payload_append_info compact=bit
+	#pragma HLS aggregate variable=tx_hdr_bth_2_state_table compact=bit
+	#pragma HLS aggregate variable=state_table_2_tx_hdr_bth compact=bit
+	#pragma HLS aggregate variable=tx_hdr_bth_2_tx_out_data compact=bit
 #else
-	#pragma HLS DATA_PACK variable=txWqe2memRead_cmd
-	#pragma HLS DATA_PACK variable=txSched2txExt_meta
-	#pragma HLS DATA_PACK variable=txSched2txExt_sack
-	#pragma HLS DATA_PACK variable=txSched2txExt_nack
-	#pragma HLS DATA_PACK variable=msnTable2txExt_rsp
-	#pragma HLS DATA_PACK variable=txExt2txAppend_info
-	#pragma HLS DATA_PACK variable=txBth2stateTable_req
-	#pragma HLS DATA_PACK variable=stateTable2txBth_rsp
-	#pragma HLS DATA_PACK variable=txBth2txOut_hdr
+	#pragma HLS DATA_PACK variable=tx_req_wqe_2_tx_req_mem_read
+	#pragma HLS DATA_PACK variable=tx_sched_2_tx_hdr_ext_meta
+	#pragma HLS DATA_PACK variable=tx_sched_2_tx_hdr_ext_sack
+	#pragma HLS DATA_PACK variable=tx_sched_2_tx_hdr_ext_nack
+	#pragma HLS DATA_PACK variable=msn_table_2_tx_hdr_ext
+	#pragma HLS DATA_PACK variable=tx_hdr_ext_2_tx_payload_append_info
+	#pragma HLS DATA_PACK variable=tx_hdr_bth_2_state_table
+	#pragma HLS DATA_PACK variable=state_table_2_tx_hdr_bth
+	#pragma HLS DATA_PACK variable=tx_hdr_bth_2_tx_out_data
 #endif
 
 	tx_req_wqe<INSTID>(
 		s_axis_sq_meta,
 #ifdef RETRANS_EN
-		retrans2txWqe_evt,
-		txWqe2retrans_addrLen,
+		retransmitter_2_tx_req_wqe,
+		tx_req_wqe_2_retrans_insert_merge,
 #endif
-		txWqe2memRead_cmd,
-		txWqe2txSched_meta,
-		txWqe2rxReqFsm_err,
-		txWqe2lmrTable_req,
-		lmrTable2txWqe_rsp,
-		stateTable2txWqe_evt,
+		tx_req_wqe_2_tx_req_mem_read,
+		tx_req_wqe_2_tx_sched,
+		tx_req_wqe_2_rx_req_fsm,
+		tx_req_wqe_2_lmr_table,
+		lmr_table_2_tx_req_wqe,
+		state_table_2_tx_req_wqe,
 #ifdef RETRANS_EN
-		txWqe2retrans_evt,
+		tx_req_wqe_2_retransmitter,
 #endif
-		txWqe2rxReqOut_err,
+		tx_req_wqe_2_rx_req_out,
 		regRetransCount
 	);
 
 	tx_payload_split<WIDTH, INSTID>(
-		memRead2txSplit_info,
+		tx_req_mem_read_2_tx_payload_split,
 		s_axis_mem_read_data,
-		txSplit2aethShift_data,
-		txSplit2rethShift_data,
-		txSplit2txAppend_raw
+		tx_payload_split_2_tx_shift_aeth,
+		tx_payload_split_2_tx_shift_reth,
+		tx_payload_split_2_tx_payload_append
 	);
 
 	// picks the next packet to send: ACK, then NACK, then SACK, then WRITE
 	tx_sched<INSTID>(
-		ackMerge2txSched_ack,
-		rxCheck2txSched_sack,
-		rxCheck2txSched_nack,
-		txWqe2txSched_meta,
-		txSched2connTable_req,
-		txSched2txOutMeta_ip,
-		txSched2txBth_meta,
-		txSched2txExt_meta,
-		txSched2txExt_sack,
-		txSched2txExt_nack
+		rx_ack_merge_2_tx_sched,
+		rx_rsp_check_2_tx_sched_sack,
+		rx_rsp_check_2_tx_sched_nack,
+		tx_req_wqe_2_tx_sched,
+		tx_sched_2_conn_table,
+		tx_sched_2_tx_out_meta,
+		tx_sched_2_tx_hdr_bth,
+		tx_sched_2_tx_hdr_ext_meta,
+		tx_sched_2_tx_hdr_ext_sack,
+		tx_sched_2_tx_hdr_ext_nack
 	);
 
 	// make room for the 4 byte AETH, or the 16 byte RETH, in front of the payload
-	lshiftWordByOctet<WIDTH, 12, ((AETH_SIZE%WIDTH)/8), INSTID>(txSplit2aethShift_data, aethShift2txAppend_data);
-	lshiftWordByOctet<WIDTH, 13, ((RETH_SIZE%WIDTH)/8), INSTID>(txSplit2rethShift_data, rethShift2txAppend_data);
+	lshiftWordByOctet<WIDTH, 12, ((AETH_SIZE%WIDTH)/8), INSTID>(tx_payload_split_2_tx_shift_aeth, tx_shift_aeth_2_tx_payload_append);
+	lshiftWordByOctet<WIDTH, 13, ((RETH_SIZE%WIDTH)/8), INSTID>(tx_payload_split_2_tx_shift_reth, tx_shift_reth_2_tx_payload_append);
 
 	tx_hdr_ext<WIDTH, INSTID>(
-		txSched2txExt_meta,
-		txSched2txExt_sack,
-		txSched2txExt_nack,
-		msnTable2txExt_rsp,
-		txExt2msnTable_req,
-		txExt2connTable_req,
-		connTable2txExt_rsp,
-		txExt2txOutMeta_len,
-		txExt2txAppend_info,
+		tx_sched_2_tx_hdr_ext_meta,
+		tx_sched_2_tx_hdr_ext_sack,
+		tx_sched_2_tx_hdr_ext_nack,
+		msn_table_2_tx_hdr_ext,
+		tx_hdr_ext_2_msn_table,
+		tx_hdr_ext_2_conn_table,
+		conn_table_2_tx_hdr_ext,
+		tx_hdr_ext_2_tx_out_meta,
+		tx_hdr_ext_2_tx_payload_append_info,
 #ifdef RETRANS_EN
-		txExt2timer_set,
+		tx_hdr_ext_2_transport_timer,
 #endif
-		txExt2txAppend_data
+		tx_hdr_ext_2_tx_payload_append_data
 	);
 
-	tx_payload_append<WIDTH, INSTID>(txExt2txAppend_info, txExt2txAppend_data, aethShift2txAppend_data, rethShift2txAppend_data, txSplit2txAppend_raw, txAppend2bthShift_data);
+	tx_payload_append<WIDTH, INSTID>(tx_hdr_ext_2_tx_payload_append_info, tx_hdr_ext_2_tx_payload_append_data, tx_shift_aeth_2_tx_payload_append, tx_shift_reth_2_tx_payload_append, tx_payload_split_2_tx_payload_append, tx_payload_append_2_tx_shift_bth);
 
 	// make room for the 12 byte BTH
-	lshiftWordByOctet<WIDTH, 11, ((BTH_SIZE%WIDTH)/8), INSTID>(txAppend2bthShift_data, bthShift2txOut_data);
+	lshiftWordByOctet<WIDTH, 11, ((BTH_SIZE%WIDTH)/8), INSTID>(tx_payload_append_2_tx_shift_bth, tx_shift_bth_2_tx_out_data);
 
 	tx_hdr_bth<WIDTH, INSTID>(
-		txSched2txBth_meta,
-		txOutMeta2txBth_dstQp,
-		stateTable2txBth_rsp,
-		txBth2stateTable_req,
+		tx_sched_2_tx_hdr_bth,
+		tx_out_meta_2_tx_hdr_bth,
+		state_table_2_tx_hdr_bth,
+		tx_hdr_bth_2_state_table,
 #ifdef RETRANS_EN
-		txBth2retrans_meta,
+		tx_hdr_bth_2_retrans_insert_merge,
 #endif
-		txBth2txOut_hdr
+		tx_hdr_bth_2_tx_out_data
 	);
 
-	tx_out_data<WIDTH, INSTID>(txBth2txOut_hdr, bthShift2txOut_data, m_axis_tx_data, regIbvCountTx);
+	tx_out_data<WIDTH, INSTID>(tx_hdr_bth_2_tx_out_data, tx_shift_bth_2_tx_out_data, m_axis_tx_data, regIbvCountTx);
 
-	tx_out_meta(connTable2txOutMeta_rsp, txExt2txOutMeta_len, txSched2txOutMeta_ip, m_axis_tx_meta, txOutMeta2txBth_dstQp);
+	tx_out_meta(conn_table_2_tx_out_meta, tx_hdr_ext_2_tx_out_meta, tx_sched_2_tx_out_meta, m_axis_tx_meta, tx_out_meta_2_tx_hdr_bth);
 
-	tx_req_mem_read<WIDTH>(txWqe2memRead_cmd, m_axis_mem_read_cmd, memRead2txSplit_info);
+	tx_req_mem_read<WIDTH>(tx_req_wqe_2_tx_req_mem_read, m_axis_mem_read_cmd, tx_req_mem_read_2_tx_payload_split);
 
 	// per QP state
 
 	conn_table<INSTID>(
-		txSched2connTable_req,
+		tx_sched_2_conn_table,
 		s_axis_qp_conn_interface,
-		connTable2txOutMeta_rsp,
-		txExt2connTable_req,
-		connTable2txExt_rsp
+		conn_table_2_tx_out_meta,
+		tx_hdr_ext_2_conn_table,
+		conn_table_2_tx_hdr_ext
 	);
 
 	state_table<INSTID>(
-		rxCheck2stateTable_req,
-		rxReqFsm2stateTable_req,
-		txBth2stateTable_req,
-		qpCtrl2stateTable_req,
-		stateTable2rxCheck_rsp,
-		stateTable2rxReqFsm_rsp,
-		stateTable2txBth_rsp,
-		stateTable2qpCtrl_rsp,
-		stateTable2txWqe_evt,
+		rx_rsp_check_2_state_table,
+		rx_req_fsm_2_state_table,
+		tx_hdr_bth_2_state_table,
+		qp_ctrl_2_state_table,
+		state_table_2_rx_rsp_check,
+		state_table_2_rx_req_fsm,
+		state_table_2_tx_hdr_bth,
+		state_table_2_qp_ctrl,
+		state_table_2_tx_req_wqe,
 		m_axis_qp_state
 	);
 
 	msn_table<INSTID>(
-		rxRspFsm2msnTable_req,
-		txExt2msnTable_req,
-		qpCtrl2msnTable_init,
-		msnTable2rxRspFsm_rsp,
-		msnTable2txExt_rsp
+		rx_rsp_fsm_2_msn_table,
+		tx_hdr_ext_2_msn_table,
+		qp_ctrl_2_msn_table,
+		msn_table_2_rx_rsp_fsm,
+		msn_table_2_tx_hdr_ext
 	);
 
-	imm_table<INSTID>(rxRspFsm2immTable_req, m_axis_rx_imm_meta);
+	imm_table<INSTID>(rx_rsp_fsm_2_imm_table, m_axis_rx_imm_meta);
 
 	// retransmission of WRITEs that are not acknowledged
 
 #ifdef RETRANS_EN
-	retrans_insert_merge(txBth2retrans_meta, txWqe2retrans_addrLen, retransInsert2retrans_req);
+	retrans_insert_merge(tx_hdr_bth_2_retrans_insert_merge, tx_req_wqe_2_retrans_insert_merge, retrans_insert_merge_2_retransmitter);
 
 	transport_timer<INSTID>(
-		rxReqFsm2timer_clear,
-		txExt2timer_set,
-		timer2retrans_req,
-		timer2rxReqFsm_err
+		rx_req_fsm_2_transport_timer,
+		tx_hdr_ext_2_transport_timer,
+		transport_timer_2_retransmitter,
+		transport_timer_2_rx_req_fsm
 	);
 
 	retransmitter<INSTID>(
-		rxReqFsm2retrans_upd,
-		retrans2rxReqOut_init,
-		rxReqFsm2retrans_req,
-		timer2retrans_req,
-		retransInsert2retrans_req,
-		retrans2txWqe_evt,
-		txWqe2retrans_evt
+		rx_req_fsm_2_retransmitter_upd,
+		retransmitter_2_rx_req_out,
+		rx_req_fsm_2_retransmitter_req,
+		transport_timer_2_retransmitter,
+		retrans_insert_merge_2_retransmitter,
+		retransmitter_2_tx_req_wqe,
+		tx_req_wqe_2_retransmitter
 	);
 #endif
 }

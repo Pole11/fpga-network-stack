@@ -6,11 +6,11 @@
 // or drops them when there is nothing to write
 template <int WIDTH, int INSTID = 0>
 void rx_rsp_payload_split(
-	stream<pkgSplit>& metaIn,
-	stream<net_axis<WIDTH> >& input,
-	stream<net_axis<WIDTH> >& rethShiftOut,
-	stream<net_axis<WIDTH> >& rethImmShiftOut,
-	stream<net_axis<WIDTH> >& noShiftOut
+	stream<pkgSplit>& rx_rsp_fsm_2_rx_rsp_payload_split,
+	stream<net_axis<WIDTH> >& rx_rsp_drop_2_rx_rsp_payload_split,
+	stream<net_axis<WIDTH> >& rx_rsp_payload_split_2_rx_shift_reth,
+	stream<net_axis<WIDTH> >& rx_rsp_payload_split_2_rx_shift_reth_imm,
+	stream<net_axis<WIDTH> >& rx_rsp_payload_split_2_rx_rsp_payload_merge
 ) {
 #pragma HLS inline off
 #pragma HLS pipeline II=1
@@ -24,31 +24,31 @@ void rx_rsp_payload_split(
 	switch (rep_state)
 	{
 	case META:
-		if (!metaIn.empty())
+		if (!rx_rsp_fsm_2_rx_rsp_payload_split.empty())
 		{
-			metaIn.read(meta);
+			rx_rsp_fsm_2_rx_rsp_payload_split.read(meta);
 			rep_state = PKG;
 		}
 		break;
 	case PKG:
-		if (!input.empty())
+		if (!rx_rsp_drop_2_rx_rsp_payload_split.empty())
 		{
-			input.read(currWord);
+			rx_rsp_drop_2_rx_rsp_payload_split.read(currWord);
 
 			if (meta.drop)                           // zero-length Write: nothing goes to memory
 			{
 			}
 			else if (checkIfImmDt(meta.op_code))          // RETH + ImmDt: 20 bytes
 			{
-				rethImmShiftOut.write(currWord);
+				rx_rsp_payload_split_2_rx_shift_reth_imm.write(currWord);
 			}
 			else if (checkIfRethHeader(meta.op_code)) // RETH: 16 bytes
 			{
-				rethShiftOut.write(currWord);
+				rx_rsp_payload_split_2_rx_shift_reth.write(currWord);
 			}
 			else
 			{
-				noShiftOut.write(currWord);
+				rx_rsp_payload_split_2_rx_rsp_payload_merge.write(currWord);
 			}
 
 			if (currWord.last)

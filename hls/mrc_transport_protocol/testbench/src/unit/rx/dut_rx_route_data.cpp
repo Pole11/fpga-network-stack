@@ -13,9 +13,9 @@
 #include "mrc_transport_protocol/rx/rx_route_data.hpp"
 
 // this module must output every word of the input packet (the bytes after the BTH), unchanged
-// 1. to dataOut if splitIn = False
-// 2. to ctrlOut if splitIn = True
-// one splitIn per packet, read before its first word
+// 1. to rx_route_data_2_rx_rsp_parse_meth if rx_parse_bth_2_rx_route_data = False
+// 2. to rx_route_data_2_rx_req_parse if rx_parse_bth_2_rx_route_data = True
+// one rx_parse_bth_2_rx_route_data per packet, read before its first word
 
 namespace 
 {
@@ -40,19 +40,19 @@ namespace
 
     struct RxSplitCtrlTestBench
     {
-        hls::stream<net_axis<DATA_WIDTH> > input;
-        hls::stream<bool>                  splitIn;
+        hls::stream<net_axis<DATA_WIDTH> > rx_shift_bth_2_rx_route_data;
+        hls::stream<bool>                  rx_parse_bth_2_rx_route_data;
 
-        hls::stream<net_axis<DATA_WIDTH> > dataOut;
-        hls::stream<net_axis<DATA_WIDTH> > ctrlOut;
+        hls::stream<net_axis<DATA_WIDTH> > rx_route_data_2_rx_rsp_parse_meth;
+        hls::stream<net_axis<DATA_WIDTH> > rx_route_data_2_rx_req_parse;
 
         void tickOneCycle() 
         {
             rx_route_data<DATA_WIDTH, RX_SPLIT_CTRL_INSTID>(
-                input,
-                splitIn,
-                dataOut,
-                ctrlOut
+                rx_shift_bth_2_rx_route_data,
+                rx_parse_bth_2_rx_route_data,
+                rx_route_data_2_rx_rsp_parse_meth,
+                rx_route_data_2_rx_req_parse
             );
         }
     };
@@ -100,16 +100,16 @@ namespace
                     break;
                 }
         };
-        checkOutput(tb.dataOut, "dataOut", tc.exp_data_length, tc.exp_data_seed);
-        checkOutput(tb.ctrlOut, "ctrlOut", tc.exp_ctrl_length, tc.exp_ctrl_seed);
+        checkOutput(tb.rx_route_data_2_rx_rsp_parse_meth, "rx_route_data_2_rx_rsp_parse_meth", tc.exp_data_length, tc.exp_data_seed);
+        checkOutput(tb.rx_route_data_2_rx_req_parse, "rx_route_data_2_rx_req_parse", tc.exp_ctrl_length, tc.exp_ctrl_seed);
 
         // both inputs consumed
-        if (!tb.input.empty())   fail("input words not consumed");
-        if (!tb.splitIn.empty()) fail("splitIn flag not consumed");
+        if (!tb.rx_shift_bth_2_rx_route_data.empty())   fail("input words not consumed");
+        if (!tb.rx_parse_bth_2_rx_route_data.empty()) fail("rx_parse_bth_2_rx_route_data flag not consumed");
 
         // whatever is left must not leak into the next test case
-        while (!tb.input.empty())   tb.input.read();
-        while (!tb.splitIn.empty()) tb.splitIn.read();
+        while (!tb.rx_shift_bth_2_rx_route_data.empty())   tb.rx_shift_bth_2_rx_route_data.read();
+        while (!tb.rx_parse_bth_2_rx_route_data.empty()) tb.rx_parse_bth_2_rx_route_data.read();
 
         return returnValue;
     }
@@ -186,7 +186,7 @@ int runRxRouteDataTest()
         std::cout << "\n" << tc.name << "\n" << std::endl;
 
         const std::vector<uint8_t> packet = buildSplitCtrlPacket(tc);
-        tb.splitIn.write(tc.splitIn);
+        tb.rx_parse_bth_2_rx_route_data.write(tc.splitIn);
 
         size_t wordCount = 0;
         const size_t bytesPerWord = DATA_WIDTH / 8;
@@ -202,11 +202,11 @@ int runRxRouteDataTest()
             }
             wordToSend.last = byteIndex + bytesPerWord >= packet.size();
 
-            tb.input.write(wordToSend);
+            tb.rx_shift_bth_2_rx_route_data.write(wordToSend);
             ++wordCount;
         }
 
-        for (size_t c = 0; c < wordCount + 2; ++c) tb.tickOneCycle(); // one call reads splitIn, then one word per call
+        for (size_t c = 0; c < wordCount + 2; ++c) tb.tickOneCycle(); // one call reads rx_parse_bth_2_rx_route_data, then one word per call
         failures += !checkWhichOutputIsUsed(tb, tc);
     }
 

@@ -22,13 +22,13 @@
 // order with the state at the time the read is served (so a read after a write sees the write, like
 // state_table), and can delay each response by 0..N calls. Next to it a small reference model keeps the
 // expected per-QP state (6.3.1, 6.3.3, 7.5.2, Tables 6-14 / 6-15): every packet is checked against it
-// (read, drop decision, metaOut, ACK/NAK, SACK, state write, drop counter) in the order the module must
+// (read, drop decision, rx_rsp_check_2_rx_rsp_fsm, ACK/NAK, SACK, state write, drop counter) in the order the module must
 // process them, and every output is matched to the packet by the call that produced it.
 //
 // Not modelled (checked in detail by dut_rx_rsp_check.cpp): lowest_unsacked_psn. Here a SACK is only checked
 // to be consistent: bitmap bit i = PSN cack + sack_offset + i received, and the window rotates past it
 // (lowest_unsacked_psn written = cack + sack_offset + 64).
-// Out of the window: only dropped / no metaOut / no ACK / no SACK / no state write are asserted, nackOut
+// Out of the window: only dropped / no rx_rsp_check_2_rx_rsp_fsm / no ACK / no SACK / no state write are asserted, rx_rsp_check_2_tx_sched_nack
 // is not (PSN_OOR_WINDOW NACK still undecided).
 
 namespace
@@ -146,20 +146,20 @@ namespace
     struct TestBench
     {
 #ifdef DBG_IBV
-        hls::stream<psnPkg>         m_axis_dbg;
+        hls::stream<psnPkg>         m_axis_dbg_1;
 #endif
-        hls::stream<ibhMeta>        metaIn;
-        hls::stream<rxUdpInfo>      udpInfoIn;
-        hls::stream<exhMeta>        exhMetaFifo;
-        hls::stream<probeEvent>     probeIn;
-        hls::stream<rxStateRsp>     stateTable_rsp;
-        hls::stream<rxStateReq>     stateTable_upd_req;
-        hls::stream<ibhMeta>        metaOut;
-        hls::stream<ackEvent>       ibhEventFifo;
-        hls::stream<sackEvent>      sackOut;
-        hls::stream<nackEvent>      nackOut;
-        hls::stream<bool>           ibhDropFifo;
-        hls::stream<fwdPolicy>      ibhDropMetaFifo;
+        hls::stream<ibhMeta>        rx_parse_bth_2_rx_rsp_check;
+        hls::stream<rxUdpInfo>      rx_route_meta_2_rx_rsp_check;
+        hls::stream<exhMeta>        rx_rsp_parse_reth_2_rx_rsp_check;
+        hls::stream<probeEvent>     rx_req_dispatch_2_rx_rsp_check;
+        hls::stream<rxStateRsp>     state_table_2_rx_rsp_check;
+        hls::stream<rxStateReq>     rx_rsp_check_2_state_table;
+        hls::stream<ibhMeta>        rx_rsp_check_2_rx_rsp_fsm;
+        hls::stream<ackEvent>       rx_rsp_check_2_rx_ack_merge;
+        hls::stream<sackEvent>      rx_rsp_check_2_tx_sched_sack;
+        hls::stream<nackEvent>      rx_rsp_check_2_tx_sched_nack;
+        hls::stream<bool>           rx_rsp_check_2_rx_rsp_drop;
+        hls::stream<fwdPolicy>      rx_rsp_check_2_rx_rsp_length;
         ap_uint<32>                 regInvalidPsnDropCount = 0;
 
         // fake state_table, responder fields: index qpn % MAX_QPS for reads, valid only for qpn < MAX_QPS (like state_table)
@@ -192,18 +192,18 @@ namespace
         {
             rx_rsp_check<INSTID>(
 #ifdef DBG_IBV
-                m_axis_dbg,
+                m_axis_dbg_1,
 #endif
-                metaIn, udpInfoIn, exhMetaFifo, probeIn, stateTable_rsp,
-                stateTable_upd_req, metaOut, ibhEventFifo, sackOut, nackOut, ibhDropFifo, ibhDropMetaFifo,
+                rx_parse_bth_2_rx_rsp_check, rx_route_meta_2_rx_rsp_check, rx_rsp_parse_reth_2_rx_rsp_check, rx_req_dispatch_2_rx_rsp_check, state_table_2_rx_rsp_check,
+                rx_rsp_check_2_state_table, rx_rsp_check_2_rx_rsp_fsm, rx_rsp_check_2_rx_ack_merge, rx_rsp_check_2_tx_sched_sack, rx_rsp_check_2_tx_sched_nack, rx_rsp_check_2_rx_rsp_drop, rx_rsp_check_2_rx_rsp_length,
                 regInvalidPsnDropCount);
             ++call;
 #ifdef DBG_IBV
-            while (!m_axis_dbg.empty()) m_axis_dbg.read();
+            while (!m_axis_dbg_1.empty()) m_axis_dbg_1.read();
 #endif
             // state table: requests served in order
-            while (!stateTable_upd_req.empty()) {
-                const rxStateReq req = stateTable_upd_req.read();
+            while (!rx_rsp_check_2_state_table.empty()) {
+                const rxStateReq req = rx_rsp_check_2_state_table.read();
                 const uint32_t qpn = req.qpn.to_uint();
                 if (req.write) {
                     writes.push_back({req, call});
@@ -224,30 +224,30 @@ namespace
                 }
             }
             while (!pending.empty() && pending.front().first <= call) {
-                stateTable_rsp.write(pending.front().second);
+                state_table_2_rx_rsp_check.write(pending.front().second);
                 pending.pop_front();
             }
-            while (!metaOut.empty())         metas.push_back({metaOut.read(), call});
-            while (!ibhEventFifo.empty())    acks.push_back({ibhEventFifo.read(), call});
-            while (!sackOut.empty())         sacks.push_back({sackOut.read(), call});
-            while (!nackOut.empty())         nacks.push_back({nackOut.read(), call});
-            while (!ibhDropFifo.empty())     drops.push_back({ibhDropFifo.read(), regInvalidPsnDropCount.to_uint(), call});
-            while (!ibhDropMetaFifo.empty()) policies.push_back({ibhDropMetaFifo.read(), call});
+            while (!rx_rsp_check_2_rx_rsp_fsm.empty())         metas.push_back({rx_rsp_check_2_rx_rsp_fsm.read(), call});
+            while (!rx_rsp_check_2_rx_ack_merge.empty())    acks.push_back({rx_rsp_check_2_rx_ack_merge.read(), call});
+            while (!rx_rsp_check_2_tx_sched_sack.empty())         sacks.push_back({rx_rsp_check_2_tx_sched_sack.read(), call});
+            while (!rx_rsp_check_2_tx_sched_nack.empty())         nacks.push_back({rx_rsp_check_2_tx_sched_nack.read(), call});
+            while (!rx_rsp_check_2_rx_rsp_drop.empty())     drops.push_back({rx_rsp_check_2_rx_rsp_drop.read(), regInvalidPsnDropCount.to_uint(), call});
+            while (!rx_rsp_check_2_rx_rsp_length.empty()) policies.push_back({rx_rsp_check_2_rx_rsp_length.read(), call});
         }
         void tick(int n) { for (int i = 0; i < n; i++) tickOneCycle(); }
         // ticks until `n` drop decisions are logged in total (or maxCalls)
         void tickUntilDrops(size_t n, int maxCalls) { for (int i = 0; i < maxCalls && drops.size() < n; i++) tickOneCycle(); }
         void tickUntilReads(size_t n, int maxCalls) { for (int i = 0; i < maxCalls && reads.size() < n; i++) tickOneCycle(); }
 
-        void pushMeta(const Pkt& p) { metaIn.write(ibhMeta(p.op, 0xFFFF, p.qpn, p.psn, true, p.ar, p.rtx, p.ts)); }
+        void pushMeta(const Pkt& p) { rx_parse_bth_2_rx_rsp_check.write(ibhMeta(p.op, 0xFFFF, p.qpn, p.psn, true, p.ar, p.rtx, p.ts)); }
         void pushExh(const Pkt& p)
         {
             exhMeta e(1, p.rqmsn, p.txTs, dmaLenOf(p));
             e.keyOk = p.keyOk;
             if (p.room >= 0) e.room = (uint32_t) p.room;
-            exhMetaFifo.write(e);
+            rx_rsp_parse_reth_2_rx_rsp_check.write(e);
         }
-        void pushUdp(const Pkt& p) { udpInfoIn.write(rxUdpInfo(udpLen(p), p.entropy, p.ecn, p.dscp)); }
+        void pushUdp(const Pkt& p) { rx_route_meta_2_rx_rsp_check.write(rxUdpInfo(udpLen(p), p.entropy, p.ecn, p.dscp)); }
         void push(const Pkt& p) { pushMeta(p); pushExh(p); pushUdp(p); }
         void pushAll(const std::vector<Pkt>& v) { for (const Pkt& p : v) push(p); }
     };
@@ -474,38 +474,38 @@ namespace
         const Rec<fwdPolicy> pol = popFront(tb.policies);
         const int c = dr.call;
         ctx.eq(pn + " fwdPolicy call", pol.call, c);
-        ctx.eq(pn + " ibhDropFifo",      dr.drop,           e.kind != ACCEPT);
+        ctx.eq(pn + " rx_rsp_check_2_rx_rsp_drop",      dr.drop,           e.kind != ACCEPT);
         ctx.eq(pn + " fwdPolicy.isDrop", pol.v.isDrop,      e.kind != ACCEPT && e.kind != DUP);
         ctx.eq(pn + " fwdPolicy.ackOnly", pol.v.ackOnly,    false); // a duplicate's ExHeader and length go on with its meta
         ctx.eq(pn + " regInvalidPsnDropCount", dr.reg,      ref.dropCount);
 
-        // metaOut: accepted packets, and duplicates as an ackOnly meta (rx_rsp_fsm sends their ACK with the MSN it reads in order)
+        // rx_rsp_check_2_rx_rsp_fsm: accepted packets, and duplicates as an ackOnly meta (rx_rsp_fsm sends their ACK with the MSN it reads in order)
         if (e.kind == ACCEPT || e.kind == DUP) {
-            if (!atCall(tb.metas, c)) ctx.fail(pn + ": metaOut missing");
+            if (!atCall(tb.metas, c)) ctx.fail(pn + ": rx_rsp_check_2_rx_rsp_fsm missing");
             else {
                 const ibhMeta m = popFront(tb.metas).v;
                 o.meta = true; o.m = m;
-                ctx.eq(pn + " metaOut.op_code",   (int) m.op_code, (int) p.op);
-                ctx.eq(pn + " metaOut.dest_qp",   m.dest_qp,   p.qpn);
-                ctx.eq(pn + " metaOut.psn",       m.psn,       p.psn);
-                ctx.eq(pn + " metaOut.partition_key", m.partition_key, 0xFFFF);
-                ctx.eq(pn + " metaOut.validPSN",  m.validPSN,  true);
-                ctx.eq(pn + " metaOut.numPkg",    m.numPkg,    1);
-                ctx.eq(pn + " metaOut.ar",        m.ar,        p.ar);
-                ctx.eq(pn + " metaOut.rtx",       m.rtx,       p.rtx);
-                ctx.eq(pn + " metaOut.ts",        m.ts,        p.ts);
-                ctx.eq(pn + " metaOut.msnInc",    m.msnInc,    e.msnInc);
-                ctx.eq(pn + " metaOut.immInc",    m.immInc,    e.immInc);
-                ctx.eq(pn + " metaOut.cack",      m.cack,      e.cack);
-                ctx.eq(pn + " metaOut.ackReq",    m.ackReq,    e.ackReq);
-                ctx.eq(pn + " metaOut.sackReq",   m.sackReq,   e.sackReq);
-                ctx.eq(pn + " metaOut.ackOnly",   m.ackOnly,   e.kind == DUP);
-                if (e.kind == ACCEPT) ctx.eq(pn + " metaOut.rqmsnHead", m.rqmsnHead, e.rqmsnHead); // a duplicate completes nothing
+                ctx.eq(pn + " rx_rsp_check_2_rx_rsp_fsm.op_code",   (int) m.op_code, (int) p.op);
+                ctx.eq(pn + " rx_rsp_check_2_rx_rsp_fsm.dest_qp",   m.dest_qp,   p.qpn);
+                ctx.eq(pn + " rx_rsp_check_2_rx_rsp_fsm.psn",       m.psn,       p.psn);
+                ctx.eq(pn + " rx_rsp_check_2_rx_rsp_fsm.partition_key", m.partition_key, 0xFFFF);
+                ctx.eq(pn + " rx_rsp_check_2_rx_rsp_fsm.validPSN",  m.validPSN,  true);
+                ctx.eq(pn + " rx_rsp_check_2_rx_rsp_fsm.numPkg",    m.numPkg,    1);
+                ctx.eq(pn + " rx_rsp_check_2_rx_rsp_fsm.ar",        m.ar,        p.ar);
+                ctx.eq(pn + " rx_rsp_check_2_rx_rsp_fsm.rtx",       m.rtx,       p.rtx);
+                ctx.eq(pn + " rx_rsp_check_2_rx_rsp_fsm.ts",        m.ts,        p.ts);
+                ctx.eq(pn + " rx_rsp_check_2_rx_rsp_fsm.msnInc",    m.msnInc,    e.msnInc);
+                ctx.eq(pn + " rx_rsp_check_2_rx_rsp_fsm.immInc",    m.immInc,    e.immInc);
+                ctx.eq(pn + " rx_rsp_check_2_rx_rsp_fsm.cack",      m.cack,      e.cack);
+                ctx.eq(pn + " rx_rsp_check_2_rx_rsp_fsm.ackReq",    m.ackReq,    e.ackReq);
+                ctx.eq(pn + " rx_rsp_check_2_rx_rsp_fsm.sackReq",   m.sackReq,   e.sackReq);
+                ctx.eq(pn + " rx_rsp_check_2_rx_rsp_fsm.ackOnly",   m.ackOnly,   e.kind == DUP);
+                if (e.kind == ACCEPT) ctx.eq(pn + " rx_rsp_check_2_rx_rsp_fsm.rqmsnHead", m.rqmsnHead, e.rqmsnHead); // a duplicate completes nothing
                 if (e.kind == DUP) { o.ack = true; o.a = ackEvent(m.dest_qp, m.cack, false); } // the ACK rx_rsp_fsm will send
             }
-        } else if (atCall(tb.metas, c)) { ctx.fail(pn + ": unexpected metaOut"); popFront(tb.metas); }
+        } else if (atCall(tb.metas, c)) { ctx.fail(pn + ": unexpected rx_rsp_check_2_rx_rsp_fsm"); popFront(tb.metas); }
 
-        // ibhEventFifo: NAK for an error (a duplicate's ACK is its ackOnly meta, above)
+        // rx_rsp_check_2_rx_ack_merge: NAK for an error (a duplicate's ACK is its ackOnly meta, above)
         if (e.kind == NAK) {
             if (!atCall(tb.acks, c)) ctx.fail(pn + ": ACK/NAK missing");
             else {
@@ -519,7 +519,7 @@ namespace
             }
         } else if (atCall(tb.acks, c)) { ctx.fail(pn + ": unexpected ACK/NAK"); popFront(tb.acks); }
 
-        // nackOut: a trimmed new PSN (7.5.3). Out of the window: not asserted either way
+        // rx_rsp_check_2_tx_sched_nack: a trimmed new PSN (7.5.3). Out of the window: not asserted either way
         if (e.kind == TRIM) {
             if (!atCall(tb.nacks, c)) ctx.fail(pn + ": NACK TRIMMED missing");
             else {
@@ -534,7 +534,7 @@ namespace
             while (atCall(tb.nacks, c)) popFront(tb.nacks);
         } else if (atCall(tb.nacks, c)) { ctx.fail(pn + ": unexpected NACK"); popFront(tb.nacks); }
 
-        // sackOut
+        // rx_rsp_check_2_tx_sched_sack
         if (e.sack) {
             if (!atCall(tb.sacks, c)) ctx.fail(pn + ": SACK missing");
             else {
@@ -579,7 +579,7 @@ namespace
         else checkStateWrite(ctx, pn, popFront(tb.writes).v, qpn, q, &s.v);
         if (atCall(tb.drops, s.call)) ctx.fail(pn + ": a probe produced a drop decision");
         if (atCall(tb.acks, s.call))  ctx.fail(pn + ": a probe produced an ACK");
-        if (atCall(tb.metas, s.call)) ctx.fail(pn + ": a probe produced a metaOut");
+        if (atCall(tb.metas, s.call)) ctx.fail(pn + ": a probe produced a rx_rsp_check_2_rx_rsp_fsm");
         return s.v.cack.to_uint();
     }
 
@@ -590,18 +590,18 @@ namespace
         auto n = [&](const std::string& what, size_t size) { if (size) ctx.fail(what + ": " + std::to_string(size) + " left"); };
         n("state reads",   tb.reads.size());
         n("state writes",  tb.writes.size());
-        n("metaOut",       tb.metas.size());
+        n("rx_rsp_check_2_rx_rsp_fsm",       tb.metas.size());
         n("ACK/NAK",       tb.acks.size());
         n("SACK",          tb.sacks.size());
         n("NACK",          tb.nacks.size());
-        n("ibhDropFifo",   tb.drops.size());
+        n("rx_rsp_check_2_rx_rsp_drop",   tb.drops.size());
         n("fwdPolicy",     tb.policies.size());
-        n("metaIn",        tb.metaIn.size());
-        n("exhMetaFifo",   tb.exhMetaFifo.size());
-        n("udpInfoIn",     tb.udpInfoIn.size());
-        n("probeIn",       tb.probeIn.size());
+        n("rx_parse_bth_2_rx_rsp_check",        tb.rx_parse_bth_2_rx_rsp_check.size());
+        n("rx_rsp_parse_reth_2_rx_rsp_check",   tb.rx_rsp_parse_reth_2_rx_rsp_check.size());
+        n("rx_route_meta_2_rx_rsp_check",     tb.rx_route_meta_2_rx_rsp_check.size());
+        n("rx_req_dispatch_2_rx_rsp_check",       tb.rx_req_dispatch_2_rx_rsp_check.size());
         n("state rsp pending", tb.pending.size());
-        n("stateTable_rsp", tb.stateTable_rsp.size());
+        n("state_table_2_rx_rsp_check", tb.state_table_2_rx_rsp_check.size());
         n("writes to qpn >= MAX_QPS", tb.ignoredWrites);
         tb.reads.clear(); tb.writes.clear(); tb.metas.clear(); tb.acks.clear(); tb.sacks.clear(); tb.nacks.clear();
         tb.drops.clear(); tb.policies.clear(); tb.ignoredWrites = 0;
@@ -770,7 +770,7 @@ namespace
             std::vector<Pkt> v = { Only(7, 0x700) };
             tagAll(v, 0x30);
             const probeEvent pq(8, 0x0011, 0xAAAA0011, 0x1111), pp(7, 0x0012, 0xAAAA0012, 0x1212);
-            tb.push(v[0]); tb.probeIn.write(pq); tb.probeIn.write(pp);
+            tb.push(v[0]); tb.rx_req_dispatch_2_rx_rsp_check.write(pq); tb.rx_req_dispatch_2_rx_rsp_check.write(pp);
             tb.tick(10);
             checkPkt(ctx, tb, ref, v[0]);
             ctx.eq("probe on the wrapped QP: cack", checkProbe(ctx, tb, ref, pq), 0xFFFFFF);
@@ -784,7 +784,7 @@ namespace
             tagAll(v, 0x31);
             const probeEvent pp(7, 0x0021, 0xAAAA0021, 0x2121);
             const size_t r0 = tb.reads.size();
-            tb.push(v[0]); tb.probeIn.write(pp);
+            tb.push(v[0]); tb.rx_req_dispatch_2_rx_rsp_check.write(pp);
             tb.tickUntilReads(r0 + 2, 20);  // the probe has been taken
             tb.push(v[1]);
             tb.tick(10);
@@ -801,7 +801,7 @@ namespace
             std::vector<Pkt> v = { Only(7, 0x703), Only(7, 0x704), Only(7, 0x705) };
             tagAll(v, 0x32);
             const probeEvent pp(7, 0x0031, 0xAAAA0031, 0x3131);
-            tb.probeIn.write(pp);
+            tb.rx_req_dispatch_2_rx_rsp_check.write(pp);
             tb.pushAll(v);
             tb.tick(16);
             checkAll(ctx, tb, ref, v);
@@ -816,7 +816,7 @@ namespace
             const probeEvent big(256, 0x41, 1, 1), alias(0x010007, 0x42, 2, 2), unset(9, 0x43, 3, 3), err(10, 0x44, 4, 4);
             tb.push(v[0]);
             tb.tick(3);
-            tb.probeIn.write(big); tb.probeIn.write(alias); tb.probeIn.write(unset); tb.probeIn.write(err);
+            tb.rx_req_dispatch_2_rx_rsp_check.write(big); tb.rx_req_dispatch_2_rx_rsp_check.write(alias); tb.rx_req_dispatch_2_rx_rsp_check.write(unset); tb.rx_req_dispatch_2_rx_rsp_check.write(err);
             tb.tick(12);
             checkPkt(ctx, tb, ref, v[0]);
             for (const probeEvent& p : {big, alias, unset, err}) checkProbe(ctx, tb, ref, p);
@@ -830,7 +830,7 @@ namespace
             std::vector<Pkt> v = { Only(7, 0x706, 4096), Only(7, 0x707, 4096), Only(7, 0x708, 4096), Only(7, 0x709, 3072) };
             tagAll(v, 0x34);
             const probeEvent pp(7, 0x0051, 0xAAAA0051, 0x5151);
-            tb.pushAll(v); tb.probeIn.write(pp);
+            tb.pushAll(v); tb.rx_req_dispatch_2_rx_rsp_check.write(pp);
             tb.tick(14);
             std::vector<Pkt> w = { Only(7, 0x70A, 1025) };
             tagAll(w, 0x35);
@@ -861,7 +861,7 @@ namespace
         auto nothingYet = [&](Ctx& ctx, const std::string& when, size_t reads) {
             ctx.eq(when + ": state reads", tb.reads.size(), reads);
             ctx.eq(when + ": drop decisions", tb.drops.size(), 0);
-            ctx.eq(when + ": metaOut", tb.metas.size(), 0);
+            ctx.eq(when + ": rx_rsp_check_2_rx_rsp_fsm", tb.metas.size(), 0);
             ctx.eq(when + ": SACK", tb.sacks.size(), 0);
             ctx.eq(when + ": ACK", tb.acks.size(), 0);
             ctx.eq(when + ": state writes", tb.writes.size(), 0);
@@ -873,13 +873,13 @@ namespace
             tb.pushMeta(v[0]);
             tb.tick(12);
             nothingYet(ctx, "no exhMeta", 0);
-            ctx.eq("metaIn not consumed alone", tb.metaIn.size(), 1);
+            ctx.eq("rx_parse_bth_2_rx_rsp_check not consumed alone", tb.rx_parse_bth_2_rx_rsp_check.size(), 1);
             tb.pushExh(v[0]);
             tb.tick(12);
             nothingYet(ctx, "no udpInfo", 1);
-            ctx.eq("metaIn consumed once", tb.metaIn.size(), 0);
-            ctx.eq("exhMeta consumed once", tb.exhMetaFifo.size(), 0);
-            ctx.eq("state response not consumed before udpInfo", tb.stateTable_rsp.size(), 1);
+            ctx.eq("rx_parse_bth_2_rx_rsp_check consumed once", tb.rx_parse_bth_2_rx_rsp_check.size(), 0);
+            ctx.eq("exhMeta consumed once", tb.rx_rsp_parse_reth_2_rx_rsp_check.size(), 0);
+            ctx.eq("state response not consumed before udpInfo", tb.state_table_2_rx_rsp_check.size(), 1);
             tb.pushUdp(v[0]);
             tb.tick(4);
             checkPkt(ctx, tb, ref, v[0]);
@@ -887,13 +887,13 @@ namespace
             failures += !ctx.ok;
         }
         {
-            Ctx ctx("RSP CHECK EXT K2 metaIn late");
+            Ctx ctx("RSP CHECK EXT K2 rx_parse_bth_2_rx_rsp_check late");
             std::vector<Pkt> v = { Only(11, 0x1001) };
             tagAll(v, 0x41);
             tb.pushExh(v[0]); tb.pushUdp(v[0]);
             tb.tick(12);
-            nothingYet(ctx, "no metaIn", 0);
-            ctx.eq("exhMeta not consumed alone", tb.exhMetaFifo.size(), 1);
+            nothingYet(ctx, "no rx_parse_bth_2_rx_rsp_check", 0);
+            ctx.eq("exhMeta not consumed alone", tb.rx_rsp_parse_reth_2_rx_rsp_check.size(), 1);
             tb.pushMeta(v[0]);
             tb.tick(4);
             checkPkt(ctx, tb, ref, v[0]);
@@ -908,7 +908,7 @@ namespace
             tb.pushAll(v);
             tb.tick(15);
             nothingYet(ctx, "response pending", 1);
-            ctx.eq("udpInfo of the 1st not consumed early", tb.udpInfoIn.size(), 2);
+            ctx.eq("udpInfo of the 1st not consumed early", tb.rx_route_meta_2_rx_rsp_check.size(), 2);
             tb.tickUntilDrops(2, 60);
             tb.latency = 0;
             checkAll(ctx, tb, ref, v);
@@ -920,10 +920,10 @@ namespace
             std::vector<Pkt> v = { Only(12, 0x2000) };
             tagAll(v, 0x43);
             const probeEvent ps(11, 0x0061, 0xBBBB0061, 0x6161);
-            tb.pushMeta(v[0]); tb.pushExh(v[0]); tb.probeIn.write(ps);
+            tb.pushMeta(v[0]); tb.pushExh(v[0]); tb.rx_req_dispatch_2_rx_rsp_check.write(ps);
             tb.tick(10);
             nothingYet(ctx, "no udpInfo", 1);
-            ctx.eq("probe still waiting", tb.probeIn.size(), 1);
+            ctx.eq("probe still waiting", tb.rx_req_dispatch_2_rx_rsp_check.size(), 1);
             tb.pushUdp(v[0]);
             tb.tick(6);
             checkPkt(ctx, tb, ref, v[0]);
@@ -932,14 +932,14 @@ namespace
             failures += !ctx.ok;
         }
         {
-            Ctx ctx("RSP CHECK EXT K5 a probe is served while metaIn waits for its exhMeta");
+            Ctx ctx("RSP CHECK EXT K5 a probe is served while rx_parse_bth_2_rx_rsp_check waits for its exhMeta");
             std::vector<Pkt> v = { Only(12, 0x2001) };
             tagAll(v, 0x44);
             const probeEvent pt(12, 0x0071, 0xBBBB0071, 0x7171);
-            tb.pushMeta(v[0]); tb.probeIn.write(pt);
+            tb.pushMeta(v[0]); tb.rx_req_dispatch_2_rx_rsp_check.write(pt);
             tb.tick(6);
             ctx.eq("probe answered", tb.sacks.size(), 1);
-            ctx.eq("metaIn still waiting", tb.metaIn.size(), 1);
+            ctx.eq("rx_parse_bth_2_rx_rsp_check still waiting", tb.rx_parse_bth_2_rx_rsp_check.size(), 1);
             tb.pushExh(v[0]); tb.pushUdp(v[0]);
             tb.tick(5);
             ctx.eq("probe cack", checkProbe(ctx, tb, ref, pt), 0x2000);

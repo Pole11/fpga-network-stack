@@ -13,7 +13,7 @@
 #include "mrc_transport_protocol/rx/rsp/rx_rsp_drop.hpp"
 
 // it receives:
-// 1. metaIn    one drop flag per data packet, from rx_rsp_check: false = accepted, true = duplicate or out of window
+// 1. rx_rsp_check_2_rx_rsp_drop    one drop flag per data packet, from rx_rsp_check: false = accepted, true = duplicate or out of window
 // 2. input     the data packets, starting with the RETH, from rx_rsp_parse_reth
 // it outputs:
 // 1. output    every word of the packets with drop = false, unchanged. The words of the packets with drop = true are read and discarded
@@ -30,7 +30,7 @@ namespace
         const char* name;
 
         // input: written before the calls of this row
-        int drop;               // flag written to metaIn: 0 = forward, 1 = drop, -1 = no flag written in this row
+        int drop;               // flag written to rx_rsp_check_2_rx_rsp_drop: 0 = forward, 1 = drop, -1 = no flag written in this row
         uint16_t length;        // how many bytes are written to input in this row (split in 64-byte words), 0 for no words
         uint8_t seed;           // byte i = seed + i, so that every packet is different
         bool last;              // last on the final word written in this row, false = the packet continues in a later row
@@ -44,17 +44,17 @@ namespace
 
     struct DropOooIbhTestBench
     {
-        hls::stream<net_axis<DATA_WIDTH> > input;
-        hls::stream<bool>                  metaIn;
+        hls::stream<net_axis<DATA_WIDTH> > rx_rsp_parse_reth_2_rx_rsp_drop;
+        hls::stream<bool>                  rx_rsp_check_2_rx_rsp_drop;
 
-        hls::stream<net_axis<DATA_WIDTH> > output;
+        hls::stream<net_axis<DATA_WIDTH> > rx_rsp_drop_2_rx_rsp_payload_split;
 
         void tickOneCycle()
         {
             rx_rsp_drop<DATA_WIDTH, DROP_OOO_IBH_INSTID>(
-                input,
-                metaIn,
-                output
+                rx_rsp_parse_reth_2_rx_rsp_drop,
+                rx_rsp_check_2_rx_rsp_drop,
+                rx_rsp_drop_2_rx_rsp_payload_split
             );
         }
     };
@@ -71,8 +71,8 @@ namespace
         std::vector<uint8_t> bytes;
         size_t words = 0, lasts = 0;
         bool wordAfterLast = false;
-        while (!tb.output.empty()) {
-            const net_axis<DATA_WIDTH> word = tb.output.read();
+        while (!tb.rx_rsp_drop_2_rx_rsp_payload_split.empty()) {
+            const net_axis<DATA_WIDTH> word = tb.rx_rsp_drop_2_rx_rsp_payload_split.read();
             if (lasts) wordAfterLast = true;
             ++words;
             for (size_t byte = 0; byte < DATA_WIDTH / 8; ++byte)
@@ -97,7 +97,7 @@ namespace
         return returnValue;
     }
 
-    // The module keeps its state between rows, and so do metaIn and input: a row with 0 calls only queues its inputs
+    // The module keeps its state between rows, and so do rx_rsp_check_2_rx_rsp_drop and input: a row with 0 calls only queues its inputs
     // for the next ones. calls = 1 for the flag + 1 per word, for a forwarded and for a dropped packet alike
     // (DATA_WIDTH 512, 64 bytes per word). Every packet has its own seed, so a word of a dropped packet, or of the
     // next packet, cannot pass as the expected one. Lengths are the bytes after METH / TSETH: RETH 16 [+ ImmDt 4] + payload
@@ -256,7 +256,7 @@ int runRxRspDropTest()
         const DropOooIbhTestCase& tc = dropOooIbhTestCases[tcIndex];
         std::cout << "\n" << tc.name << "\n" << std::endl;
 
-        if (tc.drop >= 0) tb.metaIn.write(tc.drop);
+        if (tc.drop >= 0) tb.rx_rsp_check_2_rx_rsp_drop.write(tc.drop);
 
         const std::vector<uint8_t> packet = buildWritePayload(tc.length, tc.seed);
         const size_t bytesPerWord = DATA_WIDTH / 8;
@@ -272,7 +272,7 @@ int runRxRspDropTest()
             }
             wordToSend.last = tc.last && byteIndex + bytesPerWord >= packet.size();
 
-            tb.input.write(wordToSend);
+            tb.rx_rsp_parse_reth_2_rx_rsp_drop.write(wordToSend);
         }
 
         for (size_t c = 0; c < tc.calls; ++c) tb.tickOneCycle();
@@ -280,7 +280,7 @@ int runRxRspDropTest()
     }
 
     // every flag and every word has been used by the end
-    if (!tb.metaIn.empty() || !tb.input.empty()) {
+    if (!tb.rx_rsp_check_2_rx_rsp_drop.empty() || !tb.rx_rsp_parse_reth_2_rx_rsp_drop.empty()) {
         std::cerr << "[FAIL DROP] inputs not consumed at the end" << std::endl;
         ++failures;
     }

@@ -7,19 +7,19 @@
 // Also gives the UDP length of the packet to tx_out_meta
 template <int WIDTH, int INSTID = 0>
 void tx_hdr_ext(
-	stream<event>& metaIn,
-	stream<sackEvent>& sackMetaIn,              // fields of the SACK, one per MRC_SACK event
-	stream<nackEvent>& nackMetaIn,              // fields of the NACK, one per MRC_NACK event
-	stream<txMsnRsp>& msnTable2txExh_rsp,
-	stream<ap_uint<16> >& txExh2msnTable_req,
-	stream<ap_uint<16> >& txExh2connTable_req,  // MRC_SACK and MRC_NACK only: remote QPN for spdcid
-	stream<ap_uint<24> >& connTable2txExh_rsp,
-	stream<ap_uint<16> >& lengthFifo,
-	stream<txPacketInfo>& packetInfoFifo,
+	stream<event>& tx_sched_2_tx_hdr_ext_meta,
+	stream<sackEvent>& tx_sched_2_tx_hdr_ext_sack,              // fields of the SACK, one per MRC_SACK event
+	stream<nackEvent>& tx_sched_2_tx_hdr_ext_nack,              // fields of the NACK, one per MRC_NACK event
+	stream<txMsnRsp>& msn_table_2_tx_hdr_ext,
+	stream<ap_uint<16> >& tx_hdr_ext_2_msn_table,
+	stream<ap_uint<16> >& tx_hdr_ext_2_conn_table,  // MRC_SACK and MRC_NACK only: remote QPN for spdcid
+	stream<ap_uint<24> >& conn_table_2_tx_hdr_ext,
+	stream<ap_uint<16> >& tx_hdr_ext_2_tx_out_meta,
+	stream<txPacketInfo>& tx_hdr_ext_2_tx_payload_append_info,
 #ifdef RETRANS_EN
-	stream<ap_uint<24> >& txSetTimer_req,
+	stream<ap_uint<24> >& tx_hdr_ext_2_transport_timer,
 #endif
-	stream<net_axis<WIDTH> >& output
+	stream<net_axis<WIDTH> >& tx_hdr_ext_2_tx_payload_append_data
 ) {
 #pragma HLS inline off
 #pragma HLS pipeline II=1
@@ -40,35 +40,35 @@ void tx_hdr_ext(
 	switch(ge_state)
 	{
 	case META:
-		if (!metaIn.empty())
+		if (!tx_sched_2_tx_hdr_ext_meta.empty())
 		{
 			rdmaHeader.clear();
 			ackHeader.clear();
 
-			metaIn.read(meta);
+			tx_sched_2_tx_hdr_ext_meta.read(meta);
 			metaWritten = false;
-			txExh2msnTable_req.write(meta.qpn);
+			tx_hdr_ext_2_msn_table.write(meta.qpn);
 			if (meta.op_code == MRC_SACK || meta.op_code == MRC_NACK)
-				txExh2connTable_req.write(meta.qpn);
+				tx_hdr_ext_2_conn_table.write(meta.qpn);
 			ge_state = GET_MSN;
 #ifdef RETRANS_EN
 			// start the retransmission timer of the QP
 			if (meta.op_code == MRC_RDMA_WRITE_ONLY || meta.op_code == MRC_RDMA_WRITE_FIRST || meta.op_code == MRC_RDMA_WRITE_MIDDLE || meta.op_code == MRC_RDMA_WRITE_LAST)
 			{
-				txSetTimer_req.write(meta.qpn);
+				tx_hdr_ext_2_transport_timer.write(meta.qpn);
 			}
 #endif
 		}
 		break;
 	case GET_MSN:
-		if (!msnTable2txExh_rsp.empty() && (meta.op_code != MRC_SACK || (!sackMetaIn.empty() && !connTable2txExh_rsp.empty()))
-		                                && (meta.op_code != MRC_NACK || (!nackMetaIn.empty() && !connTable2txExh_rsp.empty())))
+		if (!msn_table_2_tx_hdr_ext.empty() && (meta.op_code != MRC_SACK || (!tx_sched_2_tx_hdr_ext_sack.empty() && !conn_table_2_tx_hdr_ext.empty()))
+		                                && (meta.op_code != MRC_NACK || (!tx_sched_2_tx_hdr_ext_nack.empty() && !conn_table_2_tx_hdr_ext.empty())))
 		{
-			msnTable2txExh_rsp.read(msnMeta);
+			msn_table_2_tx_hdr_ext.read(msnMeta);
 			if (meta.op_code == MRC_SACK)
 			{
-				sackEvent sev = sackMetaIn.read();
-				ap_uint<24> remoteQpn = connTable2txExh_rsp.read();
+				sackEvent sev = tx_sched_2_tx_hdr_ext_sack.read();
+				ap_uint<24> remoteQpn = conn_table_2_tx_hdr_ext.read();
 				sackHeader.clear();
 				sackHeader.setRawHeader(0);
 				sackHeader.setMarkAndPr(sev.m, sev.pr);
@@ -84,8 +84,8 @@ void tx_hdr_ext(
 			}
 			if (meta.op_code == MRC_NACK)
 			{
-				nackEvent nev = nackMetaIn.read();
-				ap_uint<24> remoteQpn = connTable2txExh_rsp.read();
+				nackEvent nev = tx_sched_2_tx_hdr_ext_nack.read();
+				ap_uint<24> remoteQpn = conn_table_2_tx_hdr_ext.read();
 				nackHeader.clear();
 				nackHeader.setRawHeader(0);
 				nackHeader.setNackReason(nev.reason);
@@ -118,13 +118,13 @@ void tx_hdr_ext(
 				print(std::cout, sendWord);
 				std::cout << std::endl;
 #endif
-				output.write(sendWord);
+				tx_hdr_ext_2_tx_payload_append_data.write(sendWord);
 				if (!metaWritten)
 				{
 					info.isAETH = false;
 					info.hasHeader = true;
 					info.hasPayload = (meta.length != 0);
-					packetInfoFifo.write(info);
+					tx_hdr_ext_2_tx_payload_append_info.write(info);
 
 					// BTH: 12, RETH: 16, payload, ICRC: 4
 					ap_uint<32> payloadLen = meta.length;
@@ -133,7 +133,7 @@ void tx_hdr_ext(
 						payloadLen = PMTU;
 					}
 					udpLen = 12+16+payloadLen+4;
-					lengthFifo.write(udpLen);
+					tx_hdr_ext_2_tx_out_meta.write(udpLen);
 					metaWritten = true;
 				}
 				break;
@@ -144,10 +144,10 @@ void tx_hdr_ext(
 				info.isAETH = false;
 				info.hasHeader = false;
 				info.hasPayload = (meta.length != 0);
-				packetInfoFifo.write(info);
+				tx_hdr_ext_2_tx_payload_append_info.write(info);
 				// BTH: 12, payload, ICRC: 4
 				udpLen = 12+meta.length+4;
-				lengthFifo.write(udpLen);
+				tx_hdr_ext_2_tx_out_meta.write(udpLen);
 				ge_state = META;
 				break;
 			case MRC_ACK:
@@ -169,7 +169,7 @@ void tx_hdr_ext(
 					info.isAETH = true;
 					info.hasHeader = true;
 					info.hasPayload = false;
-					packetInfoFifo.write(info);
+					tx_hdr_ext_2_tx_payload_append_info.write(info);
 					sendWord.keep(AETH_SIZE/8-1, 0) = 0xFF;
 					sendWord.keep(WIDTH/8-1, (AETH_SIZE/8)) = 0;
 					sendWord.last = 1;
@@ -178,9 +178,9 @@ void tx_hdr_ext(
 					print(std::cout, sendWord);
 					std::cout << std::endl;
 #endif
-					output.write(sendWord);
+					tx_hdr_ext_2_tx_payload_append_data.write(sendWord);
 					// BTH: 12, AETH: 4, ICRC: 4
-					lengthFifo.write(12+4+4);
+					tx_hdr_ext_2_tx_out_meta.write(12+4+4);
 				}
 				break;
 			}
@@ -198,13 +198,13 @@ void tx_hdr_ext(
 					info.isAETH = false;
 					info.hasHeader = true;
 					info.hasPayload = false;
-					packetInfoFifo.write(info);
+					tx_hdr_ext_2_tx_payload_append_info.write(info);
 					// BTH: 12, SETH + CC_STATE: 36, ICRC: 4
-					lengthFifo.write(12 + SACK_SIZE/8 + 4);
+					tx_hdr_ext_2_tx_out_meta.write(12 + SACK_SIZE/8 + 4);
 					metaWritten = true;
 				}
 				DBG_WORD("GENERATE EXH SACK", sendWord);
-				output.write(sendWord);
+				tx_hdr_ext_2_tx_payload_append_data.write(sendWord);
 				break;
 			}
 			case MRC_NACK:
@@ -221,13 +221,13 @@ void tx_hdr_ext(
 					info.isAETH = false;
 					info.hasHeader = true;
 					info.hasPayload = false;
-					packetInfoFifo.write(info);
+					tx_hdr_ext_2_tx_payload_append_info.write(info);
 					// BTH: 12, NETH: 20, ICRC: 4
-					lengthFifo.write(12 + NETH_SIZE/8 + 4);
+					tx_hdr_ext_2_tx_out_meta.write(12 + NETH_SIZE/8 + 4);
 					metaWritten = true;
 				}
 				DBG_WORD("GENERATE EXH NACK", sendWord);
-				output.write(sendWord);
+				tx_hdr_ext_2_tx_payload_append_data.write(sendWord);
 				break;
 			}
 			default:

@@ -8,18 +8,18 @@
 #include "axi_utils.hpp"
 #include "mrc_transport_protocol/tx/tx_req_wqe.hpp"
 
-// it receives (priority: pending region check > stateEvtIn > retransEventFifo > s_axis_sq_meta):
+// it receives (priority: pending region check > state_table_2_tx_req_wqe > retransmitter_2_tx_req_wqe > s_axis_sq_meta):
 // 1. s_axis_sq_meta    work requests (Coyote posts the 5-bit RC opcode, the module adds the MRC class)
-// 2. retransEventFifo  retransmissions: sent without any check (their buffer was checked on the first send)
-// 3. lmrRspIn          the QP's local source buffer, answered for lmrReqOut by the bench like mr_table<.., 1>
-// 4. stateEvtIn        qpStateEvent from state_table: (qpn, true) the QP entered ERROR, (qpn, false) full setup
+// 2. retransmitter_2_tx_req_wqe  retransmissions: sent without any check (their buffer was checked on the first send)
+// 3. lmr_table_2_tx_req_wqe          the QP's local source buffer, answered for tx_req_wqe_2_lmr_table by the bench like mr_table<.., 1>
+// 4. state_table_2_tx_req_wqe        qpStateEvent from state_table: (qpn, true) the QP entered ERROR, (qpn, false) full setup
 // it outputs, for a Write whose [laddr[47:0], + len) is inside the region (or no region, or len 0):
-// 1. tx_localTxMeta, tx_local_memCmdFifo (the local read), tx2retrans_insertAddrLen
+// 1. tx_req_wqe_2_tx_sched, tx_local_memCmdFifo (the local read), tx_req_wqe_2_retrans_insert_merge
 // otherwise (Table 6-11, Requestor Class B, nothing is read or sent):
-// 2. wqeErrOut         {qpn, prot = true}: Local Memory Protection Error; {qpn, prot = false}: unsupported opcode
-// 3. cplErrOut         the work request completed in error (err = 1, rd for a READ), the QP is in ERROR for the next ones
-// every work request of a QP in ERROR (local error, or stateEvtIn) is not looked up nor sent: only cplErrOut, no wqeErrOut.
-// 4. retransEvtOut     every stateEvtIn, forwarded once applied (after every work request accepted before it)
+// 2. tx_req_wqe_2_rx_req_fsm         {qpn, prot = true}: Local Memory Protection Error; {qpn, prot = false}: unsupported opcode
+// 3. tx_req_wqe_2_rx_req_out         the work request completed in error (err = 1, rd for a READ), the QP is in ERROR for the next ones
+// every work request of a QP in ERROR (local error, or state_table_2_tx_req_wqe) is not looked up nor sent: only tx_req_wqe_2_rx_req_out, no tx_req_wqe_2_rx_req_fsm.
+// 4. tx_req_wqe_2_retransmitter     every state_table_2_tx_req_wqe, forwarded once applied (after every work request accepted before it)
 
 namespace
 {
@@ -42,23 +42,23 @@ namespace
         // expected
         bool exp_lookup; // a lookup for qpn
         bool exp_sent;   // event + local read + retransmitter insert
-        bool exp_error;  // wqeErrOut, and the work request completed in error on cplErrOut
-        bool exp_prot;   // wqeErrOut.prot
+        bool exp_error;  // tx_req_wqe_2_rx_req_fsm, and the work request completed in error on tx_req_wqe_2_rx_req_out
+        bool exp_prot;   // tx_req_wqe_2_rx_req_fsm.prot
     };
 
     struct LocalReqHandlerTestBench
     {
-        hls::stream<txMeta>          sq;
-        hls::stream<retransEvent>    retrans;
-        hls::stream<retransAddrLen>  retransInsert;
-        hls::stream<memCmdInternal>  memCmd;
-        hls::stream<event>           txMetaOut;
-        hls::stream<wqeErr>          errOut;
-        hls::stream<ap_uint<16> >    lmrReq;
-        hls::stream<mrEntry>         lmrRsp;
-        hls::stream<qpStateEvent>    stateEvt;
-        hls::stream<qpStateEvent>    retransEvt;
-        hls::stream<retransRdInit>   cplErr;
+        hls::stream<txMeta>          s_axis_sq_meta;
+        hls::stream<retransEvent>    retransmitter_2_tx_req_wqe;
+        hls::stream<retransAddrLen>  tx_req_wqe_2_retrans_insert_merge;
+        hls::stream<memCmdInternal>  tx_req_wqe_2_tx_req_mem_read;
+        hls::stream<event>           tx_req_wqe_2_tx_sched;
+        hls::stream<wqeErr>          tx_req_wqe_2_rx_req_fsm;
+        hls::stream<ap_uint<16> >    tx_req_wqe_2_lmr_table;
+        hls::stream<mrEntry>         lmr_table_2_tx_req_wqe;
+        hls::stream<qpStateEvent>    state_table_2_tx_req_wqe;
+        hls::stream<qpStateEvent>    tx_req_wqe_2_retransmitter;
+        hls::stream<retransRdInit>   tx_req_wqe_2_rx_req_out;
         ap_uint<32>                  regRetransCount;
 
         mrEntry lmr;
@@ -67,27 +67,27 @@ namespace
 
         void tickOneCycle()
         {
-            tx_req_wqe<LOCAL_REQ_HANDLER_INSTID>(sq, retrans, retransInsert, memCmd, txMetaOut, errOut, lmrReq, lmrRsp,
-                                                        stateEvt, retransEvt, cplErr, regRetransCount);
+            tx_req_wqe<LOCAL_REQ_HANDLER_INSTID>(s_axis_sq_meta, retransmitter_2_tx_req_wqe, tx_req_wqe_2_retrans_insert_merge, tx_req_wqe_2_tx_req_mem_read, tx_req_wqe_2_tx_sched, tx_req_wqe_2_rx_req_fsm, tx_req_wqe_2_lmr_table, lmr_table_2_tx_req_wqe,
+                                                        state_table_2_tx_req_wqe, tx_req_wqe_2_retransmitter, tx_req_wqe_2_rx_req_out, regRetransCount);
             // mr_table: one cycle later
-            if (!lmrReq.empty()) {
-                lookupQpn = lmrReq.read();
-                lmrRsp.write(lmr);
+            if (!tx_req_wqe_2_lmr_table.empty()) {
+                lookupQpn = tx_req_wqe_2_lmr_table.read();
+                lmr_table_2_tx_req_wqe.write(lmr);
                 lookups++;
             }
         }
 
         void drain()
         {
-            while (!sq.empty())            sq.read();
-            while (!retrans.empty())       retrans.read();
-            while (!retransInsert.empty()) retransInsert.read();
-            while (!memCmd.empty())        memCmd.read();
-            while (!txMetaOut.empty())     txMetaOut.read();
-            while (!errOut.empty())        errOut.read();
-            while (!lmrRsp.empty())        lmrRsp.read();
-            while (!retransEvt.empty())    retransEvt.read();
-            while (!cplErr.empty())        cplErr.read();
+            while (!s_axis_sq_meta.empty())            s_axis_sq_meta.read();
+            while (!retransmitter_2_tx_req_wqe.empty())       retransmitter_2_tx_req_wqe.read();
+            while (!tx_req_wqe_2_retrans_insert_merge.empty()) tx_req_wqe_2_retrans_insert_merge.read();
+            while (!tx_req_wqe_2_tx_req_mem_read.empty())        tx_req_wqe_2_tx_req_mem_read.read();
+            while (!tx_req_wqe_2_tx_sched.empty())     tx_req_wqe_2_tx_sched.read();
+            while (!tx_req_wqe_2_rx_req_fsm.empty())        tx_req_wqe_2_rx_req_fsm.read();
+            while (!lmr_table_2_tx_req_wqe.empty())        lmr_table_2_tx_req_wqe.read();
+            while (!tx_req_wqe_2_retransmitter.empty())    tx_req_wqe_2_retransmitter.read();
+            while (!tx_req_wqe_2_rx_req_out.empty())        tx_req_wqe_2_rx_req_out.read();
             lookups = 0;
         }
     };
@@ -122,11 +122,11 @@ int runTxReqWqeTest()
     auto expect = [&](const std::string& name, uint64_t got, uint64_t exp) {
         if (got != exp) { std::cerr << "[FAIL " << name << "] 0x" << std::hex << got << " != 0x" << exp << std::dec << std::endl; ++failures; }
     };
-    // one work request completed in error on cplErrOut, with the fields rx_req_out turns into the ackMeta
+    // one work request completed in error on tx_req_wqe_2_rx_req_out, with the fields rx_req_out turns into the ackMeta
     auto expectCplErr = [&](uint16_t qpn, uint64_t laddr, bool lst, bool host, bool rd) {
-        expect(n + ": completions in error", tb.cplErr.size(), 1);
-        if (tb.cplErr.empty()) return;
-        const retransRdInit c = tb.cplErr.read();
+        expect(n + ": completions in error", tb.tx_req_wqe_2_rx_req_out.size(), 1);
+        if (tb.tx_req_wqe_2_rx_req_out.empty()) return;
+        const retransRdInit c = tb.tx_req_wqe_2_rx_req_out.read();
         expect(n + ": cpl qpn",   c.qpn,   qpn);
         expect(n + ": cpl laddr", c.laddr, laddr);
         expect(n + ": cpl lst",   c.lst,   lst);
@@ -136,17 +136,17 @@ int runTxReqWqeTest()
     };
     // a qpStateEvent is forwarded to the retransmitter unchanged
     auto expectForwarded = [&](uint16_t qpn, bool error) {
-        expect(n + ": forwarded events", tb.retransEvt.size(), 1);
-        if (tb.retransEvt.empty()) return;
-        const qpStateEvent e = tb.retransEvt.read();
+        expect(n + ": forwarded events", tb.tx_req_wqe_2_retransmitter.size(), 1);
+        if (tb.tx_req_wqe_2_retransmitter.empty()) return;
+        const qpStateEvent e = tb.tx_req_wqe_2_retransmitter.read();
         expect(n + ": forwarded qpn",   e.qpn,   qpn);
         expect(n + ": forwarded error", e.error, error);
     };
     auto expectNothingSent = [&]() {
         expect(n + ": lookups",       tb.lookups,              0);
-        expect(n + ": tx meta",       tb.txMetaOut.size(),     0);
-        expect(n + ": local read",    tb.memCmd.size(),        0);
-        expect(n + ": retransmitter", tb.retransInsert.size(), 0);
+        expect(n + ": tx meta",       tb.tx_req_wqe_2_tx_sched.size(),     0);
+        expect(n + ": local read",    tb.tx_req_wqe_2_tx_req_mem_read.size(),        0);
+        expect(n + ": retransmitter", tb.tx_req_wqe_2_retrans_insert_merge.size(), 0);
     };
     auto setRegion = [&](bool valid, uint64_t base, uint32_t len) {
         tb.lmr = mrEntry();
@@ -164,30 +164,30 @@ int runTxReqWqeTest()
 
         setRegion(tc.lmr_valid, tc.lmr_base, tc.lmr_len);
         tb.lookups = 0;
-        tb.stateEvt.write(qpStateEvent(tc.qpn, false));
-        tb.sq.write(txMeta((mrcOpCode) tc.op_code, tc.qpn, 1, 1, 0, tc.laddr, 0xA00000, tc.len, 0));
+        tb.state_table_2_tx_req_wqe.write(qpStateEvent(tc.qpn, false));
+        tb.s_axis_sq_meta.write(txMeta((mrcOpCode) tc.op_code, tc.qpn, 1, 1, 0, tc.laddr, 0xA00000, tc.len, 0));
         for (int c = 0; c < 5; ++c) tb.tickOneCycle(); // setup, read, lookup, check, spare
 
         expectForwarded(tc.qpn, false);
         expect(n + ": lookups", tb.lookups, tc.exp_lookup ? 1 : 0);
         if (tc.exp_lookup) expect(n + ": lookup qpn", tb.lookupQpn, tc.qpn);
-        expect(n + ": tx meta",           tb.txMetaOut.size(),     tc.exp_sent ? 1 : 0);
-        expect(n + ": local read",        tb.memCmd.size(),        tc.exp_sent ? 1 : 0);
-        expect(n + ": retransmitter",     tb.retransInsert.size(), tc.exp_sent ? 1 : 0);
-        if (!tb.memCmd.empty()) {
-            const memCmdInternal m = tb.memCmd.read();
+        expect(n + ": tx meta",           tb.tx_req_wqe_2_tx_sched.size(),     tc.exp_sent ? 1 : 0);
+        expect(n + ": local read",        tb.tx_req_wqe_2_tx_req_mem_read.size(),        tc.exp_sent ? 1 : 0);
+        expect(n + ": retransmitter",     tb.tx_req_wqe_2_retrans_insert_merge.size(), tc.exp_sent ? 1 : 0);
+        if (!tb.tx_req_wqe_2_tx_req_mem_read.empty()) {
+            const memCmdInternal m = tb.tx_req_wqe_2_tx_req_mem_read.read();
             expect(n + ": read addr", m.addr, tc.laddr);
             expect(n + ": read len",  m.len,  tc.len);
         }
-        expect(n + ": errors", tb.errOut.size(), tc.exp_error ? 1 : 0);
-        if (!tb.errOut.empty()) {
-            const wqeErr e = tb.errOut.read();
+        expect(n + ": errors", tb.tx_req_wqe_2_rx_req_fsm.size(), tc.exp_error ? 1 : 0);
+        if (!tb.tx_req_wqe_2_rx_req_fsm.empty()) {
+            const wqeErr e = tb.tx_req_wqe_2_rx_req_fsm.read();
             expect(n + ": error qpn",  e.qpn,  tc.qpn);
             expect(n + ": error prot", e.prot, tc.exp_prot);
         }
         if (tc.exp_error) expectCplErr(tc.qpn, tc.laddr, 1, 1, tc.op_code == 0x0C);
-        else              expect(n + ": completions in error", tb.cplErr.size(), 0);
-        if (!tb.lmrRsp.empty()) { std::cerr << "[FAIL " << n << "] region response not consumed" << std::endl; ++failures; }
+        else              expect(n + ": completions in error", tb.tx_req_wqe_2_rx_req_out.size(), 0);
+        if (!tb.lmr_table_2_tx_req_wqe.empty()) { std::cerr << "[FAIL " << n << "] region response not consumed" << std::endl; ++failures; }
 
         tb.drain();
     }
@@ -196,33 +196,33 @@ int runTxReqWqeTest()
     n = "WQE 08 retransmission";
     std::cout << "\n" << n << "\n" << std::endl;
     setRegion(true, 0x10000, 0x1000);
-    tb.stateEvt.write(qpStateEvent(3, false));
-    tb.retrans.write(retransEvent(MRC_RDMA_WRITE_ONLY, 3, 0x90000, 0xA00000, 0x40, 0x123, 1, 0));
+    tb.state_table_2_tx_req_wqe.write(qpStateEvent(3, false));
+    tb.retransmitter_2_tx_req_wqe.write(retransEvent(MRC_RDMA_WRITE_ONLY, 3, 0x90000, 0xA00000, 0x40, 0x123, 1, 0));
     for (int c = 0; c < 4; ++c) tb.tickOneCycle();
     expectForwarded(3, false);
     expect(n + ": lookups",    tb.lookups, 0);
-    expect(n + ": local read", tb.memCmd.size(), 1);
-    expect(n + ": tx meta",    tb.txMetaOut.size(), 1);
-    expect(n + ": errors",     tb.errOut.size(), 0);
-    expect(n + ": completions in error", tb.cplErr.size(), 0);
+    expect(n + ": local read", tb.tx_req_wqe_2_tx_req_mem_read.size(), 1);
+    expect(n + ": tx meta",    tb.tx_req_wqe_2_tx_sched.size(), 1);
+    expect(n + ": errors",     tb.tx_req_wqe_2_rx_req_fsm.size(), 0);
+    expect(n + ": completions in error", tb.tx_req_wqe_2_rx_req_out.size(), 0);
     tb.drain();
 
     // LRH 09: the QP enters ERROR in state_table (a NAK, a timeout, ...): forwarded to the retransmitter, then every work request
-    // is flushed: no lookup, nothing read or sent, completed in error (a READ with rd). rx_req_fsm is not told again (no wqeErrOut)
+    // is flushed: no lookup, nothing read or sent, completed in error (a READ with rd). rx_req_fsm is not told again (no tx_req_wqe_2_rx_req_fsm)
     n = "WQE 09 flushed in ERROR";
     std::cout << "\n" << n << "\n" << std::endl;
     setRegion(false, 0, 0);
-    tb.stateEvt.write(qpStateEvent(4, true));
-    tb.sq.write(txMeta(MRC_RDMA_WRITE_ONLY, 4, 0, 0, 0, (0x3ULL << 48) | 0x7000, 0xA00000, 0x100, 0));
+    tb.state_table_2_tx_req_wqe.write(qpStateEvent(4, true));
+    tb.s_axis_sq_meta.write(txMeta(MRC_RDMA_WRITE_ONLY, 4, 0, 0, 0, (0x3ULL << 48) | 0x7000, 0xA00000, 0x100, 0));
     for (int c = 0; c < 5; ++c) tb.tickOneCycle();
     expectForwarded(4, true);
     expectNothingSent();
-    expect(n + ": errors", tb.errOut.size(), 0);
+    expect(n + ": errors", tb.tx_req_wqe_2_rx_req_fsm.size(), 0);
     expectCplErr(4, (0x3ULL << 48) | 0x7000, 0, 0, false);
-    tb.sq.write(txMeta((mrcOpCode) 0x0C, 4, 1, 1, 0, 0x8000, 0xA00000, 0x40, 0)); // READ
+    tb.s_axis_sq_meta.write(txMeta((mrcOpCode) 0x0C, 4, 1, 1, 0, 0x8000, 0xA00000, 0x40, 0)); // READ
     for (int c = 0; c < 4; ++c) tb.tickOneCycle();
     expectNothingSent();
-    expect(n + ": errors", tb.errOut.size(), 0);
+    expect(n + ": errors", tb.tx_req_wqe_2_rx_req_fsm.size(), 0);
     expectCplErr(4, 0x8000, 1, 1, true);
     tb.drain();
 
@@ -230,23 +230,23 @@ int runTxReqWqeTest()
     n = "WQE 10 local error flushes the next";
     std::cout << "\n" << n << "\n" << std::endl;
     setRegion(true, 0x10000, 0x1000);
-    tb.stateEvt.write(qpStateEvent(5, false));
-    tb.stateEvt.write(qpStateEvent(6, false));
-    tb.sq.write(txMeta(MRC_RDMA_WRITE_ONLY, 5, 1, 0, 0, 0x20000, 0xA00000, 0x40, 0)); // outside: protection error
-    tb.sq.write(txMeta(MRC_RDMA_WRITE_ONLY, 5, 1, 1, 0, 0x10000, 0xA00000, 0x40, 0)); // inside, but QP 5 is in ERROR now
-    tb.sq.write(txMeta(MRC_RDMA_WRITE_ONLY, 6, 1, 1, 0, 0x10000, 0xA00000, 0x40, 0)); // inside, QP 6
+    tb.state_table_2_tx_req_wqe.write(qpStateEvent(5, false));
+    tb.state_table_2_tx_req_wqe.write(qpStateEvent(6, false));
+    tb.s_axis_sq_meta.write(txMeta(MRC_RDMA_WRITE_ONLY, 5, 1, 0, 0, 0x20000, 0xA00000, 0x40, 0)); // outside: protection error
+    tb.s_axis_sq_meta.write(txMeta(MRC_RDMA_WRITE_ONLY, 5, 1, 1, 0, 0x10000, 0xA00000, 0x40, 0)); // inside, but QP 5 is in ERROR now
+    tb.s_axis_sq_meta.write(txMeta(MRC_RDMA_WRITE_ONLY, 6, 1, 1, 0, 0x10000, 0xA00000, 0x40, 0)); // inside, QP 6
     for (int c = 0; c < 12; ++c) tb.tickOneCycle();
-    expect(n + ": forwarded events", tb.retransEvt.size(), 2);
+    expect(n + ": forwarded events", tb.tx_req_wqe_2_retransmitter.size(), 2);
     expect(n + ": lookups",       tb.lookups, 2); // first of QP 5, QP 6
     expect(n + ": lookup qpn",    tb.lookupQpn, 6);
-    expect(n + ": errors",        tb.errOut.size(), 1); // only the work request that caused it
-    expect(n + ": tx meta",       tb.txMetaOut.size(), 1);
-    expect(n + ": local read",    tb.memCmd.size(), 1);
-    expect(n + ": retransmitter", tb.retransInsert.size(), 1);
-    if (!tb.memCmd.empty()) expect(n + ": read qpn", tb.memCmd.read().qpn, 6);
-    expect(n + ": completions in error", tb.cplErr.size(), 2);
-    if (tb.cplErr.size() == 2) {
-        const retransRdInit a = tb.cplErr.read(), b = tb.cplErr.read();
+    expect(n + ": errors",        tb.tx_req_wqe_2_rx_req_fsm.size(), 1); // only the work request that caused it
+    expect(n + ": tx meta",       tb.tx_req_wqe_2_tx_sched.size(), 1);
+    expect(n + ": local read",    tb.tx_req_wqe_2_tx_req_mem_read.size(), 1);
+    expect(n + ": retransmitter", tb.tx_req_wqe_2_retrans_insert_merge.size(), 1);
+    if (!tb.tx_req_wqe_2_tx_req_mem_read.empty()) expect(n + ": read qpn", tb.tx_req_wqe_2_tx_req_mem_read.read().qpn, 6);
+    expect(n + ": completions in error", tb.tx_req_wqe_2_rx_req_out.size(), 2);
+    if (tb.tx_req_wqe_2_rx_req_out.size() == 2) {
+        const retransRdInit a = tb.tx_req_wqe_2_rx_req_out.read(), b = tb.tx_req_wqe_2_rx_req_out.read();
         expect(n + ": first cpl qpn",  a.qpn, 5);
         expect(n + ": first cpl lst",  a.lst, 0);
         expect(n + ": second cpl qpn", b.qpn, 5);
@@ -257,36 +257,36 @@ int runTxReqWqeTest()
     // LRH 11: a full setup takes the QP out of ERROR: the next work request is checked and sent again
     n = "WQE 11 setup clears ERROR";
     std::cout << "\n" << n << "\n" << std::endl;
-    tb.stateEvt.write(qpStateEvent(5, false));
-    tb.sq.write(txMeta(MRC_RDMA_WRITE_ONLY, 5, 1, 1, 0, 0x10000, 0xA00000, 0x40, 0));
+    tb.state_table_2_tx_req_wqe.write(qpStateEvent(5, false));
+    tb.s_axis_sq_meta.write(txMeta(MRC_RDMA_WRITE_ONLY, 5, 1, 1, 0, 0x10000, 0xA00000, 0x40, 0));
     for (int c = 0; c < 5; ++c) tb.tickOneCycle();
     expectForwarded(5, false);
     expect(n + ": lookups",       tb.lookups, 1);
-    expect(n + ": local read",    tb.memCmd.size(), 1);
-    expect(n + ": retransmitter", tb.retransInsert.size(), 1);
-    expect(n + ": completions in error", tb.cplErr.size(), 0);
+    expect(n + ": local read",    tb.tx_req_wqe_2_tx_req_mem_read.size(), 1);
+    expect(n + ": retransmitter", tb.tx_req_wqe_2_retrans_insert_merge.size(), 1);
+    expect(n + ": completions in error", tb.tx_req_wqe_2_rx_req_out.size(), 0);
     tb.drain();
 
     // LRH 12: an event that arrives while a Write waits for its region is applied after it: the Write (accepted before the QP
     // went to ERROR) is sent and inserted, and only then is the event forwarded, so that the retransmitter flushes it too
     n = "WQE 12 event during a check";
     std::cout << "\n" << n << "\n" << std::endl;
-    tb.sq.write(txMeta(MRC_RDMA_WRITE_ONLY, 6, 1, 1, 0, 0x10000, 0xA00000, 0x40, 0));
+    tb.s_axis_sq_meta.write(txMeta(MRC_RDMA_WRITE_ONLY, 6, 1, 1, 0, 0x10000, 0xA00000, 0x40, 0));
     tb.tickOneCycle(); // read, lookup
-    tb.stateEvt.write(qpStateEvent(6, true));
+    tb.state_table_2_tx_req_wqe.write(qpStateEvent(6, true));
     int insertCycle = -1, forwardCycle = -1;
     for (int c = 0; c < 5; ++c) {
         tb.tickOneCycle();
-        if (insertCycle  < 0 && !tb.retransInsert.empty()) insertCycle  = c;
-        if (forwardCycle < 0 && !tb.retransEvt.empty())    forwardCycle = c;
+        if (insertCycle  < 0 && !tb.tx_req_wqe_2_retrans_insert_merge.empty()) insertCycle  = c;
+        if (forwardCycle < 0 && !tb.tx_req_wqe_2_retransmitter.empty())    forwardCycle = c;
     }
-    expect(n + ": retransmitter", tb.retransInsert.size(), 1);
+    expect(n + ": retransmitter", tb.tx_req_wqe_2_retrans_insert_merge.size(), 1);
     expectForwarded(6, true);
     if (insertCycle < 0 || forwardCycle <= insertCycle) {
         std::cerr << "[FAIL " << n << "] event forwarded at cycle " << forwardCycle << ", insert at " << insertCycle << std::endl;
         ++failures;
     }
-    expect(n + ": completions in error", tb.cplErr.size(), 0);
+    expect(n + ": completions in error", tb.tx_req_wqe_2_rx_req_out.size(), 0);
     tb.drain();
 
     return failures;

@@ -44,12 +44,12 @@ namespace
 
     struct ImmTableTestBench
     {
-        hls::stream<rxImmReq> rxExh2immTable_req;
+        hls::stream<rxImmReq> rx_rsp_fsm_2_imm_table;
         hls::stream<immMeta>  m_axis_rx_imm_meta;
 
         void tickOneCycle()
         {
-            imm_table<IMM_TABLE_INSTID>(rxExh2immTable_req, m_axis_rx_imm_meta);
+            imm_table<IMM_TABLE_INSTID>(rx_rsp_fsm_2_imm_table, m_axis_rx_imm_meta);
         }
     };
 
@@ -64,7 +64,7 @@ namespace
             if (got != exp) fail(field + " " + got.to_string(16) + " != " + exp.to_string(16));
         };
 
-        tb.rxExh2immTable_req.write(rxImmReq(tc.qpn, tc.hasImmDt, tc.rqmsn, tc.immDt, tc.head, tc.immInc, tc.noData));
+        tb.rx_rsp_fsm_2_imm_table.write(rxImmReq(tc.qpn, tc.hasImmDt, tc.rqmsn, tc.immDt, tc.head, tc.immInc, tc.noData));
 
         // never more than one completion per cycle
         const int cycles = tc.cycles ? tc.cycles : tc.immInc + 1;
@@ -74,7 +74,7 @@ namespace
             if (tb.m_axis_rx_imm_meta.size() > before + 1) fail("more than one completion in cycle " + std::to_string(c));
         }
 
-        if (!tb.rxExh2immTable_req.empty()) fail("request not consumed");
+        if (!tb.rx_rsp_fsm_2_imm_table.empty()) fail("request not consumed");
         expect("completion count", tb.m_axis_rx_imm_meta.size(), tc.exp_imm.size());
 
         for (size_t k = 0; k < tc.exp_imm.size(); ++k) {

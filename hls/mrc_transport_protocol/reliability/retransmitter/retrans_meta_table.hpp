@@ -33,8 +33,8 @@ EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "retransmitter_types.hpp"
 
 template <int INSTID = 0>
-void retrans_meta_table(stream<retransMetaReq>&		meta_upd_req,
-						stream<retransMetaEntry>&		meta_rsp)
+void retrans_meta_table(stream<retransMetaReq>&		process_retransmissions_2_retrans_meta_table,
+						stream<retransMetaEntry>&		retrans_meta_table_2_process_retransmissions)
 {
 #pragma HLS PIPELINE II=1
 #pragma HLS INLINE off
@@ -49,9 +49,9 @@ void retrans_meta_table(stream<retransMetaReq>&		meta_upd_req,
 
 	retransMetaReq req;
 
-    if (!meta_upd_req.empty())
+    if (!process_retransmissions_2_retrans_meta_table.empty())
     {
-        meta_upd_req.read(req);
+        process_retransmissions_2_retrans_meta_table.read(req);
         if (req.write)
         {
             meta_table[req.idx] = req.entry;
@@ -63,7 +63,7 @@ void retrans_meta_table(stream<retransMetaReq>&		meta_upd_req,
         }
         else
         {
-            meta_rsp.write(meta_table[req.idx]);
+            retrans_meta_table_2_process_retransmissions.write(meta_table[req.idx]);
         }
     }
 }

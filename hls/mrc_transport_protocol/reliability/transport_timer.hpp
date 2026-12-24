@@ -81,10 +81,10 @@ struct rxTimerUpdate
 // cleared by a new ACK: when it runs out, rx_req_fsm moves the QP to ERROR
 template <int INSTID = 0>
 void transport_timer(
-    stream<rxTimerUpdate>&	rxClearTimer_req,
-	stream<ap_uint<24> >&	txSetTimer_req,
-	stream<retransmission>&	timer2retrans_req,
-	stream<ap_uint<16> >&	timer2rxReq_err   // QPs whose Local ACK Timeout retry limit is exceeded
+    stream<rxTimerUpdate>&	rx_req_fsm_2_transport_timer,
+	stream<ap_uint<24> >&	tx_hdr_ext_2_transport_timer,
+	stream<retransmission>&	transport_timer_2_retransmitter,
+	stream<ap_uint<16> >&	transport_timer_2_rx_req_fsm   // QPs whose Local ACK Timeout retry limit is exceeded
 ) {
 #pragma HLS PIPELINE II=1
 #pragma HLS INLINE off
@@ -111,9 +111,9 @@ void transport_timer(
 	ap_uint<1> operationSwitch = 0;
 
 
-	if (!rxClearTimer_req.empty())
+	if (!rx_req_fsm_2_transport_timer.empty())
 	{
-		rxClearTimer_req.read(tt_update);
+		rx_req_fsm_2_transport_timer.read(tt_update);
 		if (!tt_update.stop)
 		{
 			transportTimerTable[tt_update.qpn].time = TIME_1ms;
@@ -125,10 +125,10 @@ void transport_timer(
 		}
 		transportTimerTable[tt_update.qpn].retries = 0;
 	}
-	else if (!txSetTimer_req.empty())
+	else if (!tx_hdr_ext_2_transport_timer.empty())
     {
         // update transportTimerTable with new (timeout) time
-        txSetTimer_req.read(setQP);
+        tx_hdr_ext_2_transport_timer.read(setQP);
         if ((setQP - 3 < tt_currPosition) && (tt_currPosition <= setQP))
         {
             tt_currPosition += 5;
@@ -171,7 +171,7 @@ void transport_timer(
             {
                 entry.time--;
             }
-            else if (!timer2retrans_req.full() && !timer2rxReq_err.full())
+            else if (!transport_timer_2_retransmitter.full() && !transport_timer_2_rx_req_fsm.full())
             {
                 entry.time = 0;
                 entry.active = false;
@@ -179,12 +179,12 @@ void transport_timer(
                 if (entry.retries < RETRANS_RETRY_CNT)
                 {
                     entry.retries++;
-                    timer2retrans_req.write(retransmission(checkQP));
+                    transport_timer_2_retransmitter.write(retransmission(checkQP));
                 }
                 else
                 {
                     // retry limit exceeded: same as RC (Table 6-11), rx_req_fsm moves the QP to ERROR
-                    timer2rxReq_err.write(checkQP);
+                    transport_timer_2_rx_req_fsm.write(checkQP);
                 }
             }
         }

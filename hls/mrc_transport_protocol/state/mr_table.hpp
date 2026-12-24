@@ -28,13 +28,14 @@ struct ifMrReq
 		: qpn(qpn), op(op), base(base), value(value) {}
 };
 
-// one lookup per request packet from rx_rsp_parse_reth, configuration from qp_ctrl
+// one lookup per request: the requester is rx_rsp_parse_reth for KIND 0 (mr_table) and tx_req_wqe for KIND 1 (lmr_table).
+// Configuration from qp_ctrl
 // KIND 0: region remote Writes go to (key + bounds). KIND 1: local source buffer of the QP's Writes (bounds only, key unused)
 template <int INSTID = 0, int KIND = 0>
 void mr_table(
-	hls::stream<ap_uint<16> >& lookup_req,
-	hls::stream<mrEntry>&      lookup_rsp,
-	hls::stream<ifMrReq>&      qpCtrl_upd
+	hls::stream<ap_uint<16> >& requester_2_mr_table,
+	hls::stream<mrEntry>&      mr_table_2_requester,
+	hls::stream<ifMrReq>&      qp_ctrl_2_mr_table
 ) {
 #pragma HLS PIPELINE II=1
 #pragma HLS INLINE off
@@ -49,14 +50,14 @@ void mr_table(
 	ap_uint<16> qpn;
 	ifMrReq upd;
 
-	if (!lookup_req.empty())
+	if (!requester_2_mr_table.empty())
 	{
-		lookup_req.read(qpn);
-		lookup_rsp.write(qpn < MAX_QPS ? mr_table[qpn % MAX_QPS] : mrEntry());
+		requester_2_mr_table.read(qpn);
+		mr_table_2_requester.write(qpn < MAX_QPS ? mr_table[qpn % MAX_QPS] : mrEntry());
 	}
-	else if (!qpCtrl_upd.empty())
+	else if (!qp_ctrl_2_mr_table.empty())
 	{
-		qpCtrl_upd.read(upd);
+		qp_ctrl_2_mr_table.read(upd);
 		std::cout << std::hex << "[mr_table " << INSTID << "." << KIND << "]: qpn " << upd.qpn << " op " << upd.op
 		          << " base " << upd.base << " value " << upd.value << std::dec << std::endl;
 		if (upd.qpn >= MAX_QPS)

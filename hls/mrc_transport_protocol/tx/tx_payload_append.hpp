@@ -5,12 +5,12 @@
 // Puts the header of tx_hdr_ext and the payload together into one packet (still without the BTH)
 template <int WIDTH, int INSTID = 0>
 void tx_payload_append(
-	stream<txPacketInfo>&     packetInfoFifo,
-	stream<net_axis<WIDTH> >& tx_headerFifo,
-	stream<net_axis<WIDTH> >& tx_aethPayloadFifo,
-	stream<net_axis<WIDTH> >& tx_rethPayloadFifo,
-	stream<net_axis<WIDTH> >& tx_rawPayloadFifo,
-	stream<net_axis<WIDTH> >& tx_packetFifo
+	stream<txPacketInfo>&     tx_hdr_ext_2_tx_payload_append_info,
+	stream<net_axis<WIDTH> >& tx_hdr_ext_2_tx_payload_append_data,
+	stream<net_axis<WIDTH> >& tx_shift_aeth_2_tx_payload_append,
+	stream<net_axis<WIDTH> >& tx_shift_reth_2_tx_payload_append,
+	stream<net_axis<WIDTH> >& tx_payload_split_2_tx_payload_append,
+	stream<net_axis<WIDTH> >& tx_payload_append_2_tx_shift_bth
 ) {
 #pragma HLS inline off
 #pragma HLS pipeline II=1
@@ -27,10 +27,10 @@ void tx_payload_append(
 	switch (state)
 	{
 	case INFO:
-		if (!packetInfoFifo.empty())
+		if (!tx_hdr_ext_2_tx_payload_append_info.empty())
 		{
 			firstPayload = true;
-			packetInfoFifo.read(info);
+			tx_hdr_ext_2_tx_payload_append_info.read(info);
 
 			if (info.hasHeader)
 			{
@@ -45,20 +45,20 @@ void tx_payload_append(
 		}
 		break;
 	case HEADER:
-		if (!tx_headerFifo.empty())
+		if (!tx_hdr_ext_2_tx_payload_append_data.empty())
 		{
-			tx_headerFifo.read(prevWord);
+			tx_hdr_ext_2_tx_payload_append_data.read(prevWord);
 			if (!prevWord.last)
 			{
 				std::cout << "[tx_payload_append " << INSTID << "]: writing header" << std::endl;
-				tx_packetFifo.write(prevWord);
+				tx_payload_append_2_tx_shift_bth.write(prevWord);
 			}
 			else //last
 			{
 				if (!info.hasPayload)
 				{
 					state = INFO;
-					tx_packetFifo.write(prevWord);
+					tx_payload_append_2_tx_shift_bth.write(prevWord);
 					std::cout << "[tx_payload_append " << INSTID << "]: moving to state INFO" << std::endl;
 				}
 				else // hasPayload
@@ -73,7 +73,7 @@ void tx_payload_append(
 					{
 						if (WIDTH <= RETH_SIZE)
 						{
-							tx_packetFifo.write(prevWord);
+							tx_payload_append_2_tx_shift_bth.write(prevWord);
 						}
 						state = RETH_PAYLOAD;
 						std::cout << "[tx_payload_append " << INSTID << "]: moving to state RETH_PAYLOAD" << std::endl;
@@ -83,9 +83,9 @@ void tx_payload_append(
 		}
 		break;
 	case AETH_PAYLOAD:
-		if (!tx_aethPayloadFifo.empty())
+		if (!tx_shift_aeth_2_tx_payload_append.empty())
 		{
-			tx_aethPayloadFifo.read(currWord);
+			tx_shift_aeth_2_tx_payload_append.read(currWord);
 #ifdef DBG_FULL
 			std::cout << "[tx_payload_append" << INSTID << "]: PAYLOAD WORD" << std::endl;
 			print(std::cout, currWord);
@@ -102,7 +102,7 @@ void tx_payload_append(
 			print(std::cout, sendWord);
 			std::cout << std::endl;
 #endif
-			tx_packetFifo.write(sendWord);
+			tx_payload_append_2_tx_shift_bth.write(sendWord);
 			if (currWord.last)
 			{
 				state = INFO;
@@ -110,10 +110,10 @@ void tx_payload_append(
 		}
 		break;
 	case RETH_PAYLOAD:
-		if (!tx_rethPayloadFifo.empty())
+		if (!tx_shift_reth_2_tx_payload_append.empty())
 		{
 			std::cout << "[tx_payload_append " << INSTID << "]: reading rethPayloadFifo" << std::endl;
-			tx_rethPayloadFifo.read(currWord);
+			tx_shift_reth_2_tx_payload_append.read(currWord);
 #ifdef DBG_FULL
 			std::cout << "[tx_payload_append " << INSTID << "]: PAYLOAD WORD" << std::endl;
 			print(std::cout, currWord);
@@ -130,7 +130,7 @@ void tx_payload_append(
 			print(std::cout, sendWord);
 			std::cout << std::endl;
 #endif
-			tx_packetFifo.write(sendWord);
+			tx_payload_append_2_tx_shift_bth.write(sendWord);
 			if (currWord.last)
 			{
 				state = INFO;
@@ -139,10 +139,10 @@ void tx_payload_append(
 		}
 		break;
 	case RAW_PAYLOAD:
-		if (!tx_rawPayloadFifo.empty())
+		if (!tx_payload_split_2_tx_payload_append.empty())
 		{
-			tx_rawPayloadFifo.read(currWord);
-			tx_packetFifo.write(currWord);
+			tx_payload_split_2_tx_payload_append.read(currWord);
+			tx_payload_append_2_tx_shift_bth.write(currWord);
 			if (currWord.last)
 			{
 				state = INFO;

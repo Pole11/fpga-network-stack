@@ -31,10 +31,10 @@ struct reqErrEvent
 template <int INSTID = 0>
 void rx_req_out(
 #ifdef RETRANS_EN
-	stream<retransRdInit>& retrans2rx_init,
+	stream<retransRdInit>& retransmitter_2_rx_req_out,
 #endif
-	stream<retransRdInit>& wqeErrIn,       // from tx_req_wqe
-	stream<reqErrEvent>&   errIn,
+	stream<retransRdInit>& tx_req_wqe_2_rx_req_out,       // from tx_req_wqe
+	stream<reqErrEvent>&   rx_req_fsm_2_rx_req_out,
 	stream<ackMeta>&       m_axis_rx_ack_meta
 ) {
 #pragma HLS inline off
@@ -46,16 +46,16 @@ void rx_req_out(
 	retransRdInit init;
 
 #ifdef RETRANS_EN
-	if (!retrans2rx_init.empty())
+	if (!retransmitter_2_rx_req_out.empty())
 	{
-		retrans2rx_init.read(init);   // released by a transport ACK, or flushed in error (init.err)
+		retransmitter_2_rx_req_out.read(init);   // released by a transport ACK, or flushed in error (init.err)
 		have = true;
 	}
 	else
 #endif
-	if (!wqeErrIn.empty())
+	if (!tx_req_wqe_2_rx_req_out.empty())
 	{
-		wqeErrIn.read(init);          // not sent: completed in error by tx_req_wqe
+		tx_req_wqe_2_rx_req_out.read(init);          // not sent: completed in error by tx_req_wqe
 		isRead = init.rd;
 		have = true;
 	}
@@ -72,10 +72,10 @@ void rx_req_out(
 		done = true;
 	}
 
-	if (!done && !errIn.empty())
+	if (!done && !rx_req_fsm_2_rx_req_out.empty())
 	{
 		reqErrEvent err;
-		errIn.read(err);
+		rx_req_fsm_2_rx_req_out.read(err);
 		std::cout << std::hex << "[rx_req_out " << INSTID << "]: QP " << err.qpn << " in ERROR, type "
 		          << err.type << " code " << err.code << " psn " << err.psn << std::dec << std::endl;
 		// the reason is only logged: the work requests themselves complete in error through the retransmitter and tx_req_wqe

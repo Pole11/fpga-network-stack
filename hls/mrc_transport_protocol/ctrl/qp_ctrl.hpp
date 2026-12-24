@@ -10,12 +10,12 @@
 // Any other value is a full QP setup.
 template <int INSTID = 0>
 void qp_ctrl(
-	stream<qpContext>&       contextIn,
-	stream<stateTableEntry>& stateTable_rsp,
-	stream<ifStateReq>&      stateTable_req,
-	stream<ifMsnReq>&        msnTable_init,
-	stream<ifMrReq>&         mrTable_upd,
-	stream<ifMrReq>&         lmrTable_upd
+	stream<qpContext>&       s_axis_qp_interface,
+	stream<stateTableEntry>& state_table_2_qp_ctrl,
+	stream<ifStateReq>&      qp_ctrl_2_state_table,
+	stream<ifMsnReq>&        qp_ctrl_2_msn_table,
+	stream<ifMrReq>&         qp_ctrl_2_mr_table,
+	stream<ifMrReq>&         qp_ctrl_2_lmr_table
 ) {
 #pragma HLS inline off
 #pragma HLS pipeline II=1
@@ -28,42 +28,42 @@ void qp_ctrl(
 	switch(qp_fsmState)
 	{
 	case GET_STATE:
-		if (!contextIn.empty())
+		if (!s_axis_qp_interface.empty())
 		{
-			contextIn.read(context);
+			s_axis_qp_interface.read(context);
 			// QP numbers out of range are dropped: the requests carry only 16 bits, 0x010005 would become QP 5
 			if (context.qp_num < MAX_QPS)
 			{
-				stateTable_req.write(context.qp_num);
+				qp_ctrl_2_state_table.write(context.qp_num);
 				qp_fsmState = UPD_STATE;
 			}
 		}
 		break;
 	case UPD_STATE:
-		if (!stateTable_rsp.empty())
+		if (!state_table_2_qp_ctrl.empty())
 		{
-			stateTable_rsp.read(state);
+			state_table_2_qp_ctrl.read(state);
 
 			if (context.virtual_address == QP_CMD_SET_RKEY) {
-				msnTable_init.write(ifMsnReq(context.qp_num, context.r_key, false));
+				qp_ctrl_2_msn_table.write(ifMsnReq(context.qp_num, context.r_key, false));
 			} else if (context.virtual_address == QP_CMD_SET_REMOTE_PSN) {
-				stateTable_req.write(ifStateReq(context.qp_num, context.remote_psn, true));
+				qp_ctrl_2_state_table.write(ifStateReq(context.qp_num, context.remote_psn, true));
 			} else if (context.virtual_address == QP_CMD_MR_SET_KEY) {
-				mrTable_upd.write(ifMrReq(context.qp_num, MR_SET_KEY, 0, context.r_key));
+				qp_ctrl_2_mr_table.write(ifMrReq(context.qp_num, MR_SET_KEY, 0, context.r_key));
 			} else if (context.virtual_address == QP_CMD_MR_SET_REGION) {
 				// a region enables the RETH checks of the incoming WRITEs
-				mrTable_upd.write(ifMrReq(context.qp_num, MR_SET_REGION, (context.remote_psn, context.local_psn), context.r_key));
+				qp_ctrl_2_mr_table.write(ifMrReq(context.qp_num, MR_SET_REGION, (context.remote_psn, context.local_psn), context.r_key));
 			} else if (context.virtual_address == QP_CMD_LMR_SET_REGION) {
 				// a region enables the source buffer check of the new WRITEs
-				lmrTable_upd.write(ifMrReq(context.qp_num, MR_SET_REGION, (context.remote_psn, context.local_psn), context.r_key));
+				qp_ctrl_2_lmr_table.write(ifMrReq(context.qp_num, MR_SET_REGION, (context.remote_psn, context.local_psn), context.r_key));
 			} else if (context.virtual_address == QP_CMD_POST_RECV) {
-				stateTable_req.write(ifStateReq(context.qp_num, (ap_uint<16>)(state.resp_recvs_posted + context.r_key)));
+				qp_ctrl_2_state_table.write(ifStateReq(context.qp_num, (ap_uint<16>)(state.resp_recvs_posted + context.r_key)));
 			} else {
 				// full setup: state, PSNs and R_Key. The memory regions of the previous connection are cleared
-				stateTable_req.write(ifStateReq(context.qp_num, context.newState, context.remote_psn, context.local_psn));
-				msnTable_init.write(ifMsnReq(context.qp_num, context.r_key, true));
-				mrTable_upd.write(ifMrReq(context.qp_num, MR_CLEAR));
-				lmrTable_upd.write(ifMrReq(context.qp_num, MR_CLEAR));
+				qp_ctrl_2_state_table.write(ifStateReq(context.qp_num, context.newState, context.remote_psn, context.local_psn));
+				qp_ctrl_2_msn_table.write(ifMsnReq(context.qp_num, context.r_key, true));
+				qp_ctrl_2_mr_table.write(ifMrReq(context.qp_num, MR_CLEAR));
+				qp_ctrl_2_lmr_table.write(ifMrReq(context.qp_num, MR_CLEAR));
 			}
 			qp_fsmState = GET_STATE;
 		}

@@ -28,7 +28,20 @@ testbench/                   C simulation tests
 ```
 
 One process per file, and the file has the name of the process.
-In `mrc_transport_protocol.cpp` every internal stream is named `<producer>2<consumer>_<content>`.
+Every internal stream is named `<producer>_2_<consumer>` with the exact names of the two processes, for example
+`rx_rsp_check_2_state_table`. A `_<content>` suffix is added only when two streams join the same pair of processes
+(`rx_rsp_check_2_tx_sched_sack`, `rx_rsp_check_2_tx_sched_nack`). Each process names its stream ports like the stream
+connected to them, so a name is the same in `mrc_transport_protocol.cpp`, in the process and in its unit test.
+Ports to the outside keep their `s_axis_` / `m_axis_` names.
+Instances that have no process name of their own:
+
+| Name | What it is |
+|---|---|
+| `rx_shift_bth` | `rshiftWordByOffset` that removes the BTH |
+| `rx_shift_reth`, `rx_shift_reth_imm` | `rshiftWordByOffset` that remove the RETH, or the RETH and ImmDt |
+| `rx_ack_merge` | `stream_merger` of the ACKs from `rx_rsp_fsm` and `rx_rsp_check` |
+| `tx_shift_aeth`, `tx_shift_reth`, `tx_shift_bth` | `lshiftWordByOctet` that make room for the AETH, RETH and BTH |
+| `mr_table`, `lmr_table` | `mr_table<INSTID, 0>` (remote regions, for `rx_rsp_parse_reth`) and `mr_table<INSTID, 1>` (local buffers, for `tx_req_wqe`). The ports of `mr_table` itself are `requester_2_mr_table`, `mr_table_2_requester` and `qp_ctrl_2_mr_table` |
 
 ## Where to look
 
@@ -70,6 +83,44 @@ ACK, NACK, SACK (from rx_rsp_check, rx_rsp_fsm) and WRITE (from tx_req_wqe)
               -> tx_hdr_bth --------------------------------------------^
               -> conn_table -> tx_out_meta -> m_axis_tx_meta
 ```
+
+## Block diagrams
+
+The diagrams are drawn from the wiring in `mrc_transport_protocol.cpp`.
+
+How to read them:
+
+- Each white box is one process: its name in bold, under it what it does.
+- Each arrow is one stream, from the process that writes it to the process that reads it.
+  On top of the arrow is the name of the stream, under it (in red) the type it carries.
+- Thick arrows carry packet data (`net_axis`), thin arrows carry meta.
+- Colored arrow-shaped boxes are the ports of the engine: blue to the network (crc / udp),
+  green to the host (Coyote), brown to memory (DMA).
+- Dashed boxes are processes of another diagram, drawn only to show where a stream goes.
+- The `shift` boxes are the shifters of the top file: on RX they remove a header,
+  on TX they make room for one.
+- Registers and debug streams are not drawn, they are listed under [Registers and debug](#registers-and-debug).
+
+Overview: what goes between the parts of the engine and its ports. A dashed double arrow is a
+table lookup (request and response).
+
+![Overview](imgs/overview.png)
+
+RX: common entry, responder (WRITEs received) and requestor (ACK, SACK, NACK, PROBE received).
+
+![RX](imgs/rx.png)
+
+TX and reliability.
+
+![TX](imgs/tx.png)
+
+QP control and per QP tables.
+
+![QP control and tables](imgs/ctrl_tables.png)
+
+The pictures still show the stream names from before the `<producer>_2_<consumer>` renaming.
+The `.dot` file next to each picture is its source. After a change, render it again with
+`dot -Tpng diagrams/rx.dot -o diagrams/rx.png` (Graphviz).
 
 ## Interface streams
 
@@ -141,7 +192,7 @@ One completion per packet posted on `s_axis_sq_meta`, in posted order, once it i
 | `err` | 1: completed in error (failed, or flushed because the QP is in ERROR) |
 
 **`m_axis_rx_imm_meta`** (output, `immMeta`)
-One per received WRITE with immediate that is complete, in order (RQMSN) for each QP.
+One per received WRITE with immediate that is complete, in order (RQMSN) for each QP. It outputs data if `rx_imm_req` contains `imm_inc != 0`.
 
 | Field | Meaning |
 |---|---|
@@ -182,7 +233,7 @@ The data of each read command, in the same order, `last` on the last word of eac
 
 **`s_axis_qp_interface`** (input, `qpContext`)
 One QP command. `virtual_address` selects the command, the other fields are its arguments.
-QP numbers of `MAX_QPS` or more are dropped.
+QP numbers of `MAX_QPS` or more are dropped. It sets how the QP behaves.
 
 | `virtual_address` | Name (`mrc_interface.hpp`) | Effect |
 |---|---|---|
@@ -199,6 +250,8 @@ QP numbers of `MAX_QPS` or more are dropped.
 **`s_axis_qp_conn_interface`** (input, `ifConnReq`)
 Where the packets of a QP go: `qpn` (local QP), `remote_qpn` (written in BTH.dqp), `remote_ip_address`,
 `remote_udp_port` (UDP source port of the packets sent).
+
+Having `s_axis_qp_interface` and `s_axis_qp_conn_interface` separated was an original idea from the original Coyote' `ib_transport_protocol`.
 
 ### Registers and debug
 

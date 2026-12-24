@@ -13,10 +13,10 @@
 #include "mrc_transport_protocol/rx/rsp/rx_rsp_payload_merge.hpp"
 
 // it receives:
-// 1. rx_pkgShiftTypeFifo           one pkgShift per packet, its type selects the input to forward (qpn is not used)
-// 2. rx_rethSift2mergerFifo        packets after the RETH shift (SHIFT_RETH)
-// 3. rx_rethImmSift2mergerFifo     packets after the RETH + ImmDt shift (SHIFT_RETH_IMM)
-// 4. rx_NoSift2mergerFifo          packets that need no shift (SHIFT_NONE)
+// 1. rx_rsp_fsm_2_rx_rsp_payload_merge           one pkgShift per packet, its type selects the input to forward (qpn is not used)
+// 2. rx_shift_reth_2_rx_rsp_payload_merge        packets after the RETH shift (SHIFT_RETH)
+// 3. rx_shift_reth_imm_2_rx_rsp_payload_merge     packets after the RETH + ImmDt shift (SHIFT_RETH_IMM)
+// 4. rx_rsp_payload_split_2_rx_rsp_payload_merge          packets that need no shift (SHIFT_NONE)
 // it outputs:
 // 1. m_axis_mem_write_data         every word of the selected input, unchanged, until last. Then the next pkgShift
 // one call reads the pkgShift, then one word per call
@@ -31,8 +31,8 @@ namespace
         const char* name;
 
         // input: written before the calls of this row
-        int shift;              // pkgShiftType written to rx_pkgShiftTypeFifo, -1 for none (0/1/2 are SHIFT_RETH/SHIFT_NONE/SHIFT_RETH_IMM; 3 is the malformed value)
-        pkgShiftType fifo;      // the words go to the input this type selects (Which input gets this row’s words: SHIFT_RETH -> rx_rethSift2mergerFifo, SHIFT_RETH_IMM -> rx_rethImmSift2mergerFifo, SHIFT_NONE -> rx_NoSift2mergerFifo.)
+        int shift;              // pkgShiftType written to rx_rsp_fsm_2_rx_rsp_payload_merge, -1 for none (0/1/2 are SHIFT_RETH/SHIFT_NONE/SHIFT_RETH_IMM; 3 is the malformed value)
+        pkgShiftType fifo;      // the words go to the input this type selects (Which input gets this row’s words: SHIFT_RETH -> rx_shift_reth_2_rx_rsp_payload_merge, SHIFT_RETH_IMM -> rx_shift_reth_imm_2_rx_rsp_payload_merge, SHIFT_NONE -> rx_rsp_payload_split_2_rx_rsp_payload_merge.)
         uint16_t length;        // how many bytes written to fifo, 0 for no words
         uint8_t seed;           // byte i = seed + i so that every packet is different
         bool last;              // last on the final word
@@ -46,20 +46,20 @@ namespace
 
     struct MergeRxPkgsTestBench
     {
-        hls::stream<pkgShift>              rx_pkgShiftTypeFifo;
-        hls::stream<net_axis<DATA_WIDTH> > rx_rethSift2mergerFifo;
-        hls::stream<net_axis<DATA_WIDTH> > rx_rethImmSift2mergerFifo;
-        hls::stream<net_axis<DATA_WIDTH> > rx_NoSift2mergerFifo;
+        hls::stream<pkgShift>              rx_rsp_fsm_2_rx_rsp_payload_merge;
+        hls::stream<net_axis<DATA_WIDTH> > rx_shift_reth_2_rx_rsp_payload_merge;
+        hls::stream<net_axis<DATA_WIDTH> > rx_shift_reth_imm_2_rx_rsp_payload_merge;
+        hls::stream<net_axis<DATA_WIDTH> > rx_rsp_payload_split_2_rx_rsp_payload_merge;
 
         hls::stream<net_axis<DATA_WIDTH> > m_axis_mem_write_data;
 
         void tickOneCycle()
         {
             rx_rsp_payload_merge<DATA_WIDTH, MERGE_RX_PKGS_INSTID>(
-                rx_pkgShiftTypeFifo,
-                rx_rethSift2mergerFifo,
-                rx_rethImmSift2mergerFifo,
-                rx_NoSift2mergerFifo,
+                rx_rsp_fsm_2_rx_rsp_payload_merge,
+                rx_shift_reth_2_rx_rsp_payload_merge,
+                rx_shift_reth_imm_2_rx_rsp_payload_merge,
+                rx_rsp_payload_split_2_rx_rsp_payload_merge,
                 m_axis_mem_write_data
             );
         }
@@ -209,11 +209,11 @@ int runRxRspPayloadMergeTest()
         const MergeRxPkgsTestCase& tc = mergeRxPkgsTestCases[tcIndex];
         std::cout << "\n" << tc.name << "\n" << std::endl;
 
-        if (tc.shift >= 0) tb.rx_pkgShiftTypeFifo.write(pkgShift((pkgShiftType) tc.shift, tcIndex));
+        if (tc.shift >= 0) tb.rx_rsp_fsm_2_rx_rsp_payload_merge.write(pkgShift((pkgShiftType) tc.shift, tcIndex));
 
-        hls::stream<net_axis<DATA_WIDTH> >& input = tc.fifo == SHIFT_RETH     ? tb.rx_rethSift2mergerFifo :
-                                                    tc.fifo == SHIFT_RETH_IMM ? tb.rx_rethImmSift2mergerFifo :
-                                                                                tb.rx_NoSift2mergerFifo;
+        hls::stream<net_axis<DATA_WIDTH> >& input = tc.fifo == SHIFT_RETH     ? tb.rx_shift_reth_2_rx_rsp_payload_merge :
+                                                    tc.fifo == SHIFT_RETH_IMM ? tb.rx_shift_reth_imm_2_rx_rsp_payload_merge :
+                                                                                tb.rx_rsp_payload_split_2_rx_rsp_payload_merge;
         const std::vector<uint8_t> packet = buildWritePayload(tc.length, tc.seed);
         const size_t bytesPerWord = DATA_WIDTH / 8;
         for (size_t byteIndex = 0; byteIndex < packet.size(); byteIndex += bytesPerWord) {
@@ -236,7 +236,7 @@ int runRxRspPayloadMergeTest()
     }
 
     // every pkgShift and every word has been used by the end
-    if (!tb.rx_pkgShiftTypeFifo.empty() || !tb.rx_rethSift2mergerFifo.empty() || !tb.rx_rethImmSift2mergerFifo.empty() || !tb.rx_NoSift2mergerFifo.empty()) {
+    if (!tb.rx_rsp_fsm_2_rx_rsp_payload_merge.empty() || !tb.rx_shift_reth_2_rx_rsp_payload_merge.empty() || !tb.rx_shift_reth_imm_2_rx_rsp_payload_merge.empty() || !tb.rx_rsp_payload_split_2_rx_rsp_payload_merge.empty()) {
         std::cerr << "[FAIL MERGE] inputs not consumed at the end" << std::endl;
         ++failures;
     }

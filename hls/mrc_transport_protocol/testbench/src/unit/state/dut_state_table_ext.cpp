@@ -35,53 +35,53 @@ namespace
 
     struct StateTableExtTestBench
     {
-        hls::stream<rxStateReq>      rxIbh2stateTable_upd_req;
-        hls::stream<reqStateReq>     rxCtrl2stateTable_upd_req;
-        hls::stream<txStateReq>      txIbh2stateTable_upd_req;
-        hls::stream<ifStateReq>      qpi2stateTable_upd_req;
-        hls::stream<rxStateRsp>      stateTable2rxIbh_rsp;
-        hls::stream<reqStateRsp>     stateTable2rxCtrl_rsp;
-        hls::stream<stateTableEntry> stateTable2txIbh_rsp;
-        hls::stream<stateTableEntry> stateTable2qpi_rsp;
-        hls::stream<qpStateEvent>    stateTable2evt;
+        hls::stream<rxStateReq>      rx_rsp_check_2_state_table;
+        hls::stream<reqStateReq>     rx_req_fsm_2_state_table;
+        hls::stream<txStateReq>      tx_hdr_bth_2_state_table;
+        hls::stream<ifStateReq>      qp_ctrl_2_state_table;
+        hls::stream<rxStateRsp>      state_table_2_rx_rsp_check;
+        hls::stream<reqStateRsp>     state_table_2_rx_req_fsm;
+        hls::stream<stateTableEntry> state_table_2_tx_hdr_bth;
+        hls::stream<stateTableEntry> state_table_2_qp_ctrl;
+        hls::stream<qpStateEvent>    state_table_2_tx_req_wqe;
         hls::stream<qpStateEvent>    m_axis_qp_state;
 
         void tickOneCycle()
         {
-            state_table<STATE_TABLE_EXT_INSTID>(rxIbh2stateTable_upd_req, rxCtrl2stateTable_upd_req, txIbh2stateTable_upd_req,
-                                                qpi2stateTable_upd_req, stateTable2rxIbh_rsp, stateTable2rxCtrl_rsp,
-                                                stateTable2txIbh_rsp, stateTable2qpi_rsp, stateTable2evt, m_axis_qp_state);
+            state_table<STATE_TABLE_EXT_INSTID>(rx_rsp_check_2_state_table, rx_req_fsm_2_state_table, tx_hdr_bth_2_state_table,
+                                                qp_ctrl_2_state_table, state_table_2_rx_rsp_check, state_table_2_rx_req_fsm,
+                                                state_table_2_tx_hdr_bth, state_table_2_qp_ctrl, state_table_2_tx_req_wqe, m_axis_qp_state);
         }
 
         // requests, served by one call each (nothing else may be pending)
         void setup(uint32_t qpn, uint32_t rpsn, uint32_t lpsn)
         {
-            qpi2stateTable_upd_req.write(ifStateReq(qpn, READY_SEND, rpsn, lpsn));
+            qp_ctrl_2_state_table.write(ifStateReq(qpn, READY_SEND, rpsn, lpsn));
             tickOneCycle();
         }
         void selective(uint32_t qpn, uint32_t rpsn)
         {
-            qpi2stateTable_upd_req.write(ifStateReq(qpn, rpsn, true));
+            qp_ctrl_2_state_table.write(ifStateReq(qpn, rpsn, true));
             tickOneCycle();
         }
         void post(uint32_t qpn, uint16_t total)
         {
-            qpi2stateTable_upd_req.write(ifStateReq(ap_uint<16>(qpn), ap_uint<16>(total)));
+            qp_ctrl_2_state_table.write(ifStateReq(ap_uint<16>(qpn), ap_uint<16>(total)));
             tickOneCycle();
         }
         void rxWrite(uint32_t qpn, const stateTableEntry& v, bool error)
         {
-            rxIbh2stateTable_upd_req.write(rxWriteReq(qpn, v, error));
+            rx_rsp_check_2_state_table.write(rxWriteReq(qpn, v, error));
             tickOneCycle();
         }
         void ctrlWrite(uint32_t qpn, uint32_t unack, uint8_t retries, bool error)
         {
-            rxCtrl2stateTable_upd_req.write(reqStateReq(qpn, unack, retries, error));
+            rx_req_fsm_2_state_table.write(reqStateReq(qpn, unack, retries, error));
             tickOneCycle();
         }
         void txWrite(uint32_t qpn, uint32_t psn)
         {
-            txIbh2stateTable_upd_req.write(txStateReq(qpn, psn));
+            tx_hdr_bth_2_state_table.write(txStateReq(qpn, psn));
             tickOneCycle();
         }
 
@@ -109,31 +109,31 @@ namespace
         bool answered;
         stateTableEntry readTx(uint32_t qpn)
         {
-            txIbh2stateTable_upd_req.write(txStateReq(qpn));
+            tx_hdr_bth_2_state_table.write(txStateReq(qpn));
             tickOneCycle();
-            answered = !stateTable2txIbh_rsp.empty();
-            return answered ? stateTable2txIbh_rsp.read() : stateTableEntry();
+            answered = !state_table_2_tx_hdr_bth.empty();
+            return answered ? state_table_2_tx_hdr_bth.read() : stateTableEntry();
         }
         stateTableEntry readQpi(uint32_t qpn)
         {
-            qpi2stateTable_upd_req.write(ifStateReq(ap_uint<24>(qpn)));
+            qp_ctrl_2_state_table.write(ifStateReq(ap_uint<24>(qpn)));
             tickOneCycle();
-            answered = !stateTable2qpi_rsp.empty();
-            return answered ? stateTable2qpi_rsp.read() : stateTableEntry();
+            answered = !state_table_2_qp_ctrl.empty();
+            return answered ? state_table_2_qp_ctrl.read() : stateTableEntry();
         }
         bool rxValid(uint32_t qpn)
         {
-            rxIbh2stateTable_upd_req.write(rxStateReq(qpn, false));
+            rx_rsp_check_2_state_table.write(rxStateReq(qpn, false));
             tickOneCycle();
-            answered = !stateTable2rxIbh_rsp.empty();
-            return answered && stateTable2rxIbh_rsp.read().valid;
+            answered = !state_table_2_rx_rsp_check.empty();
+            return answered && state_table_2_rx_rsp_check.read().valid;
         }
         bool ctrlValid(uint32_t qpn)
         {
-            rxCtrl2stateTable_upd_req.write(reqStateReq(qpn));
+            rx_req_fsm_2_state_table.write(reqStateReq(qpn));
             tickOneCycle();
-            answered = !stateTable2rxCtrl_rsp.empty();
-            return answered && stateTable2rxCtrl_rsp.read().valid;
+            answered = !state_table_2_rx_req_fsm.empty();
+            return answered && state_table_2_rx_req_fsm.read().valid;
         }
     };
 
@@ -227,7 +227,7 @@ namespace
         tb.ctrlWrite(qpn, p.req_old_unack, p.req_retries, false);
         tb.txWrite(qpn, p.req_next_psn);
         tb.post(qpn, p.resp_recvs_posted);
-        while (!tb.stateTable2evt.empty()) tb.stateTable2evt.read();
+        while (!tb.state_table_2_tx_req_wqe.empty()) tb.state_table_2_tx_req_wqe.read();
         while (!tb.m_axis_qp_state.empty()) tb.m_axis_qp_state.read();
         return tb.readTx(qpn);
     }
@@ -235,8 +235,8 @@ namespace
     void expectEvents(const FailFn& fail, StateTableExtTestBench& tb, const std::vector<qpStateEvent>& exp, const std::string& when = "")
     {
         for (int t = 0; t < 2; ++t) {
-            hls::stream<qpStateEvent>& s = t == 0 ? tb.stateTable2evt : tb.m_axis_qp_state;
-            const std::string p = (t == 0 ? "stateTable2evt" : "m_axis_qp_state") + (when.empty() ? "" : " " + when);
+            hls::stream<qpStateEvent>& s = t == 0 ? tb.state_table_2_tx_req_wqe : tb.m_axis_qp_state;
+            const std::string p = (t == 0 ? "state_table_2_tx_req_wqe" : "m_axis_qp_state") + (when.empty() ? "" : " " + when);
             if (s.size() != exp.size()) fail(p + " events " + std::to_string(s.size()) + " != " + std::to_string(exp.size()));
             for (size_t i = 0; i < exp.size() && !s.empty(); ++i) {
                 const qpStateEvent ev = s.read();
@@ -251,21 +251,21 @@ namespace
     // queue sizes and answers after a call: which port was served
     void expectSizes(const FailFn& fail, StateTableExtTestBench& tb, const std::string& when, size_t rx, size_t ctrl, size_t tx, size_t qpi)
     {
-        if (tb.rxIbh2stateTable_upd_req.size() != rx || tb.rxCtrl2stateTable_upd_req.size() != ctrl ||
-            tb.txIbh2stateTable_upd_req.size() != tx || tb.qpi2stateTable_upd_req.size() != qpi)
-            fail(when + ": pending rx/ctrl/tx/qpi " + std::to_string(tb.rxIbh2stateTable_upd_req.size()) + "/" +
-                 std::to_string(tb.rxCtrl2stateTable_upd_req.size()) + "/" + std::to_string(tb.txIbh2stateTable_upd_req.size()) + "/" +
-                 std::to_string(tb.qpi2stateTable_upd_req.size()) + " != " + std::to_string(rx) + "/" + std::to_string(ctrl) + "/" +
+        if (tb.rx_rsp_check_2_state_table.size() != rx || tb.rx_req_fsm_2_state_table.size() != ctrl ||
+            tb.tx_hdr_bth_2_state_table.size() != tx || tb.qp_ctrl_2_state_table.size() != qpi)
+            fail(when + ": pending rx/ctrl/tx/qpi " + std::to_string(tb.rx_rsp_check_2_state_table.size()) + "/" +
+                 std::to_string(tb.rx_req_fsm_2_state_table.size()) + "/" + std::to_string(tb.tx_hdr_bth_2_state_table.size()) + "/" +
+                 std::to_string(tb.qp_ctrl_2_state_table.size()) + " != " + std::to_string(rx) + "/" + std::to_string(ctrl) + "/" +
                  std::to_string(tx) + "/" + std::to_string(qpi));
     }
 
     void expectAnswers(const FailFn& fail, StateTableExtTestBench& tb, const std::string& when, size_t rx, size_t ctrl, size_t tx, size_t qpi)
     {
-        if (tb.stateTable2rxIbh_rsp.size() != rx || tb.stateTable2rxCtrl_rsp.size() != ctrl ||
-            tb.stateTable2txIbh_rsp.size() != tx || tb.stateTable2qpi_rsp.size() != qpi)
-            fail(when + ": answers rx/ctrl/tx/qpi " + std::to_string(tb.stateTable2rxIbh_rsp.size()) + "/" +
-                 std::to_string(tb.stateTable2rxCtrl_rsp.size()) + "/" + std::to_string(tb.stateTable2txIbh_rsp.size()) + "/" +
-                 std::to_string(tb.stateTable2qpi_rsp.size()) + " != " + std::to_string(rx) + "/" + std::to_string(ctrl) + "/" +
+        if (tb.state_table_2_rx_rsp_check.size() != rx || tb.state_table_2_rx_req_fsm.size() != ctrl ||
+            tb.state_table_2_tx_hdr_bth.size() != tx || tb.state_table_2_qp_ctrl.size() != qpi)
+            fail(when + ": answers rx/ctrl/tx/qpi " + std::to_string(tb.state_table_2_rx_rsp_check.size()) + "/" +
+                 std::to_string(tb.state_table_2_rx_req_fsm.size()) + "/" + std::to_string(tb.state_table_2_tx_hdr_bth.size()) + "/" +
+                 std::to_string(tb.state_table_2_qp_ctrl.size()) + " != " + std::to_string(rx) + "/" + std::to_string(ctrl) + "/" +
                  std::to_string(tx) + "/" + std::to_string(qpi));
     }
 
@@ -280,35 +280,35 @@ namespace
 
         stateTableEntry n10 = e10;
         n10.resp_epsn = 0xABCDEF;
-        tb.rxIbh2stateTable_upd_req.write(rxStateReq(10, false));                            // old epsn
-        tb.rxIbh2stateTable_upd_req.write(StateTableExtTestBench::rxWriteReq(10, n10, false));
-        tb.rxIbh2stateTable_upd_req.write(rxStateReq(10, false));                            // new epsn
-        tb.rxCtrl2stateTable_upd_req.write(reqStateReq(11, 0x111111, 1, false));
-        tb.rxCtrl2stateTable_upd_req.write(reqStateReq(11));                                 // new unack
-        tb.txIbh2stateTable_upd_req.write(txStateReq(11, 0x222222));
-        tb.txIbh2stateTable_upd_req.write(txStateReq(11));                                   // sees ctrl and tx writes
-        tb.qpi2stateTable_upd_req.write(ifStateReq(ap_uint<16>(12), ap_uint<16>(0x4321)));   // post
-        tb.qpi2stateTable_upd_req.write(ifStateReq(ap_uint<24>(10)));                        // sees everything
+        tb.rx_rsp_check_2_state_table.write(rxStateReq(10, false));                            // old epsn
+        tb.rx_rsp_check_2_state_table.write(StateTableExtTestBench::rxWriteReq(10, n10, false));
+        tb.rx_rsp_check_2_state_table.write(rxStateReq(10, false));                            // new epsn
+        tb.rx_req_fsm_2_state_table.write(reqStateReq(11, 0x111111, 1, false));
+        tb.rx_req_fsm_2_state_table.write(reqStateReq(11));                                 // new unack
+        tb.tx_hdr_bth_2_state_table.write(txStateReq(11, 0x222222));
+        tb.tx_hdr_bth_2_state_table.write(txStateReq(11));                                   // sees ctrl and tx writes
+        tb.qp_ctrl_2_state_table.write(ifStateReq(ap_uint<16>(12), ap_uint<16>(0x4321)));   // post
+        tb.qp_ctrl_2_state_table.write(ifStateReq(ap_uint<24>(10)));                        // sees everything
 
         tb.tickOneCycle();
         expectSizes(fail, tb, "call 1", 2, 2, 2, 2);
         expectAnswers(fail, tb, "call 1", 1, 0, 0, 0);
-        if (!tb.stateTable2rxIbh_rsp.empty() && tb.stateTable2rxIbh_rsp.read().epsn != e10.resp_epsn) fail("call 1: RX read not the old epsn");
+        if (!tb.state_table_2_rx_rsp_check.empty() && tb.state_table_2_rx_rsp_check.read().epsn != e10.resp_epsn) fail("call 1: RX read not the old epsn");
         tb.tickOneCycle();
         expectSizes(fail, tb, "call 2", 1, 2, 2, 2);
         expectAnswers(fail, tb, "call 2", 0, 0, 0, 0);
         tb.tickOneCycle();
         expectSizes(fail, tb, "call 3", 0, 2, 2, 2);
         expectAnswers(fail, tb, "call 3", 1, 0, 0, 0);
-        if (!tb.stateTable2rxIbh_rsp.empty() && tb.stateTable2rxIbh_rsp.read().epsn != 0xABCDEF) fail("call 3: RX read not the new epsn");
+        if (!tb.state_table_2_rx_rsp_check.empty() && tb.state_table_2_rx_rsp_check.read().epsn != 0xABCDEF) fail("call 3: RX read not the new epsn");
         tb.tickOneCycle();
         expectSizes(fail, tb, "call 4", 0, 1, 2, 2);
         expectAnswers(fail, tb, "call 4", 0, 0, 0, 0);
         tb.tickOneCycle();
         expectSizes(fail, tb, "call 5", 0, 0, 2, 2);
         expectAnswers(fail, tb, "call 5", 0, 1, 0, 0);
-        if (!tb.stateTable2rxCtrl_rsp.empty()) {
-            const reqStateRsp r = tb.stateTable2rxCtrl_rsp.read();
+        if (!tb.state_table_2_rx_req_fsm.empty()) {
+            const reqStateRsp r = tb.state_table_2_rx_req_fsm.read();
             if (r.unack_psn != 0x111111 || r.retries != 1) fail("call 5: CTRL read does not see the CTRL write");
             if (r.max_psn_sent != (ap_uint<24>) (e11.req_next_psn - 1)) fail("call 5: CTRL read sees the TX write served after it");
         }
@@ -318,12 +318,12 @@ namespace
         tb.tickOneCycle();
         expectSizes(fail, tb, "call 7", 0, 0, 0, 2);
         expectAnswers(fail, tb, "call 7", 0, 0, 1, 0);
-        if (!tb.stateTable2txIbh_rsp.empty()) {
+        if (!tb.state_table_2_tx_hdr_bth.empty()) {
             stateTableEntry exp = e11;
             exp.req_old_unack = 0x111111;
             exp.req_retries = 1;
             exp.req_next_psn = 0x222222;
-            expectEntry(fail, "call 7 TX read QP11", tb.stateTable2txIbh_rsp.read(), exp);
+            expectEntry(fail, "call 7 TX read QP11", tb.state_table_2_tx_hdr_bth.read(), exp);
         }
         tb.tickOneCycle();
         expectSizes(fail, tb, "call 8", 0, 0, 0, 1);
@@ -331,7 +331,7 @@ namespace
         tb.tickOneCycle();
         expectSizes(fail, tb, "call 9", 0, 0, 0, 0);
         expectAnswers(fail, tb, "call 9", 0, 0, 0, 1);
-        if (!tb.stateTable2qpi_rsp.empty()) expectEntry(fail, "call 9 QPI read QP10", tb.stateTable2qpi_rsp.read(), n10);
+        if (!tb.state_table_2_qp_ctrl.empty()) expectEntry(fail, "call 9 QPI read QP10", tb.state_table_2_qp_ctrl.read(), n10);
         tb.tickOneCycle();
         expectAnswers(fail, tb, "call 10 (idle)", 0, 0, 0, 0);
         expectEvents(fail, tb, {});
@@ -342,18 +342,18 @@ namespace
     // When RX stops they are served in priority order, nothing was lost
     void caseRxStarvesOthers(StateTableExtTestBench& tb, const FailFn& fail)
     {
-        tb.rxCtrl2stateTable_upd_req.write(reqStateReq(11));
-        tb.txIbh2stateTable_upd_req.write(txStateReq(11));
-        tb.qpi2stateTable_upd_req.write(ifStateReq(ap_uint<24>(11)));
+        tb.rx_req_fsm_2_state_table.write(reqStateReq(11));
+        tb.tx_hdr_bth_2_state_table.write(txStateReq(11));
+        tb.qp_ctrl_2_state_table.write(ifStateReq(ap_uint<24>(11)));
         for (int i = 0; i < 64; ++i) {
-            tb.rxIbh2stateTable_upd_req.write(rxStateReq(10, false));
+            tb.rx_rsp_check_2_state_table.write(rxStateReq(10, false));
             tb.tickOneCycle();
-            if (tb.stateTable2rxIbh_rsp.size() != 1 || !tb.stateTable2rxCtrl_rsp.empty() || !tb.stateTable2txIbh_rsp.empty() ||
-                !tb.stateTable2qpi_rsp.empty()) {
+            if (tb.state_table_2_rx_rsp_check.size() != 1 || !tb.state_table_2_rx_req_fsm.empty() || !tb.state_table_2_tx_hdr_bth.empty() ||
+                !tb.state_table_2_qp_ctrl.empty()) {
                 fail("call " + std::to_string(i) + ": not the RX request served");
                 break;
             }
-            tb.stateTable2rxIbh_rsp.read();
+            tb.state_table_2_rx_rsp_check.read();
         }
         expectSizes(fail, tb, "after 64 RX calls", 0, 1, 1, 1);
         tb.tickOneCycle();
@@ -363,35 +363,35 @@ namespace
         tb.tickOneCycle();
         expectAnswers(fail, tb, "RX stopped, call 3", 0, 1, 1, 1);
         expectEvents(fail, tb, {});
-        while (!tb.stateTable2rxCtrl_rsp.empty()) tb.stateTable2rxCtrl_rsp.read();
-        while (!tb.stateTable2txIbh_rsp.empty()) tb.stateTable2txIbh_rsp.read();
-        while (!tb.stateTable2qpi_rsp.empty()) tb.stateTable2qpi_rsp.read();
+        while (!tb.state_table_2_rx_req_fsm.empty()) tb.state_table_2_rx_req_fsm.read();
+        while (!tb.state_table_2_tx_hdr_bth.empty()) tb.state_table_2_tx_hdr_bth.read();
+        while (!tb.state_table_2_qp_ctrl.empty()) tb.state_table_2_qp_ctrl.read();
     }
 
     // the same QP from several ports in one batch: each request sees exactly the requests served before it
     void caseSameQpAcrossPorts(StateTableExtTestBench& tb, const FailFn& fail)
     {
         // QP 14 never set up: RX and CTRL reads served before the setup are invalid, after it valid
-        tb.qpi2stateTable_upd_req.write(ifStateReq(14, READY_SEND, 0x000500, 0x000600));
-        tb.rxIbh2stateTable_upd_req.write(rxStateReq(14, false));
-        tb.rxCtrl2stateTable_upd_req.write(reqStateReq(14));
+        tb.qp_ctrl_2_state_table.write(ifStateReq(14, READY_SEND, 0x000500, 0x000600));
+        tb.rx_rsp_check_2_state_table.write(rxStateReq(14, false));
+        tb.rx_req_fsm_2_state_table.write(reqStateReq(14));
         tb.tickOneCycle();
         expectAnswers(fail, tb, "setup batch call 1", 1, 0, 0, 0);
-        if (!tb.stateTable2rxIbh_rsp.empty() && tb.stateTable2rxIbh_rsp.read().valid) fail("RX read before the setup is valid");
+        if (!tb.state_table_2_rx_rsp_check.empty() && tb.state_table_2_rx_rsp_check.read().valid) fail("RX read before the setup is valid");
         expectEvents(fail, tb, {}, "call 1");
         tb.tickOneCycle();
         expectAnswers(fail, tb, "setup batch call 2", 0, 1, 0, 0);
-        if (!tb.stateTable2rxCtrl_rsp.empty() && tb.stateTable2rxCtrl_rsp.read().valid) fail("CTRL read before the setup is valid");
+        if (!tb.state_table_2_rx_req_fsm.empty() && tb.state_table_2_rx_req_fsm.read().valid) fail("CTRL read before the setup is valid");
         expectEvents(fail, tb, {}, "call 2");
         tb.tickOneCycle();
         expectEvents(fail, tb, {qpStateEvent(14, false)}, "call 3 (setup)");
         if (!tb.rxValid(14) || !tb.ctrlValid(14)) fail("QP 14 not valid after the setup");
 
         // CTRL error and RX read pending together: RX (served first) still valid, the event comes in the call of the CTRL write
-        tb.rxCtrl2stateTable_upd_req.write(reqStateReq(14, 0x000500, 7, true));
-        tb.rxIbh2stateTable_upd_req.write(rxStateReq(14, false));
+        tb.rx_req_fsm_2_state_table.write(reqStateReq(14, 0x000500, 7, true));
+        tb.rx_rsp_check_2_state_table.write(rxStateReq(14, false));
         tb.tickOneCycle();
-        if (tb.stateTable2rxIbh_rsp.empty() || !tb.stateTable2rxIbh_rsp.read().valid) fail("RX read served before the CTRL error is not valid");
+        if (tb.state_table_2_rx_rsp_check.empty() || !tb.state_table_2_rx_rsp_check.read().valid) fail("RX read served before the CTRL error is not valid");
         expectEvents(fail, tb, {}, "RX read call");
         tb.tickOneCycle();
         expectEvents(fail, tb, {qpStateEvent(14, true)}, "CTRL error call");
@@ -400,15 +400,15 @@ namespace
         // TX write and QPI read pending together: the QPI read sees it. QPI setup and TX read pending together: TX reads the old entry
         tb.setup(14, 0x000500, 0x000600);
         expectEvents(fail, tb, {qpStateEvent(14, false)}, "setup again");
-        tb.txIbh2stateTable_upd_req.write(txStateReq(14, 0x000ABC));
-        tb.qpi2stateTable_upd_req.write(ifStateReq(ap_uint<24>(14)));
+        tb.tx_hdr_bth_2_state_table.write(txStateReq(14, 0x000ABC));
+        tb.qp_ctrl_2_state_table.write(ifStateReq(ap_uint<24>(14)));
         tb.tickOneCycle();
         tb.tickOneCycle();
-        if (tb.stateTable2qpi_rsp.empty() || tb.stateTable2qpi_rsp.read().req_next_psn != 0x000ABC) fail("QPI read does not see the TX write before it");
-        tb.qpi2stateTable_upd_req.write(ifStateReq(14, READY_SEND, 0x000DDD, 0x000EEE));
-        tb.txIbh2stateTable_upd_req.write(txStateReq(14));
+        if (tb.state_table_2_qp_ctrl.empty() || tb.state_table_2_qp_ctrl.read().req_next_psn != 0x000ABC) fail("QPI read does not see the TX write before it");
+        tb.qp_ctrl_2_state_table.write(ifStateReq(14, READY_SEND, 0x000DDD, 0x000EEE));
+        tb.tx_hdr_bth_2_state_table.write(txStateReq(14));
         tb.tickOneCycle();
-        if (tb.stateTable2txIbh_rsp.empty() || tb.stateTable2txIbh_rsp.read().req_next_psn != 0x000ABC) fail("TX read sees the setup served after it");
+        if (tb.state_table_2_tx_hdr_bth.empty() || tb.state_table_2_tx_hdr_bth.read().req_next_psn != 0x000ABC) fail("TX read sees the setup served after it");
         tb.tickOneCycle();
         expectEvents(fail, tb, {qpStateEvent(14, false)}, "setup after TX read");
         if (tb.readTx(14).req_next_psn != 0x000DDD) fail("setup after the TX read lost");
@@ -522,8 +522,8 @@ namespace
     {
         const uint32_t qpn = 23;
         const stateTableEntry base = dirty(tb, qpn, 0x030000);
-        tb.rxIbh2stateTable_upd_req.write(StateTableExtTestBench::rxWriteReq(qpn, base, true));
-        tb.rxCtrl2stateTable_upd_req.write(reqStateReq(qpn, 0, 0, true));
+        tb.rx_rsp_check_2_state_table.write(StateTableExtTestBench::rxWriteReq(qpn, base, true));
+        tb.rx_req_fsm_2_state_table.write(reqStateReq(qpn, 0, 0, true));
         tb.tickOneCycle();
         expectEvents(fail, tb, {qpStateEvent(qpn, true)}, "call 1");
         tb.tickOneCycle();
@@ -536,10 +536,10 @@ namespace
         for (uint32_t q = 24; q < 28; ++q) dirty(tb, q, 0x040000 + 0x100 * q);
         const stateTableEntry e27 = tb.readTx(27);
         const stateTableEntry e24 = tb.readTx(24);
-        tb.rxIbh2stateTable_upd_req.write(StateTableExtTestBench::rxWriteReq(24, e24, true));
-        tb.rxCtrl2stateTable_upd_req.write(reqStateReq(25, 0, 0, true));
-        tb.rxCtrl2stateTable_upd_req.write(reqStateReq(26, 0, 0, true));
-        tb.qpi2stateTable_upd_req.write(ifStateReq(26, READY_SEND, 0x000300, 0x000400));
+        tb.rx_rsp_check_2_state_table.write(StateTableExtTestBench::rxWriteReq(24, e24, true));
+        tb.rx_req_fsm_2_state_table.write(reqStateReq(25, 0, 0, true));
+        tb.rx_req_fsm_2_state_table.write(reqStateReq(26, 0, 0, true));
+        tb.qp_ctrl_2_state_table.write(ifStateReq(26, READY_SEND, 0x000300, 0x000400));
         for (int i = 0; i < 4; ++i) tb.tickOneCycle();
         expectEvents(fail, tb, {qpStateEvent(24, true), qpStateEvent(25, true), qpStateEvent(26, true), qpStateEvent(26, false)});
         if (tb.rxValid(24) || tb.rxValid(25)) fail("QP 24 / 25 valid after the error");
@@ -658,20 +658,20 @@ int runStateTableExtTest()
 
         // nothing left: every request served, no stray answer or event
         tb.tickOneCycle();
-        if (!tb.rxIbh2stateTable_upd_req.empty() || !tb.rxCtrl2stateTable_upd_req.empty() ||
-            !tb.txIbh2stateTable_upd_req.empty() || !tb.qpi2stateTable_upd_req.empty()) fail("requests left");
-        if (!tb.stateTable2rxIbh_rsp.empty() || !tb.stateTable2rxCtrl_rsp.empty() ||
-            !tb.stateTable2txIbh_rsp.empty() || !tb.stateTable2qpi_rsp.empty()) fail("stray answers");
-        if (!tb.stateTable2evt.empty() || !tb.m_axis_qp_state.empty()) fail("stray events");
-        while (!tb.rxIbh2stateTable_upd_req.empty()) tb.rxIbh2stateTable_upd_req.read();
-        while (!tb.rxCtrl2stateTable_upd_req.empty()) tb.rxCtrl2stateTable_upd_req.read();
-        while (!tb.txIbh2stateTable_upd_req.empty()) tb.txIbh2stateTable_upd_req.read();
-        while (!tb.qpi2stateTable_upd_req.empty()) tb.qpi2stateTable_upd_req.read();
-        while (!tb.stateTable2rxIbh_rsp.empty()) tb.stateTable2rxIbh_rsp.read();
-        while (!tb.stateTable2rxCtrl_rsp.empty()) tb.stateTable2rxCtrl_rsp.read();
-        while (!tb.stateTable2txIbh_rsp.empty()) tb.stateTable2txIbh_rsp.read();
-        while (!tb.stateTable2qpi_rsp.empty()) tb.stateTable2qpi_rsp.read();
-        while (!tb.stateTable2evt.empty()) tb.stateTable2evt.read();
+        if (!tb.rx_rsp_check_2_state_table.empty() || !tb.rx_req_fsm_2_state_table.empty() ||
+            !tb.tx_hdr_bth_2_state_table.empty() || !tb.qp_ctrl_2_state_table.empty()) fail("requests left");
+        if (!tb.state_table_2_rx_rsp_check.empty() || !tb.state_table_2_rx_req_fsm.empty() ||
+            !tb.state_table_2_tx_hdr_bth.empty() || !tb.state_table_2_qp_ctrl.empty()) fail("stray answers");
+        if (!tb.state_table_2_tx_req_wqe.empty() || !tb.m_axis_qp_state.empty()) fail("stray events");
+        while (!tb.rx_rsp_check_2_state_table.empty()) tb.rx_rsp_check_2_state_table.read();
+        while (!tb.rx_req_fsm_2_state_table.empty()) tb.rx_req_fsm_2_state_table.read();
+        while (!tb.tx_hdr_bth_2_state_table.empty()) tb.tx_hdr_bth_2_state_table.read();
+        while (!tb.qp_ctrl_2_state_table.empty()) tb.qp_ctrl_2_state_table.read();
+        while (!tb.state_table_2_rx_rsp_check.empty()) tb.state_table_2_rx_rsp_check.read();
+        while (!tb.state_table_2_rx_req_fsm.empty()) tb.state_table_2_rx_req_fsm.read();
+        while (!tb.state_table_2_tx_hdr_bth.empty()) tb.state_table_2_tx_hdr_bth.read();
+        while (!tb.state_table_2_qp_ctrl.empty()) tb.state_table_2_qp_ctrl.read();
+        while (!tb.state_table_2_tx_req_wqe.empty()) tb.state_table_2_tx_req_wqe.read();
         while (!tb.m_axis_qp_state.empty()) tb.m_axis_qp_state.read();
         failures += !ok;
     }

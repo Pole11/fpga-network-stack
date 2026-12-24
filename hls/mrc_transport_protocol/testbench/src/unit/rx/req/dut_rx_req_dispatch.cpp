@@ -10,14 +10,14 @@
 #include "mrc_transport_protocol/rx/req/rx_req_dispatch.hpp"
 
 // it receives:
-// 1. metaIn     one parsed control packet (rx_req_parse): BTH fields, UDP/IP source, lengthOk, raw extension header
+// 1. rx_req_parse_2_rx_req_dispatch     one parsed control packet (rx_req_parse): BTH fields, UDP/IP source, lengthOk, raw extension header
 // it outputs
-// 1. reqOut     ACK (0xD1), SACK (0xDC), NACK (0xDD): the meta itself, unchanged, for rx_req_fsm (requestor side)
-// 2. probeOut   PROBE request (0xDE, 6.5.1): probeEvent(dest_qp, PETH.probe_id, entropy = UDP source port,
+// 1. rx_req_dispatch_2_rx_req_fsm     ACK (0xD1), SACK (0xDC), NACK (0xDD): the meta itself, unchanged, for rx_req_fsm (requestor side)
+// 2. rx_req_dispatch_2_rx_rsp_check   PROBE request (0xDE, 6.5.1): probeEvent(dest_qp, PETH.probe_id, entropy = UDP source port,
 //               PETH.tx_timestamp when ftype says it carries one, 0 otherwise) for rx_rsp_check (responder side)
 // EP_REQ / EP_RSP are only logged today (TODO in the DUT), any other opcode is not a control packet: no output.
 // lengthOk = false (UDP length too small for the header of the opcode): dropped, no output whatever the opcode.
-// One metaIn per call, never more, never less when metaIn is not empty (II=1, it must never backpressure RX).
+// One rx_req_parse_2_rx_req_dispatch per call, never more, never less when rx_req_parse_2_rx_req_dispatch is not empty (II=1, it must never backpressure RX).
 
 namespace
 {
@@ -27,20 +27,20 @@ namespace
 
     struct CtrlFsmTestBench
     {
-        hls::stream<mrcCtrlMeta<DATA_WIDTH> > metaIn;
-        hls::stream<mrcCtrlMeta<DATA_WIDTH> > reqOut;
-        hls::stream<probeEvent>               probeOut;
+        hls::stream<mrcCtrlMeta<DATA_WIDTH> > rx_req_parse_2_rx_req_dispatch;
+        hls::stream<mrcCtrlMeta<DATA_WIDTH> > rx_req_dispatch_2_rx_req_fsm;
+        hls::stream<probeEvent>               rx_req_dispatch_2_rx_rsp_check;
 
         void tickOneCycle()
         {
-            rx_req_dispatch<DATA_WIDTH, RX_CTRL_FSM_INSTID>(metaIn, reqOut, probeOut);
+            rx_req_dispatch<DATA_WIDTH, RX_CTRL_FSM_INSTID>(rx_req_parse_2_rx_req_dispatch, rx_req_dispatch_2_rx_req_fsm, rx_req_dispatch_2_rx_rsp_check);
         }
 
         void drain()
         {
-            while (!metaIn.empty())   metaIn.read();
-            while (!reqOut.empty())   reqOut.read();
-            while (!probeOut.empty()) probeOut.read();
+            while (!rx_req_parse_2_rx_req_dispatch.empty())   rx_req_parse_2_rx_req_dispatch.read();
+            while (!rx_req_dispatch_2_rx_req_fsm.empty())   rx_req_dispatch_2_rx_req_fsm.read();
+            while (!rx_req_dispatch_2_rx_rsp_check.empty()) rx_req_dispatch_2_rx_rsp_check.read();
         }
     };
 
@@ -129,20 +129,20 @@ namespace
         mrcCtrlMeta<DATA_WIDTH> m = buildMeta(MRC_PROBE_REQ, tc.qpn, 0x123456, true, tc.probeId);
         m.srcPort = tc.srcPort;
         setPeth(m, tc.probeId, tc.ts, tc.byte15);
-        tb.metaIn.write(m);
+        tb.rx_req_parse_2_rx_req_dispatch.write(m);
         tb.tickOneCycle();
 
-        if (!tb.metaIn.empty()) fail("meta not consumed");
-        if (tb.probeOut.size() != 1) fail("probe events " + std::to_string(tb.probeOut.size()) + " != 1");
-        if (!tb.probeOut.empty()) {
-            probeEvent e = tb.probeOut.read();
+        if (!tb.rx_req_parse_2_rx_req_dispatch.empty()) fail("meta not consumed");
+        if (tb.rx_req_dispatch_2_rx_rsp_check.size() != 1) fail("probe events " + std::to_string(tb.rx_req_dispatch_2_rx_rsp_check.size()) + " != 1");
+        if (!tb.rx_req_dispatch_2_rx_rsp_check.empty()) {
+            probeEvent e = tb.rx_req_dispatch_2_rx_rsp_check.read();
             if (e.qpn != tc.qpn)            fail("qpn " + hex(e.qpn) + " != " + hex(tc.qpn));
             if (e.probeId != tc.probeId)    fail("probe_id " + hex(e.probeId) + " != " + hex(tc.probeId));
             // 7.5.2.1: entropy = UDP source port (flow label in [31:16] is a TODO, so [31:16] = 0 today)
             if (e.entropy != tc.srcPort)    fail("entropy " + hex(e.entropy) + " != srcPort " + hex(tc.srcPort));
             if (e.txTimestamp != tc.exp_ts) fail("tx_timestamp " + hex(e.txTimestamp) + " != " + hex(tc.exp_ts));
         }
-        if (!tb.reqOut.empty()) fail("probe also sent to reqOut");
+        if (!tb.rx_req_dispatch_2_rx_req_fsm.empty()) fail("probe also sent to rx_req_dispatch_2_rx_req_fsm");
         tb.drain();
         return ok;
     }
@@ -160,22 +160,22 @@ namespace
 
                 mrcCtrlMeta<DATA_WIDTH> m = buildMeta(op, 0x000100 + op, 0xABC000 + op, lenOk, op);
                 setPeth(m, (uint16_t) (0x4000 + op), (uint16_t) (0x8000 + op), 0x01);
-                tb.metaIn.write(m);
+                tb.rx_req_parse_2_rx_req_dispatch.write(m);
                 tb.tickOneCycle();
 
                 const Route r = expectedRoute(op, lenOk);
-                if (!tb.metaIn.empty()) fail("meta not consumed in one call");
-                if (tb.reqOut.size()   != (r == REQ ? 1u : 0u))   fail("reqOut "   + std::to_string(tb.reqOut.size()));
-                if (tb.probeOut.size() != (r == PROBE ? 1u : 0u)) fail("probeOut " + std::to_string(tb.probeOut.size()));
-                if (r == REQ && !tb.reqOut.empty() && !sameMeta(tb.reqOut.read(), m)) fail("meta on reqOut differs from the input");
-                if (r == PROBE && !tb.probeOut.empty()) {
-                    probeEvent e = tb.probeOut.read();
+                if (!tb.rx_req_parse_2_rx_req_dispatch.empty()) fail("meta not consumed in one call");
+                if (tb.rx_req_dispatch_2_rx_req_fsm.size()   != (r == REQ ? 1u : 0u))   fail("rx_req_dispatch_2_rx_req_fsm "   + std::to_string(tb.rx_req_dispatch_2_rx_req_fsm.size()));
+                if (tb.rx_req_dispatch_2_rx_rsp_check.size() != (r == PROBE ? 1u : 0u)) fail("rx_req_dispatch_2_rx_rsp_check " + std::to_string(tb.rx_req_dispatch_2_rx_rsp_check.size()));
+                if (r == REQ && !tb.rx_req_dispatch_2_rx_req_fsm.empty() && !sameMeta(tb.rx_req_dispatch_2_rx_req_fsm.read(), m)) fail("meta on rx_req_dispatch_2_rx_req_fsm differs from the input");
+                if (r == PROBE && !tb.rx_req_dispatch_2_rx_rsp_check.empty()) {
+                    probeEvent e = tb.rx_req_dispatch_2_rx_rsp_check.read();
                     if (e.qpn != m.dest_qp || e.probeId != (0x4000 + op) || e.entropy != m.srcPort || e.txTimestamp != (0x8000 + op))
                         fail("probe event fields");
                 }
                 // nothing more on a second call: no output is produced twice or late
                 tb.tickOneCycle();
-                if (!tb.reqOut.empty() || !tb.probeOut.empty()) fail("output on an idle call");
+                if (!tb.rx_req_dispatch_2_rx_req_fsm.empty() || !tb.rx_req_dispatch_2_rx_rsp_check.empty()) fail("output on an idle call");
                 tb.drain();
                 failures += !ok;
             }
@@ -194,18 +194,18 @@ namespace
         mrcCtrlMeta<DATA_WIDTH> in[6] = {
             buildMeta(MRC_ACK, 1, 10, true, 1),  buildMeta(MRC_SACK, 1, 11, false, 2), buildMeta(MRC_PROBE_REQ, 2, 0, true, 3),
             buildMeta(MRC_PROBE_REQ, 2, 0, false, 4), buildMeta(MRC_NACK, 1, 12, false, 5), buildMeta(MRC_NACK, 3, 13, true, 6)};
-        for (int i = 0; i < 6; ++i) tb.metaIn.write(in[i]);
+        for (int i = 0; i < 6; ++i) tb.rx_req_parse_2_rx_req_dispatch.write(in[i]);
         for (int i = 0; i < 6; ++i) {
             tb.tickOneCycle();
-            if (tb.metaIn.size() != (size_t) (5 - i)) fail("call " + std::to_string(i) + " consumed " + std::to_string(6 - i - tb.metaIn.size()) + " metas");
+            if (tb.rx_req_parse_2_rx_req_dispatch.size() != (size_t) (5 - i)) fail("call " + std::to_string(i) + " consumed " + std::to_string(6 - i - tb.rx_req_parse_2_rx_req_dispatch.size()) + " metas");
         }
-        if (tb.reqOut.size() != 2)   fail("reqOut " + std::to_string(tb.reqOut.size()) + " != 2");
-        if (tb.probeOut.size() != 1) fail("probeOut " + std::to_string(tb.probeOut.size()) + " != 1");
-        if (tb.reqOut.size() == 2) {
-            if (!sameMeta(tb.reqOut.read(), in[0])) fail("first reqOut is not the ACK");
-            if (!sameMeta(tb.reqOut.read(), in[5])) fail("second reqOut is not the good NACK");
+        if (tb.rx_req_dispatch_2_rx_req_fsm.size() != 2)   fail("rx_req_dispatch_2_rx_req_fsm " + std::to_string(tb.rx_req_dispatch_2_rx_req_fsm.size()) + " != 2");
+        if (tb.rx_req_dispatch_2_rx_rsp_check.size() != 1) fail("rx_req_dispatch_2_rx_rsp_check " + std::to_string(tb.rx_req_dispatch_2_rx_rsp_check.size()) + " != 1");
+        if (tb.rx_req_dispatch_2_rx_req_fsm.size() == 2) {
+            if (!sameMeta(tb.rx_req_dispatch_2_rx_req_fsm.read(), in[0])) fail("first rx_req_dispatch_2_rx_req_fsm is not the ACK");
+            if (!sameMeta(tb.rx_req_dispatch_2_rx_req_fsm.read(), in[5])) fail("second rx_req_dispatch_2_rx_req_fsm is not the good NACK");
         }
-        if (tb.probeOut.size() == 1 && tb.probeOut.read().qpn != 2) fail("probe of the wrong packet");
+        if (tb.rx_req_dispatch_2_rx_rsp_check.size() == 1 && tb.rx_req_dispatch_2_rx_rsp_check.read().qpn != 2) fail("probe of the wrong packet");
         tb.drain();
         return ok;
     }
@@ -233,7 +233,7 @@ namespace
             mrcCtrlMeta<DATA_WIDTH> m = buildMeta(op, qpn, i, lenOk, i);
             const uint16_t ts = (uint16_t) (i * 3);
             setPeth(m, (uint16_t) i, ts, (r >> 20) & 1 ? 0x01 : 0x00);
-            tb.metaIn.write(m);
+            tb.rx_req_parse_2_rx_req_dispatch.write(m);
             const Route route = expectedRoute(op, lenOk);
             if (route == REQ) expReq.push_back(m);
             if (route == PROBE) expProbe.push_back(probeEvent(qpn, (uint16_t) i, m.srcPort, (r >> 20) & 1 ? ts : 0));
@@ -241,27 +241,27 @@ namespace
 
         for (int i = 0; i < N; ++i) {
             tb.tickOneCycle();
-            if (tb.metaIn.size() != (size_t) (N - 1 - i)) fail("call " + std::to_string(i) + ": metaIn " + std::to_string(tb.metaIn.size()) + " != " + std::to_string(N - 1 - i));
+            if (tb.rx_req_parse_2_rx_req_dispatch.size() != (size_t) (N - 1 - i)) fail("call " + std::to_string(i) + ": rx_req_parse_2_rx_req_dispatch " + std::to_string(tb.rx_req_parse_2_rx_req_dispatch.size()) + " != " + std::to_string(N - 1 - i));
         }
-        if (tb.reqOut.size() != expReq.size())     fail("reqOut " + std::to_string(tb.reqOut.size()) + " != " + std::to_string(expReq.size()));
-        if (tb.probeOut.size() != expProbe.size()) fail("probeOut " + std::to_string(tb.probeOut.size()) + " != " + std::to_string(expProbe.size()));
-        for (size_t i = 0; i < expReq.size() && !tb.reqOut.empty(); ++i)
-            if (!sameMeta(tb.reqOut.read(), expReq[i])) fail("reqOut #" + std::to_string(i) + " out of order or changed");
-        for (size_t i = 0; i < expProbe.size() && !tb.probeOut.empty(); ++i) {
-            probeEvent e = tb.probeOut.read();
+        if (tb.rx_req_dispatch_2_rx_req_fsm.size() != expReq.size())     fail("rx_req_dispatch_2_rx_req_fsm " + std::to_string(tb.rx_req_dispatch_2_rx_req_fsm.size()) + " != " + std::to_string(expReq.size()));
+        if (tb.rx_req_dispatch_2_rx_rsp_check.size() != expProbe.size()) fail("rx_req_dispatch_2_rx_rsp_check " + std::to_string(tb.rx_req_dispatch_2_rx_rsp_check.size()) + " != " + std::to_string(expProbe.size()));
+        for (size_t i = 0; i < expReq.size() && !tb.rx_req_dispatch_2_rx_req_fsm.empty(); ++i)
+            if (!sameMeta(tb.rx_req_dispatch_2_rx_req_fsm.read(), expReq[i])) fail("rx_req_dispatch_2_rx_req_fsm #" + std::to_string(i) + " out of order or changed");
+        for (size_t i = 0; i < expProbe.size() && !tb.rx_req_dispatch_2_rx_rsp_check.empty(); ++i) {
+            probeEvent e = tb.rx_req_dispatch_2_rx_rsp_check.read();
             if (e.qpn != expProbe[i].qpn || e.probeId != expProbe[i].probeId || e.entropy != expProbe[i].entropy || e.txTimestamp != expProbe[i].txTimestamp)
-                fail("probeOut #" + std::to_string(i) + " out of order or changed");
+                fail("rx_req_dispatch_2_rx_rsp_check #" + std::to_string(i) + " out of order or changed");
         }
         if (expReq.size() < 400 || expProbe.size() < 100) fail("burst does not exercise both outputs enough");
         tb.drain();
         return ok;
     }
 
-    // an empty metaIn produces nothing, ever
+    // an empty rx_req_parse_2_rx_req_dispatch produces nothing, ever
     bool runIdle(CtrlFsmTestBench& tb)
     {
         for (int i = 0; i < 16; ++i) tb.tickOneCycle();
-        if (!tb.reqOut.empty() || !tb.probeOut.empty()) {
+        if (!tb.rx_req_dispatch_2_rx_req_fsm.empty() || !tb.rx_req_dispatch_2_rx_rsp_check.empty()) {
             std::cerr << "[FAIL CTRL I01 idle] output without input" << std::endl;
             tb.drain();
             return false;

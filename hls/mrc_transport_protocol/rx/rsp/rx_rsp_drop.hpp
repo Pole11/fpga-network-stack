@@ -5,9 +5,9 @@
 // Forwards or drops the payload words of each WRITE, as decided by rx_rsp_check (true = drop)
 template <int WIDTH, int INSTID = 0>
 void rx_rsp_drop(
-	stream<net_axis<WIDTH> >& input,
-	stream<bool>& metaIn,
-	stream<net_axis<WIDTH> >& output
+	stream<net_axis<WIDTH> >& rx_rsp_parse_reth_2_rx_rsp_drop,
+	stream<bool>& rx_rsp_check_2_rx_rsp_drop,
+	stream<net_axis<WIDTH> >& rx_rsp_drop_2_rx_rsp_payload_split
 ) {
 #pragma HLS inline off
 #pragma HLS pipeline II=1
@@ -21,9 +21,9 @@ void rx_rsp_drop(
 	switch (state)
 	{
 		case META:
-			if (!metaIn.empty())
+			if (!rx_rsp_check_2_rx_rsp_drop.empty())
 			{
-				metaIn.read(drop);
+				rx_rsp_check_2_rx_rsp_drop.read(drop);
 
 				if (drop)
 				{
@@ -36,10 +36,10 @@ void rx_rsp_drop(
 			}
 			break;
 		case FWD:
-			if (!input.empty())
+			if (!rx_rsp_parse_reth_2_rx_rsp_drop.empty())
 			{
-				input.read(currWord);
-				output.write(currWord);
+				rx_rsp_parse_reth_2_rx_rsp_drop.read(currWord);
+				rx_rsp_drop_2_rx_rsp_payload_split.write(currWord);
 				if (currWord.last)
 				{
 					state = META;
@@ -47,9 +47,9 @@ void rx_rsp_drop(
 			}
 			break;
 		case DROP:
-			if (!input.empty())
+			if (!rx_rsp_parse_reth_2_rx_rsp_drop.empty())
 			{
-				input.read(currWord);
+				rx_rsp_parse_reth_2_rx_rsp_drop.read(currWord);
 				if (currWord.last)
 				{
 					state = META;

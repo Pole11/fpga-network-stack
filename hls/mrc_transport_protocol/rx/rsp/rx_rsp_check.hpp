@@ -56,20 +56,20 @@ inline bool mrcBadLength(mrcOpCode op, ap_int<18> payLen, ap_uint<32> dmaLen)
 template <int INSTID = 0>
 void rx_rsp_check(
 #ifdef DBG_IBV
-    stream<psnPkg>&	m_axis_dbg,
+    stream<psnPkg>&	m_axis_dbg_1,
 #endif
-	stream<ibhMeta>& metaIn,                // BTH of the WRITE
-	stream<rxUdpInfo>& udpInfoIn,           // length, entropy and ECN of the WRITE
-	stream<exhMeta>& exhMetaFifo,           // METH, TSETH and RETH checks of the WRITE
-	stream<probeEvent>& probeIn,            // PROBEs to answer with a SACK (7.4.6)
-	stream<rxStateRsp>& stateTable_rsp,
-	stream<rxStateReq>& stateTable_upd_req,
-	stream<ibhMeta>& metaOut,
-	stream<ackEvent>& ibhEventFifo,
-	stream<sackEvent>& sackOut,					// every SACK of the responder
-	stream<nackEvent>& nackOut,					// every NACK of the responder (7.5.3)
-	stream<bool>& ibhDropFifo,
-	stream<fwdPolicy>& ibhDropMetaFifo,
+	stream<ibhMeta>& rx_parse_bth_2_rx_rsp_check,                // BTH of the WRITE
+	stream<rxUdpInfo>& rx_route_meta_2_rx_rsp_check,           // length, entropy and ECN of the WRITE
+	stream<exhMeta>& rx_rsp_parse_reth_2_rx_rsp_check,           // METH, TSETH and RETH checks of the WRITE
+	stream<probeEvent>& rx_req_dispatch_2_rx_rsp_check,            // PROBEs to answer with a SACK (7.4.6)
+	stream<rxStateRsp>& state_table_2_rx_rsp_check,
+	stream<rxStateReq>& rx_rsp_check_2_state_table,
+	stream<ibhMeta>& rx_rsp_check_2_rx_rsp_fsm,
+	stream<ackEvent>& rx_rsp_check_2_rx_ack_merge,
+	stream<sackEvent>& rx_rsp_check_2_tx_sched_sack,					// every SACK of the responder
+	stream<nackEvent>& rx_rsp_check_2_tx_sched_nack,					// every NACK of the responder (7.5.3)
+	stream<bool>& rx_rsp_check_2_rx_rsp_drop,
+	stream<fwdPolicy>& rx_rsp_check_2_rx_rsp_length,
 	ap_uint<32>& regInvalidPsnDropCount
 ) {
 #pragma HLS inline off
@@ -90,28 +90,28 @@ void rx_rsp_check(
 	switch(fsmState)
 	{
 	case LOAD:
-		if (!metaIn.empty() && !exhMetaFifo.empty())
+		if (!rx_parse_bth_2_rx_rsp_check.empty() && !rx_rsp_parse_reth_2_rx_rsp_check.empty())
 		{
-			metaIn.read(meta);
-			exhMetaFifo.read(emeta);
+			rx_parse_bth_2_rx_rsp_check.read(meta);
+			rx_rsp_parse_reth_2_rx_rsp_check.read(emeta);
 			isResponse = checkIfResponse(meta.op_code);
-			stateTable_upd_req.write(rxStateReq(meta.dest_qp, isResponse));
+			rx_rsp_check_2_state_table.write(rxStateReq(meta.dest_qp, isResponse));
 			isProbe = false;
 			fsmState = PROCESS;
 		}
-		else if (!probeIn.empty())
+		else if (!rx_req_dispatch_2_rx_rsp_check.empty())
 		{
-			probeIn.read(probe);
-			stateTable_upd_req.write(rxStateReq(probe.qpn, false));
+			rx_req_dispatch_2_rx_rsp_check.read(probe);
+			rx_rsp_check_2_state_table.write(rxStateReq(probe.qpn, false));
 			isProbe = true;
 			fsmState = PROCESS;
 		}
 		break;
 	case PROCESS:
 	{
-		if (isProbe && !stateTable_rsp.empty())
+		if (isProbe && !state_table_2_rx_rsp_check.empty())
 		{
-			stateTable_rsp.read(qpState);
+			state_table_2_rx_rsp_check.read(qpState);
 			// answered with the current state, a probe consumes no PSN (7.4.6, 6.5.1)
 			if (qpState.valid && probe.qpn < MAX_QPS)
 			{
@@ -120,16 +120,16 @@ void rx_rsp_check(
 				s.entropy      = probe.entropy;
 				s.txTimestamp  = probe.txTimestamp;
 				s.pr           = true;
-				sackOut.write(s);
-				stateTable_upd_req.write(rxStateReq(probe.qpn, qpState));
+				rx_rsp_check_2_tx_sched_sack.write(s);
+				rx_rsp_check_2_state_table.write(rxStateReq(probe.qpn, qpState));
 			}
 			fsmState = LOAD;
 		}
-		else if (!isProbe && !stateTable_rsp.empty() && !udpInfoIn.empty())
+		else if (!isProbe && !state_table_2_rx_rsp_check.empty() && !rx_route_meta_2_rx_rsp_check.empty())
 		{
-			stateTable_rsp.read(qpState);
+			state_table_2_rx_rsp_check.read(qpState);
 
-			rxUdpInfo udpInfo = udpInfoIn.read();
+			rxUdpInfo udpInfo = rx_route_meta_2_rx_rsp_check.read();
 			ap_uint<16> udpLen = udpInfo.length;
 
 			ap_uint<24> d = meta.psn - qpState.epsn; // distance from epsn
@@ -176,7 +176,7 @@ void rx_rsp_check(
 			dbgFlags[2] = badAccess;
 			dbgFlags[1] = accepted;
 			dbgFlags[0] = outOfWindow;
-			m_axis_dbg.write(psnPkg(meta.op_code, (meta.dest_qp(7, 0), meta.psn), qpState.epsn, dbgFlags));
+			m_axis_dbg_1.write(psnPkg(meta.op_code, (meta.dest_qp(7, 0), meta.psn), qpState.epsn, dbgFlags));
 #endif
 
 			// rcvdBytes is not the real wire size: both ends only need to count the same number per packet.
@@ -192,9 +192,9 @@ void rx_rsp_check(
 			{
 				std::cout << std::hex << "[rx_rsp_check " << INSTID << "]: trimmed psn " << meta.psn << ", NACK" << std::dec << std::endl;
 				ap_uint<8> reason = udpInfo.dscp == DSCP_TRIMMED ? NACK_TRIMMED : NACK_TRIMMED_LASTHOP;
-				nackOut.write(nackEvent(meta.dest_qp, meta.psn, reason, udpInfo.entropy, meta.rtx, emeta.txTimestamp, udpLen)); // udpLen: length before trimming
-				ibhDropFifo.write(true);
-				ibhDropMetaFifo.write(fwdPolicy(true, false));
+				rx_rsp_check_2_tx_sched_nack.write(nackEvent(meta.dest_qp, meta.psn, reason, udpInfo.entropy, meta.rtx, emeta.txTimestamp, udpLen)); // udpLen: length before trimming
+				rx_rsp_check_2_rx_rsp_drop.write(true);
+				rx_rsp_check_2_rx_rsp_length.write(fwdPolicy(true, false));
 			}
 			else if (accepted) // packet is inside the window
 			{
@@ -256,40 +256,40 @@ void rx_rsp_check(
 				{
 					std::cout << std::hex << "[rx_rsp_check " << INSTID << "]: " << meta.immInc << " WriteIMM completion(s) and " << recvsAvail
 					          << " receive WQE(s), NAK remote operational error" << std::dec << std::endl;
-					ibhEventFifo.write(ackEvent(meta.dest_qp, nakPsn, true, AETH_NAK_REMOTE_OP_ERR));
-					ibhDropFifo.write(true);
-					ibhDropMetaFifo.write(fwdPolicy(true, false));
+					rx_rsp_check_2_rx_ack_merge.write(ackEvent(meta.dest_qp, nakPsn, true, AETH_NAK_REMOTE_OP_ERR));
+					rx_rsp_check_2_rx_rsp_drop.write(true);
+					rx_rsp_check_2_rx_rsp_length.write(fwdPolicy(true, false));
 					meta.ackReq = false;
 					meta.sackReq = false;
 				}
 				else // there are enough receive WQEs to consume
 				{
     				qpState.recvsUsed += meta.immInc;
-					ibhDropFifo.write(false);
-					ibhDropMetaFifo.write(fwdPolicy(false, false));
+					rx_rsp_check_2_rx_rsp_drop.write(false);
+					rx_rsp_check_2_rx_rsp_length.write(fwdPolicy(false, false));
 				}
 			}
 			else if (invalidReq) // unsupported opcode, length error or inflight WriteIMM limit: NAK Invalid Request, QP to ERROR, packet dropped
 			{
 				std::cout << std::hex << "[rx_rsp_check " << INSTID << "]: NAK invalid request, opcode " << badOpcode << " length " << badLength
 				          << " wimm " << wimmLimit << " (rqmsn " << emeta.rqmsn << ", head " << qpState.rqmsn << ")" << std::dec << std::endl;
-				ibhEventFifo.write(ackEvent(meta.dest_qp, meta.psn, true, AETH_NAK_INVALID_REQ));
-				ibhDropFifo.write(true);
-				ibhDropMetaFifo.write(fwdPolicy(true, false));
+				rx_rsp_check_2_rx_ack_merge.write(ackEvent(meta.dest_qp, meta.psn, true, AETH_NAK_INVALID_REQ));
+				rx_rsp_check_2_rx_rsp_drop.write(true);
+				rx_rsp_check_2_rx_rsp_length.write(fwdPolicy(true, false));
 			}
 			else if (badAccess) // R_Key violation: NAK Remote Access Error, QP to ERROR, packet dropped (nothing is written to memory)
 			{
 				std::cout << std::hex << "[rx_rsp_check " << INSTID << "]: NAK remote access error, key ok " << emeta.keyOk
 				          << " room " << emeta.room << " payload " << payLen << std::dec << std::endl;
-				ibhEventFifo.write(ackEvent(meta.dest_qp, meta.psn, true, AETH_NAK_REMOTE_ACCESS));
-				ibhDropFifo.write(true);
-				ibhDropMetaFifo.write(fwdPolicy(true, false));
+				rx_rsp_check_2_rx_ack_merge.write(ackEvent(meta.dest_qp, meta.psn, true, AETH_NAK_REMOTE_ACCESS));
+				rx_rsp_check_2_rx_rsp_drop.write(true);
+				rx_rsp_check_2_rx_rsp_length.write(fwdPolicy(true, false));
 			}
 			else if (!supported) // not a Write or invalid QP: silently drop it, the QP state is not touched
 			{
 				std::cout << std::hex << "[rx_rsp_check " << INSTID << "]: unsupported opcode " << meta.op_code << " or invalid qp " << meta.dest_qp << ", dropped" << std::dec << std::endl;
-				ibhDropFifo.write(true);
-				ibhDropMetaFifo.write(fwdPolicy(true, false));
+				rx_rsp_check_2_rx_rsp_drop.write(true);
+				rx_rsp_check_2_rx_rsp_length.write(fwdPolicy(true, false));
 			}
 			else if (!outOfWindow)
 			{
@@ -298,8 +298,8 @@ void rx_rsp_check(
 				regInvalidPsnDropCount = droppedPackets;
 				// drop payload. The meta (with its ExHeader and length) goes on to rx_rsp_fsm, which sends the Transport ACK with the MSN
 				// of this cack: it reads msn_table in order, after the MSN update of the packet duplicated and before any later Write's
-				ibhDropFifo.write(true);
-				ibhDropMetaFifo.write(fwdPolicy(false, false));
+				rx_rsp_check_2_rx_rsp_drop.write(true);
+				rx_rsp_check_2_rx_rsp_length.write(fwdPolicy(false, false));
 
 				meta.cack    = qpState.epsn - 1;
 				meta.sackReq = true; // 6.3.1 rule 5
@@ -314,9 +314,9 @@ void rx_rsp_check(
 				std::cout << std::hex << "[rx_rsp_check " << INSTID << "]: out of window psn " << meta.psn << ", NACK" << std::dec << std::endl;
 				droppedPackets++;
 				regInvalidPsnDropCount = droppedPackets;
-				nackOut.write(nackEvent(meta.dest_qp, meta.psn, NACK_PSN_OOR_WINDOW, udpInfo.entropy, meta.rtx, emeta.txTimestamp));
-				ibhDropFifo.write(true);
-				ibhDropMetaFifo.write(fwdPolicy(true, false));
+				rx_rsp_check_2_tx_sched_nack.write(nackEvent(meta.dest_qp, meta.psn, NACK_PSN_OOR_WINDOW, udpInfo.entropy, meta.rtx, emeta.txTimestamp));
+				rx_rsp_check_2_rx_rsp_drop.write(true);
+				rx_rsp_check_2_rx_rsp_length.write(fwdPolicy(true, false));
 			}
 
 			if ((supported || badOpcode) && !outOfWindow && !trimNack)
@@ -329,13 +329,13 @@ void rx_rsp_check(
 					s.m            = udpInfo.ecn ? SACK_M_SKIP : SACK_M_NONE;
 					s.rtx          = meta.rtx;
 					s.txTimestamp  = emeta.txTimestamp;
-					sackOut.write(s);
+					rx_rsp_check_2_tx_sched_sack.write(s);
 				}
 				if ((accepted && !noRecv) || meta.ackOnly)
-					metaOut.write(meta);
+					rx_rsp_check_2_rx_rsp_fsm.write(meta);
 				rxStateReq upd(meta.dest_qp, qpState);
 				upd.error = invalidReq || badAccess || noRecv;
-				stateTable_upd_req.write(upd);
+				rx_rsp_check_2_state_table.write(upd);
 			}
 
 			fsmState = LOAD;

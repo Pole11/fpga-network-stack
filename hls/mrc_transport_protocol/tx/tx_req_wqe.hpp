@@ -11,19 +11,19 @@ template <int INSTID = 0>
 void tx_req_wqe(
 	stream<txMeta>& s_axis_sq_meta,
 #ifdef RETRANS_EN
-	stream<retransEvent>& retransEventFifo,
-	stream<retransAddrLen>& tx2retrans_insertAddrLen,
+	stream<retransEvent>& retransmitter_2_tx_req_wqe,
+	stream<retransAddrLen>& tx_req_wqe_2_retrans_insert_merge,
 #endif
-	stream<memCmdInternal>& memCmdOut,          // memory read of the payload (tx_req_mem_read)
-	stream<event>& tx_localTxMeta,              // packet to send (tx_sched)
-	stream<wqeErr>& wqeErrOut,                  // work request not sent: Local Operation Error - WQE / Local Memory Protection Error (Table 6-11)
-	stream<ap_uint<16> >& lmrReqOut,            // local source buffer lookup, one per new Write work request
-	stream<mrEntry>& lmrRspIn,
-	stream<qpStateEvent>& stateEvtIn,           // QP entered ERROR / full setup (state_table)
+	stream<memCmdInternal>& tx_req_wqe_2_tx_req_mem_read,          // memory read of the payload (tx_req_mem_read)
+	stream<event>& tx_req_wqe_2_tx_sched,              // packet to send (tx_sched)
+	stream<wqeErr>& tx_req_wqe_2_rx_req_fsm,                  // work request not sent: Local Operation Error - WQE / Local Memory Protection Error (Table 6-11)
+	stream<ap_uint<16> >& tx_req_wqe_2_lmr_table,            // local source buffer lookup, one per new Write work request
+	stream<mrEntry>& lmr_table_2_tx_req_wqe,
+	stream<qpStateEvent>& state_table_2_tx_req_wqe,           // QP entered ERROR / full setup (state_table)
 #ifdef RETRANS_EN
-	stream<qpStateEvent>& retransEvtOut,        // forwarded to the retransmitter once applied here
+	stream<qpStateEvent>& tx_req_wqe_2_retransmitter,        // forwarded to the retransmitter once applied here
 #endif
-	stream<retransRdInit>& cplErrOut,           // work requests completed in error without being sent (rx_req_out)
+	stream<retransRdInit>& tx_req_wqe_2_rx_req_out,           // work requests completed in error without being sent (rx_req_out)
 	ap_uint<32>& regRetransCount)
 {
 #pragma HLS inline off
@@ -62,9 +62,9 @@ void tx_req_wqe(
 	{
 		if (!lmrHave)
 		{
-			if (!lmrRspIn.empty())
+			if (!lmr_table_2_tx_req_wqe.empty())
 			{
-				mrEntry lmr = lmrRspIn.read();
+				mrEntry lmr = lmr_table_2_tx_req_wqe.read();
 				lmrValid = lmr.valid;
 				lmrBase  = lmr.base;
 				lmrEnd   = (ap_uint<64>) lmr.base + lmr.len;
@@ -79,46 +79,46 @@ void tx_req_wqe(
 			bool        inside = !lmrValid || meta.len == 0 || (start >= lmrBase && end <= lmrEnd);
 			if (inside)
 			{
-				tx_localTxMeta.write(event(meta.op_code, meta.qpn, meta.raddr, meta.len));
-				memCmdOut.write(memCmdInternal(meta.op_code, meta.qpn, meta.laddr, meta.len, meta.host, PKG_NR, meta.offs));
+				tx_req_wqe_2_tx_sched.write(event(meta.op_code, meta.qpn, meta.raddr, meta.len));
+				tx_req_wqe_2_tx_req_mem_read.write(memCmdInternal(meta.op_code, meta.qpn, meta.laddr, meta.len, meta.host, PKG_NR, meta.offs));
 #ifdef RETRANS_EN
-				tx2retrans_insertAddrLen.write(retransAddrLen(meta.laddr, meta.raddr, meta.len, meta.lst, meta.offs, meta.host));
+				tx_req_wqe_2_retrans_insert_merge.write(retransAddrLen(meta.laddr, meta.raddr, meta.len, meta.lst, meta.offs, meta.host));
 #endif
 			}
 			else // Local Memory Protection Error, Class B (Table 6-11): no read, nothing sent
 			{
 				std::cout << std::hex << "[tx_req_wqe " << INSTID << "]: local buffer " << start << " + " << meta.len
 				          << " outside the region of qp " << meta.qpn << " -> QP error" << std::dec << std::endl;
-				wqeErrOut.write(wqeErr(meta.qpn, true));
-				cplErrOut.write(retransRdInit(meta.qpn, 0, meta.laddr, meta.lst, meta.host, 1, 0));
+				tx_req_wqe_2_rx_req_fsm.write(wqeErr(meta.qpn, true));
+				tx_req_wqe_2_rx_req_out.write(retransRdInit(meta.qpn, 0, meta.laddr, meta.lst, meta.host, 1, 0));
 				errWr = true; errQpn = meta.qpn % MAX_QPS; errVal = 1; // the rest of this work request and the next ones are flushed
 			}
 			checking = false;
 			lmrHave  = false;
 		}
 	}
-	else if (!stateEvtIn.empty())
+	else if (!state_table_2_tx_req_wqe.empty())
 	{
-		stateEvtIn.read(sev);
+		state_table_2_tx_req_wqe.read(sev);
 		errWr = true; errQpn = sev.qpn % MAX_QPS; errVal = sev.error;
 #ifdef RETRANS_EN
-		retransEvtOut.write(sev); // after this point no new work request of a QP in ERROR reaches the retransmitter
+		tx_req_wqe_2_retransmitter.write(sev); // after this point no new work request of a QP in ERROR reaches the retransmitter
 #endif
 		std::cout << std::hex << "[tx_req_wqe " << INSTID << "]: qp " << sev.qpn << (sev.error ? " in ERROR" : " set up again")
 		          << std::dec << std::endl;
 	}
 #ifdef RETRANS_EN
-	else if (!retransEventFifo.empty())
+	else if (!retransmitter_2_tx_req_wqe.empty())
 	{
-		retransEventFifo.read(rev);
-		tx_localTxMeta.write(event(rev.op_code, rev.qpn, rev.remoteAddr, rev.length, rev.psn));
+		retransmitter_2_tx_req_wqe.read(rev);
+		tx_req_wqe_2_tx_sched.write(event(rev.op_code, rev.qpn, rev.remoteAddr, rev.length, rev.psn));
 
 		retransCount++;
 		regRetransCount = retransCount;
 
 		std::cout << std::dec << "[tx_req_wqe " << INSTID << "]: retransmission: length: " << rev.length << ", local addr: " << std::hex << rev.localAddr << ", remote address: " << rev.remoteAddr << ", psn: " << rev.psn << ", op code: " << rev.op_code << ", qpn: " << rev.qpn << std::endl;
 
-		memCmdOut.write(memCmdInternal(rev.op_code, rev.qpn, rev.localAddr, rev.length, PKG_INT, PKG_R, rev.offs));
+		tx_req_wqe_2_tx_req_mem_read.write(memCmdInternal(rev.op_code, rev.qpn, rev.localAddr, rev.length, PKG_INT, PKG_R, rev.offs));
 	}
 #endif
 	else if (!s_axis_sq_meta.empty())
@@ -138,13 +138,13 @@ void tx_req_wqe(
 			// QP in ERROR: not sent, completed in error ("flushed in error")
 			std::cout << std::hex << "[tx_req_wqe " << INSTID << "]: qp " << meta.qpn << " in ERROR, work request flushed"
 			          << std::dec << std::endl;
-			cplErrOut.write(retransRdInit(meta.qpn, 0, meta.laddr, meta.lst, meta.host, 1, isRead));
+			tx_req_wqe_2_rx_req_out.write(retransRdInit(meta.qpn, 0, meta.laddr, meta.lst, meta.host, 1, isRead));
 		}
 		else if(meta.op_code == MRC_RDMA_WRITE_MIDDLE || meta.op_code == MRC_RDMA_WRITE_FIRST ||
 			meta.op_code == MRC_RDMA_WRITE_LAST || meta.op_code == MRC_RDMA_WRITE_ONLY)
 		{
 			// sent once the local source buffer is checked
-			lmrReqOut.write(meta.qpn);
+			tx_req_wqe_2_lmr_table.write(meta.qpn);
 			checking = true;
 		}
 		else if (checkIfWrite(meta.op_code)) // WriteIMM: not implemented on the TX path yet
@@ -152,8 +152,8 @@ void tx_req_wqe(
 		else // MRC only supports RDMA Write (6.2.2): READ, SEND, ... are a Local Operation Error - WQE, Class B
 		{
 			std::cout << "[tx_req_wqe " << INSTID << "]: unsupported opcode " << meta.op_code << " -> QP error" << std::endl;
-			wqeErrOut.write(wqeErr(meta.qpn, false));
-			cplErrOut.write(retransRdInit(meta.qpn, 0, meta.laddr, meta.lst, meta.host, 1, isRead));
+			tx_req_wqe_2_rx_req_fsm.write(wqeErr(meta.qpn, false));
+			tx_req_wqe_2_rx_req_out.write(retransRdInit(meta.qpn, 0, meta.laddr, meta.lst, meta.host, 1, isRead));
 			errWr = true; errQpn = q; errVal = 1;
 		}
 	}

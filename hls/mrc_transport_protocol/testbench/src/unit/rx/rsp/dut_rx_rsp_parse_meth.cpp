@@ -36,7 +36,7 @@ namespace
         // payload
         std::vector<uint8_t> payload;
 
-        // mrcEthMeta metaIn
+        // mrcEthMeta rx_parse_bth_2_rx_rsp_parse_meth
         mrcOpCode op_code;
         bool     ts;
 
@@ -55,19 +55,19 @@ namespace
 
     struct RxStripMrcEthTestBench
     {
-        hls::stream<net_axis<DATA_WIDTH> > input;
-        hls::stream<mrcEthMeta>            metaIn;
+        hls::stream<net_axis<DATA_WIDTH> > rx_route_data_2_rx_rsp_parse_meth;
+        hls::stream<mrcEthMeta>            rx_parse_bth_2_rx_rsp_parse_meth;
 
-        hls::stream<exhOpMeta>             metaOut;
-        hls::stream<net_axis<DATA_WIDTH> > output;
+        hls::stream<exhOpMeta>             rx_rsp_parse_meth_2_rx_rsp_parse_reth_meta;
+        hls::stream<net_axis<DATA_WIDTH> > rx_rsp_parse_meth_2_rx_rsp_parse_reth_data;
 
         void tickOneCycle()
         {
             rx_rsp_parse_meth<DATA_WIDTH, RX_STRIP_MRC_ETH_INSTID>(
-                input,
-                metaIn,
-                metaOut,
-                output
+                rx_route_data_2_rx_rsp_parse_meth,
+                rx_parse_bth_2_rx_rsp_parse_meth,
+                rx_rsp_parse_meth_2_rx_rsp_parse_reth_meta,
+                rx_rsp_parse_meth_2_rx_rsp_parse_reth_data
             );
         }
     };
@@ -106,9 +106,9 @@ namespace
         };
 
         // exactly one exhOpMeta per packet, with the parsed METH / TSETH
-        if (tb.metaOut.size() != 1) fail("metaOut: expected 1 meta, got " + std::to_string(tb.metaOut.size()));
-        if (!tb.metaOut.empty()) {
-            const exhOpMeta m = tb.metaOut.read();
+        if (tb.rx_rsp_parse_meth_2_rx_rsp_parse_reth_meta.size() != 1) fail("rx_rsp_parse_meth_2_rx_rsp_parse_reth_meta: expected 1 meta, got " + std::to_string(tb.rx_rsp_parse_meth_2_rx_rsp_parse_reth_meta.size()));
+        if (!tb.rx_rsp_parse_meth_2_rx_rsp_parse_reth_meta.empty()) {
+            const exhOpMeta m = tb.rx_rsp_parse_meth_2_rx_rsp_parse_reth_meta.read();
             expect("op_code",         m.op_code,         tc.exp_op_code);
             expect("mrc.hasMeth",     m.mrc.hasMeth,     tc.exp_hasMeth);
             expect("mrc.rqmsn",       m.mrc.rqmsn,       tc.exp_rqmsn);
@@ -125,8 +125,8 @@ namespace
         std::vector<uint8_t> bytes;
         size_t words = 0, lasts = 0;
         bool wordAfterLast = false;
-        while (!tb.output.empty()) {
-            const net_axis<DATA_WIDTH> word = tb.output.read();
+        while (!tb.rx_rsp_parse_meth_2_rx_rsp_parse_reth_data.empty()) {
+            const net_axis<DATA_WIDTH> word = tb.rx_rsp_parse_meth_2_rx_rsp_parse_reth_data.read();
             if (lasts) wordAfterLast = true;
             ++words;
             for (size_t bit = 0; bit < DATA_WIDTH / 8; ++bit)
@@ -147,13 +147,13 @@ namespace
         }
 
         // both inputs consumed
-        if (!tb.input.empty())  fail("input words not consumed");
-        if (!tb.metaIn.empty()) fail("metaIn not consumed");
+        if (!tb.rx_route_data_2_rx_rsp_parse_meth.empty())  fail("input words not consumed");
+        if (!tb.rx_parse_bth_2_rx_rsp_parse_meth.empty()) fail("rx_parse_bth_2_rx_rsp_parse_meth not consumed");
 
         // whatever is left must not leak into the next test case
-        while (!tb.metaOut.empty()) tb.metaOut.read();
-        while (!tb.input.empty())   tb.input.read();
-        while (!tb.metaIn.empty())  tb.metaIn.read();
+        while (!tb.rx_rsp_parse_meth_2_rx_rsp_parse_reth_meta.empty()) tb.rx_rsp_parse_meth_2_rx_rsp_parse_reth_meta.read();
+        while (!tb.rx_route_data_2_rx_rsp_parse_meth.empty())   tb.rx_route_data_2_rx_rsp_parse_meth.read();
+        while (!tb.rx_parse_bth_2_rx_rsp_parse_meth.empty())  tb.rx_parse_bth_2_rx_rsp_parse_meth.read();
 
         return returnValue;
     }
@@ -274,7 +274,7 @@ int runRxRspParseMethTest()
         std::cout << "\n" << tc.name << "\n" << std::endl;
 
         const std::vector<uint8_t> packet = buildMrcEthPacket(tc);
-        tb.metaIn.write(mrcEthMeta(tc.op_code, tc.ts));
+        tb.rx_parse_bth_2_rx_rsp_parse_meth.write(mrcEthMeta(tc.op_code, tc.ts));
 
         size_t wordCount = 0;
         const size_t bytesPerWord = DATA_WIDTH / 8;
@@ -290,7 +290,7 @@ int runRxRspParseMethTest()
             }
             wordToSend.last = byteIndex + bytesPerWord >= packet.size();
 
-            tb.input.write(wordToSend);
+            tb.rx_route_data_2_rx_rsp_parse_meth.write(wordToSend);
             ++wordCount;
         }
 

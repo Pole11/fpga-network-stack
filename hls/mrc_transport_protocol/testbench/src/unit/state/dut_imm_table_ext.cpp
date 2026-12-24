@@ -56,12 +56,12 @@ namespace
 
     struct ImmTableExtTestBench
     {
-        hls::stream<rxImmReq> rxExh2immTable_req;
+        hls::stream<rxImmReq> rx_rsp_fsm_2_imm_table;
         hls::stream<immMeta>  m_axis_rx_imm_meta;
 
         void tickOneCycle()
         {
-            imm_table<IMM_TABLE_EXT_INSTID>(rxExh2immTable_req, m_axis_rx_imm_meta);
+            imm_table<IMM_TABLE_EXT_INSTID>(rx_rsp_fsm_2_imm_table, m_axis_rx_imm_meta);
         }
     };
 
@@ -90,13 +90,13 @@ namespace
         for (int c = 0; c < cycles; ++c) {
             for (const ImmReqIn& r : tc.reqs)
                 if (r.at == c) {
-                    tb.rxExh2immTable_req.write(rxImmReq(r.qpn, r.hasImmDt, r.rqmsn, r.immDt, r.head, r.immInc, r.noData));
+                    tb.rx_rsp_fsm_2_imm_table.write(rxImmReq(r.qpn, r.hasImmDt, r.rqmsn, r.immDt, r.head, r.immInc, r.noData));
                     pushed++;
                 }
             const size_t emittedBefore = out.size();
             tb.tickOneCycle();
             while (!tb.m_axis_rx_imm_meta.empty()) out.push_back(tb.m_axis_rx_imm_meta.read());
-            const size_t nowConsumed = pushed - tb.rxExh2immTable_req.size();
+            const size_t nowConsumed = pushed - tb.rx_rsp_fsm_2_imm_table.size();
 
             if (out.size() > emittedBefore + 1)
                 fail("call " + std::to_string(c) + ": " + std::to_string(out.size() - emittedBefore) + " completions in one call");
@@ -112,7 +112,7 @@ namespace
             consumed = nowConsumed;
         }
 
-        if (!tb.rxExh2immTable_req.empty()) fail(std::to_string(tb.rxExh2immTable_req.size()) + " request(s) not consumed");
+        if (!tb.rx_rsp_fsm_2_imm_table.empty()) fail(std::to_string(tb.rx_rsp_fsm_2_imm_table.size()) + " request(s) not consumed");
         expect("completion count", out.size(), tc.exp.size());
         for (size_t k = 0; k < out.size() && k < tc.exp.size(); ++k) {
             const std::string i = "completion " + std::to_string(k) + " ";
@@ -241,9 +241,9 @@ namespace
         bool ok = true;
         auto fail = [&](const std::string& msg) { std::cerr << "[FAIL EXT 11 qpn >= MAX_QPS] " << msg << std::endl; ok = false; };
 
-        tb.rxExh2immTable_req.write(rxImmReq(0x105, true, 1, 0xBAD00105, 0, 0, false));
-        tb.rxExh2immTable_req.write(rxImmReq(0x105, false, 0, 0, 1, 1, false));
-        tb.rxExh2immTable_req.write(rxImmReq(5, false, 0, 0, 1, 1, false));
+        tb.rx_rsp_fsm_2_imm_table.write(rxImmReq(0x105, true, 1, 0xBAD00105, 0, 0, false));
+        tb.rx_rsp_fsm_2_imm_table.write(rxImmReq(0x105, false, 0, 0, 1, 1, false));
+        tb.rx_rsp_fsm_2_imm_table.write(rxImmReq(5, false, 0, 0, 1, 1, false));
         for (int c = 0; c < 10; ++c) tb.tickOneCycle();
 
         std::vector<immMeta> out;

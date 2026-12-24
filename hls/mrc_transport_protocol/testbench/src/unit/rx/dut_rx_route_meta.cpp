@@ -13,8 +13,8 @@
 #include "mrc_transport_protocol/rx/rx_route_meta.hpp"
 
 // this module must output the input ipUdpMeta (remote address, remote port, local port, length, tos)
-// 1. to dataOut if splitIn = False, with its rxUdpInfo (length, entropy = remote port, ecn = IP ECN is CE, dscp = IP DSCP) on dataInfoOut
-// 2. to ctrlOut if splitIn = True
+// 1. to rx_route_meta_2_rx_rsp_length if rx_parse_bth_2_rx_route_meta = False, with its rxUdpInfo (length, entropy = remote port, ecn = IP ECN is CE, dscp = IP DSCP) on rx_route_meta_2_rx_rsp_check
+// 2. to rx_route_meta_2_rx_req_parse if rx_parse_bth_2_rx_route_meta = True
 
 namespace 
 {
@@ -42,26 +42,26 @@ namespace
         uint16_t exp_ctrl_their_port;
         uint16_t exp_ctrl_my_port;
         uint16_t	exp_ctrl_length;
-        bool exp_ecn; // dataInfoOut.ecn: ECN = CE (0b11), whatever the DSCP
+        bool exp_ecn; // rx_route_meta_2_rx_rsp_check.ecn: ECN = CE (0b11), whatever the DSCP
     };
 
     struct RxUdpMetaTestBench
     {
-        hls::stream<ipUdpMeta> input;
-        hls::stream<bool>      splitIn;
+        hls::stream<ipUdpMeta> s_axis_rx_meta;
+        hls::stream<bool>      rx_parse_bth_2_rx_route_meta;
 
-        hls::stream<ipUdpMeta> dataOut;
-        hls::stream<rxUdpInfo> dataInfoOut;
-        hls::stream<ipUdpMeta> ctrlOut;
+        hls::stream<ipUdpMeta> rx_route_meta_2_rx_rsp_length;
+        hls::stream<rxUdpInfo> rx_route_meta_2_rx_rsp_check;
+        hls::stream<ipUdpMeta> rx_route_meta_2_rx_req_parse;
 
         void tickOneCycle() 
         {
             rx_route_meta<RX_SPLIT_UDP_META_INSTID>(
-                input,
-                splitIn,
-                dataOut,
-                dataInfoOut,
-                ctrlOut
+                s_axis_rx_meta,
+                rx_parse_bth_2_rx_route_meta,
+                rx_route_meta_2_rx_rsp_length,
+                rx_route_meta_2_rx_rsp_check,
+                rx_route_meta_2_rx_req_parse
             );
         }
     };
@@ -82,49 +82,49 @@ namespace
             if (got != exp) fail(field + " " + got.to_string(16) + " != " + exp.to_string(16));
         };
 
-        // exactly one meta, on the output chosen by splitIn, none on the other
+        // exactly one meta, on the output chosen by rx_parse_bth_2_rx_route_meta, none on the other
         const size_t expData = tc.splitIn ? 0 : 1;
         const size_t expCtrl = tc.splitIn ? 1 : 0;
-        if (tb.dataOut.size() != expData) fail("dataOut: expected " + std::to_string(expData) + " meta, got " + std::to_string(tb.dataOut.size()));
-        if (tb.dataInfoOut.size() != expData) fail("dataInfoOut: expected " + std::to_string(expData) + " info, got " + std::to_string(tb.dataInfoOut.size()));
-        if (tb.ctrlOut.size() != expCtrl) fail("ctrlOut: expected " + std::to_string(expCtrl) + " meta, got " + std::to_string(tb.ctrlOut.size()));
+        if (tb.rx_route_meta_2_rx_rsp_length.size() != expData) fail("rx_route_meta_2_rx_rsp_length: expected " + std::to_string(expData) + " meta, got " + std::to_string(tb.rx_route_meta_2_rx_rsp_length.size()));
+        if (tb.rx_route_meta_2_rx_rsp_check.size() != expData) fail("rx_route_meta_2_rx_rsp_check: expected " + std::to_string(expData) + " info, got " + std::to_string(tb.rx_route_meta_2_rx_rsp_check.size()));
+        if (tb.rx_route_meta_2_rx_req_parse.size() != expCtrl) fail("rx_route_meta_2_rx_req_parse: expected " + std::to_string(expCtrl) + " meta, got " + std::to_string(tb.rx_route_meta_2_rx_req_parse.size()));
         
         // the meta is forwarded unchanged
-        if (expData && !tb.dataOut.empty()) {
-            const ipUdpMeta m = tb.dataOut.read();
-            expect("dataOut.their_address", m.their_address, tc.exp_data_their_address);
-            expect("dataOut.their_port",    m.their_port,    tc.exp_data_their_port);
-            expect("dataOut.my_port",       m.my_port,       tc.exp_data_my_port);
-            expect("dataOut.length",        m.length,        tc.exp_data_length);
-            expect("dataOut.tos",           m.tos,           tc.tos);
+        if (expData && !tb.rx_route_meta_2_rx_rsp_length.empty()) {
+            const ipUdpMeta m = tb.rx_route_meta_2_rx_rsp_length.read();
+            expect("rx_route_meta_2_rx_rsp_length.their_address", m.their_address, tc.exp_data_their_address);
+            expect("rx_route_meta_2_rx_rsp_length.their_port",    m.their_port,    tc.exp_data_their_port);
+            expect("rx_route_meta_2_rx_rsp_length.my_port",       m.my_port,       tc.exp_data_my_port);
+            expect("rx_route_meta_2_rx_rsp_length.length",        m.length,        tc.exp_data_length);
+            expect("rx_route_meta_2_rx_rsp_length.tos",           m.tos,           tc.tos);
         }
         // what rx_rsp_check needs for the SACK: length, entropy = UDP source port (flow label not carried yet), ECN = CE
-        if (expData && !tb.dataInfoOut.empty()) {
-            const rxUdpInfo i = tb.dataInfoOut.read();
-            expect("dataInfoOut.length",    i.length,        tc.exp_data_length);
-            expect("dataInfoOut.entropy",   i.entropy,       tc.exp_data_their_port);
-            expect("dataInfoOut.ecn",       i.ecn,           tc.exp_ecn);
-            expect("dataInfoOut.dscp",      i.dscp,          tc.tos >> 2); // DSCP 10 / 11: trimmed by a switch (7.5.3)
+        if (expData && !tb.rx_route_meta_2_rx_rsp_check.empty()) {
+            const rxUdpInfo i = tb.rx_route_meta_2_rx_rsp_check.read();
+            expect("rx_route_meta_2_rx_rsp_check.length",    i.length,        tc.exp_data_length);
+            expect("rx_route_meta_2_rx_rsp_check.entropy",   i.entropy,       tc.exp_data_their_port);
+            expect("rx_route_meta_2_rx_rsp_check.ecn",       i.ecn,           tc.exp_ecn);
+            expect("rx_route_meta_2_rx_rsp_check.dscp",      i.dscp,          tc.tos >> 2); // DSCP 10 / 11: trimmed by a switch (7.5.3)
         }
-        if (expCtrl && !tb.ctrlOut.empty()) {
-            const ipUdpMeta m = tb.ctrlOut.read();
-            expect("ctrlOut.their_address", m.their_address, tc.exp_ctrl_their_address);
-            expect("ctrlOut.their_port",    m.their_port,    tc.exp_ctrl_their_port);
-            expect("ctrlOut.my_port",       m.my_port,       tc.exp_ctrl_my_port);
-            expect("ctrlOut.length",        m.length,        tc.exp_ctrl_length);
-            expect("ctrlOut.tos",           m.tos,           tc.tos);
+        if (expCtrl && !tb.rx_route_meta_2_rx_req_parse.empty()) {
+            const ipUdpMeta m = tb.rx_route_meta_2_rx_req_parse.read();
+            expect("rx_route_meta_2_rx_req_parse.their_address", m.their_address, tc.exp_ctrl_their_address);
+            expect("rx_route_meta_2_rx_req_parse.their_port",    m.their_port,    tc.exp_ctrl_their_port);
+            expect("rx_route_meta_2_rx_req_parse.my_port",       m.my_port,       tc.exp_ctrl_my_port);
+            expect("rx_route_meta_2_rx_req_parse.length",        m.length,        tc.exp_ctrl_length);
+            expect("rx_route_meta_2_rx_req_parse.tos",           m.tos,           tc.tos);
         }
 
         // both inputs consumed
-        if (!tb.input.empty())   fail("input meta not consumed");
-        if (!tb.splitIn.empty()) fail("splitIn flag not consumed");
+        if (!tb.s_axis_rx_meta.empty())   fail("input meta not consumed");
+        if (!tb.rx_parse_bth_2_rx_route_meta.empty()) fail("rx_parse_bth_2_rx_route_meta flag not consumed");
 
         // whatever is left (wrong counts above) must not leak into the next test case
-        while (!tb.dataOut.empty())     tb.dataOut.read();
-        while (!tb.dataInfoOut.empty()) tb.dataInfoOut.read();
-        while (!tb.ctrlOut.empty())     tb.ctrlOut.read();
-        while (!tb.input.empty())       tb.input.read();
-        while (!tb.splitIn.empty())     tb.splitIn.read();
+        while (!tb.rx_route_meta_2_rx_rsp_length.empty())     tb.rx_route_meta_2_rx_rsp_length.read();
+        while (!tb.rx_route_meta_2_rx_rsp_check.empty()) tb.rx_route_meta_2_rx_rsp_check.read();
+        while (!tb.rx_route_meta_2_rx_req_parse.empty())     tb.rx_route_meta_2_rx_req_parse.read();
+        while (!tb.s_axis_rx_meta.empty())       tb.s_axis_rx_meta.read();
+        while (!tb.rx_parse_bth_2_rx_route_meta.empty())     tb.rx_parse_bth_2_rx_route_meta.read();
 
         return returnValue;
     }
@@ -166,7 +166,7 @@ namespace
         {.name = "ROUTE META 13 ctrl distinct", .their_address = ap_uint<128>("0xFFEEDDCCBBAA99887766554433221100"), .their_port = 0x4321, .my_port = 0x8765, .length = 0xCBA9, .splitIn = true,
          .exp_data_their_address = 0, .exp_data_their_port = 0, .exp_data_my_port = 0, .exp_data_length = 0, .exp_ctrl_their_address = ap_uint<128>("0xFFEEDDCCBBAA99887766554433221100"), .exp_ctrl_their_port = 0x4321, .exp_ctrl_my_port = 0x8765, .exp_ctrl_length = 0xCBA9},
 
-        // the routing only depends on splitIn: two in a row on each side, then alternating
+        // the routing only depends on rx_parse_bth_2_rx_route_meta: two in a row on each side, then alternating
         {.name = "ROUTE META 14 ctrl twice (1)", .their_address = ap_uint<128>("0x0A000003"), .their_port = 0xC010, .my_port = 0x12B7, .length = 36, .splitIn = true,
          .exp_data_their_address = 0, .exp_data_their_port = 0, .exp_data_my_port = 0, .exp_data_length = 0, .exp_ctrl_their_address = ap_uint<128>("0x0A000003"), .exp_ctrl_their_port = 0xC010, .exp_ctrl_my_port = 0x12B7, .exp_ctrl_length = 36},
         {.name = "ROUTE META 15 ctrl twice (2)", .their_address = ap_uint<128>("0x0A000004"), .their_port = 0xC011, .my_port = 0x12B7, .length = 60, .splitIn = true,
@@ -219,8 +219,8 @@ int runRxRouteMetaTest()
         const SplitIpUdpMetaTestCase& tc = splitIpUdpMetaTestCases[tcIndex];
         std::cout << "\n" << tc.name << "\n" << std::endl;
 
-        tb.input.write(buildIpUdpMeta(tc));
-        tb.splitIn.write(tc.splitIn);
+        tb.s_axis_rx_meta.write(buildIpUdpMeta(tc));
+        tb.rx_parse_bth_2_rx_route_meta.write(tc.splitIn);
 
         tb.tickOneCycle(); // one meta per call
         failures += !checkWhichOutputIsUsed(tb, tc);

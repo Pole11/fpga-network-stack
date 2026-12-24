@@ -189,29 +189,29 @@ struct txStateReq
 };
 
 template <int INSTID>
-void state_table(	hls::stream<rxStateReq>& rxCheck_req,
-					hls::stream<reqStateReq>& rxReqFsm_req,
-					hls::stream<txStateReq>& txBth_req,
-					hls::stream<ifStateReq>& qpCtrl_req,
-					hls::stream<rxStateRsp>& rxCheck_rsp,
-					hls::stream<reqStateRsp>& rxReqFsm_rsp,
-					hls::stream<stateTableEntry>& txBth_rsp,
-					hls::stream<stateTableEntry>& qpCtrl_rsp,
-					hls::stream<qpStateEvent>& qpEvent,
+void state_table(	hls::stream<rxStateReq>& rx_rsp_check_2_state_table,
+					hls::stream<reqStateReq>& rx_req_fsm_2_state_table,
+					hls::stream<txStateReq>& tx_hdr_bth_2_state_table,
+					hls::stream<ifStateReq>& qp_ctrl_2_state_table,
+					hls::stream<rxStateRsp>& state_table_2_rx_rsp_check,
+					hls::stream<reqStateRsp>& state_table_2_rx_req_fsm,
+					hls::stream<stateTableEntry>& state_table_2_tx_hdr_bth,
+					hls::stream<stateTableEntry>& state_table_2_qp_ctrl,
+					hls::stream<qpStateEvent>& state_table_2_tx_req_wqe,
 					hls::stream<qpStateEvent>& m_axis_qp_state);
 
 
 template <int INSTID = 0>
 void state_table(
-	hls::stream<rxStateReq>& rxCheck_req,
-	hls::stream<reqStateReq>& rxReqFsm_req,
-	hls::stream<txStateReq>& txBth_req,
-	hls::stream<ifStateReq>& qpCtrl_req,
-	hls::stream<rxStateRsp>& rxCheck_rsp,
-	hls::stream<reqStateRsp>& rxReqFsm_rsp,
-	hls::stream<stateTableEntry>& txBth_rsp,
-	hls::stream<stateTableEntry>& qpCtrl_rsp,
-	hls::stream<qpStateEvent>& qpEvent, // QP entered ERROR / full setup: flush its work requests (tx_req_wqe, retransmitter)
+	hls::stream<rxStateReq>& rx_rsp_check_2_state_table,
+	hls::stream<reqStateReq>& rx_req_fsm_2_state_table,
+	hls::stream<txStateReq>& tx_hdr_bth_2_state_table,
+	hls::stream<ifStateReq>& qp_ctrl_2_state_table,
+	hls::stream<rxStateRsp>& state_table_2_rx_rsp_check,
+	hls::stream<reqStateRsp>& state_table_2_rx_req_fsm,
+	hls::stream<stateTableEntry>& state_table_2_tx_hdr_bth,
+	hls::stream<stateTableEntry>& state_table_2_qp_ctrl,
+	hls::stream<qpStateEvent>& state_table_2_tx_req_wqe, // QP entered ERROR / full setup: flush its work requests (tx_req_wqe, retransmitter)
 	hls::stream<qpStateEvent>& m_axis_qp_state // the same events, for the host (cnfg_slave): is the QP in ERROR or not
 ) {
 #pragma HLS PIPELINE II=1
@@ -229,9 +229,9 @@ void state_table(
 	txStateReq txRequest;
 	ifStateReq ifRequest;
 
-	if (!rxCheck_req.empty())
+	if (!rx_rsp_check_2_state_table.empty())
 	{
-		rxCheck_req.read(rxRequest);
+		rx_rsp_check_2_state_table.read(rxRequest);
 		// isResponse is always false: ACKs go to rx_req_fsm, so the isResponse branches are never taken
 		if (rxRequest.write && rxRequest.qpn < MAX_QPS)
 		{
@@ -256,7 +256,7 @@ void state_table(
 				if (rxRequest.error)
 				{
 					if (state_table[rxRequest.qpn].state != ERROR) {
-						qpEvent.write(qpStateEvent(rxRequest.qpn, true));
+						state_table_2_tx_req_wqe.write(qpStateEvent(rxRequest.qpn, true));
 						m_axis_qp_state.write(qpStateEvent(rxRequest.qpn, true));
 					}
 					state_table[rxRequest.qpn].state                = ERROR; // incoming packets are dropped from now on
@@ -268,7 +268,7 @@ void state_table(
 			stateTableEntry entry = state_table[rxRequest.qpn % MAX_QPS];
 			if (rxRequest.isResponse)
 			{
-				rxCheck_rsp.write(rxStateRsp(entry.req_old_unack, entry.req_old_valid, entry.req_next_psn-1));
+				state_table_2_rx_rsp_check.write(rxStateRsp(entry.req_old_unack, entry.req_old_valid, entry.req_next_psn-1));
 			}
 			else
 			{
@@ -285,13 +285,13 @@ void state_table(
 				rsp.recvsPosted       = entry.resp_recvs_posted;
 				rsp.recvsUsed         = entry.resp_recvs_used;
 				rsp.valid             = entry.state == READY_SEND && rxRequest.qpn < MAX_QPS;
-				rxCheck_rsp.write(rsp);
+				state_table_2_rx_rsp_check.write(rsp);
 			}
 		}
 	}
-	else if (!rxReqFsm_req.empty())
+	else if (!rx_req_fsm_2_state_table.empty())
 	{
-		rxReqFsm_req.read(ctrlRequest);
+		rx_req_fsm_2_state_table.read(ctrlRequest);
 		if (ctrlRequest.write && ctrlRequest.qpn < MAX_QPS)
 		{
 			state_table[ctrlRequest.qpn].req_old_unack = ctrlRequest.unack_psn;
@@ -299,7 +299,7 @@ void state_table(
 			if (ctrlRequest.error)
 			{
 				if (state_table[ctrlRequest.qpn].state != ERROR) {
-					qpEvent.write(qpStateEvent(ctrlRequest.qpn, true));
+					state_table_2_tx_req_wqe.write(qpStateEvent(ctrlRequest.qpn, true));
 					m_axis_qp_state.write(qpStateEvent(ctrlRequest.qpn, true));
 				}
 				state_table[ctrlRequest.qpn].state     = ERROR; // 7.4.2, 7.5.3, Table 7-3: incoming packets are dropped from now on
@@ -308,25 +308,25 @@ void state_table(
 		else if (!ctrlRequest.write)
 		{
 			stateTableEntry entry = state_table[ctrlRequest.qpn % MAX_QPS];
-			rxReqFsm_rsp.write(reqStateRsp(entry.req_old_unack, entry.req_next_psn - 1,
+			state_table_2_rx_req_fsm.write(reqStateRsp(entry.req_old_unack, entry.req_next_psn - 1,
 			                                        entry.req_retries, entry.state == READY_SEND && ctrlRequest.qpn < MAX_QPS));
 		}
 	}
-	else if (!txBth_req.empty())
+	else if (!tx_hdr_bth_2_state_table.empty())
 	{
-		txBth_req.read(txRequest);
+		tx_hdr_bth_2_state_table.read(txRequest);
 		if (txRequest.write && txRequest.qpn < MAX_QPS)
 		{
 			state_table[txRequest.qpn].req_next_psn = txRequest.psn;
 		}
 		else if (!txRequest.write)
 		{
-			txBth_rsp.write(state_table[txRequest.qpn % MAX_QPS]);
+			state_table_2_tx_hdr_bth.write(state_table[txRequest.qpn % MAX_QPS]);
 		}
 	}
-	else if (!qpCtrl_req.empty())
+	else if (!qp_ctrl_2_state_table.empty())
 	{
-		qpCtrl_req.read(ifRequest);
+		qp_ctrl_2_state_table.read(ifRequest);
 		if (ifRequest.write && ifRequest.qpn < MAX_QPS)
 		{
 			std::cout << std::hex << "[state_table " << INSTID << "]: setup new connection, psn " << ifRequest.remote_psn << std::endl;
@@ -354,7 +354,7 @@ void state_table(
 				state_table[ifRequest.qpn].resp_recvs_posted = 0;
 				state_table[ifRequest.qpn].resp_recvs_used   = 0;
 				state_table[ifRequest.qpn].state = READY_SEND; // Coyote always sends new_state = 0: a full setup is the move to RTS
-				qpEvent.write(qpStateEvent(ifRequest.qpn, false)); // what is left of the old connection is flushed
+				state_table_2_tx_req_wqe.write(qpStateEvent(ifRequest.qpn, false)); // what is left of the old connection is flushed
 				m_axis_qp_state.write(qpStateEvent(ifRequest.qpn, false));
 			} else {
 				state_table[ifRequest.qpn].req_next_psn = ifRequest.remote_psn;
@@ -365,7 +365,7 @@ void state_table(
 		}
 		else if (!ifRequest.write)
 		{
-			qpCtrl_rsp.write(state_table[ifRequest.qpn % MAX_QPS]);
+			state_table_2_qp_ctrl.write(state_table[ifRequest.qpn % MAX_QPS]);
 		}
 	}
 

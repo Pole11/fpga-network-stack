@@ -16,16 +16,16 @@
 //   - read of qpn (16 bits): (unack, max_psn_sent, retries, valid = set up && !ERROR && qpn < MAX_QPS) of entry qpn % MAX_QPS
 //   - write (qpn < MAX_QPS only): unack, retries; error = true moves the QP to ERROR for good
 // it receives:
-// 1. metaIn          ACK / NAK (AETH), SACK (SETH.cack_psn), NACK (NETH.nack_psn, nack_reason)
-// 2. timeoutIn       Local ACK Timeout retry limit exceeded -> QP ERROR (Table 6-11)
-// 3. wqeErrIn        work request not sent (bad opcode / protection) -> QP ERROR (Table 6-11)
-// priority metaIn > timeoutIn > wqeErrIn, one event in flight at a time (read, then at most one write)
+// 1. rx_req_dispatch_2_rx_req_fsm          ACK / NAK (AETH), SACK (SETH.cack_psn), NACK (NETH.nack_psn, nack_reason)
+// 2. transport_timer_2_rx_req_fsm       Local ACK Timeout retry limit exceeded -> QP ERROR (Table 6-11)
+// 3. tx_req_wqe_2_rx_req_fsm        work request not sent (bad opcode / protection) -> QP ERROR (Table 6-11)
+// priority rx_req_dispatch_2_rx_req_fsm > transport_timer_2_rx_req_fsm > tx_req_wqe_2_rx_req_fsm, one event in flight at a time (read, then at most one write)
 // it outputs
-// 1. stateTable_req  read, then at most one write of (unack, retries, error)
-// 2. rxClearTimer_req  restart when unack advances with PSNs still outstanding, stop when all acked or on ERROR
-// 3. rx2retrans_upd  release up to cack_psn: transport ACK only, also when stale (never for SACK)
-// 4. rx2retrans_req  single retransmission of a NACKed PSN (retriable reasons, Table 7-3)
-// 5. errOut          QP to ERROR, with the PSN and the reason
+// 1. rx_req_fsm_2_state_table  read, then at most one write of (unack, retries, error)
+// 2. rx_req_fsm_2_transport_timer  restart when unack advances with PSNs still outstanding, stop when all acked or on ERROR
+// 3. rx_req_fsm_2_retransmitter_upd  release up to cack_psn: transport ACK only, also when stale (never for SACK)
+// 4. rx_req_fsm_2_retransmitter_req  single retransmission of a NACKed PSN (retriable reasons, Table 7-3)
+// 5. rx_req_fsm_2_rx_req_out          QP to ERROR, with the PSN and the reason
 
 namespace
 {
@@ -47,15 +47,15 @@ namespace
 
     struct ReqFsmExtTestBench
     {
-        hls::stream<mrcCtrlMeta<DATA_WIDTH> > metaIn;
-        hls::stream<reqStateRsp>              stateTable_rsp;
-        hls::stream<reqStateReq>              stateTable_req;
-        hls::stream<rxTimerUpdate>            rxClearTimer_req;
-        hls::stream<retransUpdate>            rx2retrans_upd;
-        hls::stream<retransmission>           rx2retrans_req;
-        hls::stream<ap_uint<16> >             timeoutIn;
-        hls::stream<wqeErr>                   wqeErrIn;
-        hls::stream<reqErrEvent>              errOut;
+        hls::stream<mrcCtrlMeta<DATA_WIDTH> > rx_req_dispatch_2_rx_req_fsm;
+        hls::stream<reqStateRsp>              state_table_2_rx_req_fsm;
+        hls::stream<reqStateReq>              rx_req_fsm_2_state_table;
+        hls::stream<rxTimerUpdate>            rx_req_fsm_2_transport_timer;
+        hls::stream<retransUpdate>            rx_req_fsm_2_retransmitter_upd;
+        hls::stream<retransmission>           rx_req_fsm_2_retransmitter_req;
+        hls::stream<ap_uint<16> >             transport_timer_2_rx_req_fsm;
+        hls::stream<wqeErr>                   tx_req_wqe_2_rx_req_fsm;
+        hls::stream<reqErrEvent>              rx_req_fsm_2_rx_req_out;
 
         // fake state table
         QpState table[MAX_QPS];
@@ -72,8 +72,8 @@ namespace
 
         void serveOne()
         {
-            if (stateTable_req.empty()) return;
-            const reqStateReq r = stateTable_req.read();
+            if (rx_req_fsm_2_state_table.empty()) return;
+            const reqStateReq r = rx_req_fsm_2_state_table.read();
             reqLog.push_back(r);
             if (r.write) {
                 if (r.qpn < MAX_QPS) {
@@ -84,18 +84,18 @@ namespace
                 }
             } else {
                 const QpState& e = table[(unsigned) r.qpn % MAX_QPS];
-                stateTable_rsp.write(reqStateRsp(e.unack, e.maxSent, e.retries, e.setup && !e.error && r.qpn < MAX_QPS));
+                state_table_2_rx_req_fsm.write(reqStateRsp(e.unack, e.maxSent, e.retries, e.setup && !e.error && r.qpn < MAX_QPS));
             }
         }
 
         void tickOneCycle()
         {
-            rx_req_fsm<DATA_WIDTH, RX_REQ_FSM_EXT_INSTID>(metaIn, stateTable_rsp, stateTable_req,
-                                                          rxClearTimer_req, rx2retrans_upd, rx2retrans_req, timeoutIn, wqeErrIn, errOut);
+            rx_req_fsm<DATA_WIDTH, RX_REQ_FSM_EXT_INSTID>(rx_req_dispatch_2_rx_req_fsm, state_table_2_rx_req_fsm, rx_req_fsm_2_state_table,
+                                                          rx_req_fsm_2_transport_timer, rx_req_fsm_2_retransmitter_upd, rx_req_fsm_2_retransmitter_req, transport_timer_2_rx_req_fsm, tx_req_wqe_2_rx_req_fsm, rx_req_fsm_2_rx_req_out);
             if (!stalled) serveOne();
         }
 
-        bool idle() { return metaIn.empty() && timeoutIn.empty() && wqeErrIn.empty() && stateTable_req.empty() && stateTable_rsp.empty(); }
+        bool idle() { return rx_req_dispatch_2_rx_req_fsm.empty() && transport_timer_2_rx_req_fsm.empty() && tx_req_wqe_2_rx_req_fsm.empty() && rx_req_fsm_2_state_table.empty() && state_table_2_rx_req_fsm.empty(); }
 
         // run until every event is processed (bounded), then a few idle calls to catch late outputs
         void settle()
@@ -106,10 +106,10 @@ namespace
 
         void drainOutputs()
         {
-            while (!rxClearTimer_req.empty()) rxClearTimer_req.read();
-            while (!rx2retrans_upd.empty())   rx2retrans_upd.read();
-            while (!rx2retrans_req.empty())   rx2retrans_req.read();
-            while (!errOut.empty())           errOut.read();
+            while (!rx_req_fsm_2_transport_timer.empty()) rx_req_fsm_2_transport_timer.read();
+            while (!rx_req_fsm_2_retransmitter_upd.empty())   rx_req_fsm_2_retransmitter_upd.read();
+            while (!rx_req_fsm_2_retransmitter_req.empty())   rx_req_fsm_2_retransmitter_req.read();
+            while (!rx_req_fsm_2_rx_req_out.empty())           rx_req_fsm_2_rx_req_out.read();
         }
 
         void drainAll()
@@ -117,15 +117,15 @@ namespace
             stalled = false;
             settle();
             drainOutputs();
-            while (!stateTable_req.empty()) stateTable_req.read();
-            while (!stateTable_rsp.empty()) stateTable_rsp.read();
+            while (!rx_req_fsm_2_state_table.empty()) rx_req_fsm_2_state_table.read();
+            while (!state_table_2_rx_req_fsm.empty()) state_table_2_rx_req_fsm.read();
         }
 
         // events
         void push(Kind k, uint32_t qpn, uint32_t psn, uint32_t code, int64_t bthPsn = NO)
         {
-            if (k == TMO) { timeoutIn.write(qpn); return; }
-            if (k == WQE || k == PROT) { wqeErrIn.write(wqeErr(qpn, k == PROT)); return; }
+            if (k == TMO) { transport_timer_2_rx_req_fsm.write(qpn); return; }
+            if (k == WQE || k == PROT) { tx_req_wqe_2_rx_req_fsm.write(wqeErr(qpn, k == PROT)); return; }
             mrcCtrlMeta<DATA_WIDTH> m;
             m.dest_qp       = qpn;
             m.partition_key = 0xFFFF;
@@ -151,7 +151,7 @@ namespace
                 mrcSet24(m.raw, 13, (ap_uint<24>) psn);        // NETH.nack_psn
                 mrcSet16(m.raw, 18, (ap_uint<16>) 0x1234);     // tx_timestamp
             }
-            metaIn.write(m);
+            rx_req_dispatch_2_rx_req_fsm.write(m);
         }
     };
 
@@ -164,7 +164,7 @@ namespace
         uint32_t code;     // ACK: AETH syndrome; NACK: nack_reason
         int64_t  bthPsn;   // SACK / NACK: BTH.psn, NO = same as psn
         // expected outputs
-        int      rel;      // release psn on rx2retrans_upd, NO = none
+        int      rel;      // release psn on rx_req_fsm_2_retransmitter_upd, NO = none
         int      timer;    // RESTART / STOP / NO
         int      rtx;      // retransmitted psn, NO = none
         int      err;      // reqErrType, NO = none
@@ -414,26 +414,26 @@ namespace
         if (writes != (s.write ? 1u : 0u)) fail("state writes " + std::to_string(writes) + " != " + std::to_string(s.write));
 
         // outputs
-        if (tb.rx2retrans_upd.size() != (s.rel == NO ? 0u : 1u)) fail("releases " + std::to_string(tb.rx2retrans_upd.size()) + " != " + std::to_string(s.rel != NO));
-        if (!tb.rx2retrans_upd.empty()) {
-            const retransUpdate u = tb.rx2retrans_upd.read();
+        if (tb.rx_req_fsm_2_retransmitter_upd.size() != (s.rel == NO ? 0u : 1u)) fail("releases " + std::to_string(tb.rx_req_fsm_2_retransmitter_upd.size()) + " != " + std::to_string(s.rel != NO));
+        if (!tb.rx_req_fsm_2_retransmitter_upd.empty()) {
+            const retransUpdate u = tb.rx_req_fsm_2_retransmitter_upd.read();
             if (u.qpn != q16 || u.latest_acked_req != (uint32_t) s.rel || u.flush || u.op_code != MRC_ACK)
                 fail("release (" + hex(u.qpn) + ", " + hex(u.latest_acked_req) + ", flush " + hex(u.flush) + ") != (" + hex(q16) + ", " + hex(s.rel) + ")");
         }
-        if (tb.rxClearTimer_req.size() != (s.timer == NO ? 0u : 1u)) fail("timer updates " + std::to_string(tb.rxClearTimer_req.size()) + " != " + std::to_string(s.timer != NO));
-        if (!tb.rxClearTimer_req.empty()) {
-            const rxTimerUpdate t = tb.rxClearTimer_req.read();
+        if (tb.rx_req_fsm_2_transport_timer.size() != (s.timer == NO ? 0u : 1u)) fail("timer updates " + std::to_string(tb.rx_req_fsm_2_transport_timer.size()) + " != " + std::to_string(s.timer != NO));
+        if (!tb.rx_req_fsm_2_transport_timer.empty()) {
+            const rxTimerUpdate t = tb.rx_req_fsm_2_transport_timer.read();
             if (t.qpn != q16 || t.stop != (s.timer == STOP)) fail("timer (" + hex(t.qpn) + ", stop " + hex(t.stop) + ") != (" + hex(q16) + ", stop " + hex(s.timer == STOP) + ")");
         }
-        if (tb.rx2retrans_req.size() != (s.rtx == NO ? 0u : 1u)) fail("retransmissions " + std::to_string(tb.rx2retrans_req.size()) + " != " + std::to_string(s.rtx != NO));
-        if (!tb.rx2retrans_req.empty()) {
-            const retransmission r = tb.rx2retrans_req.read();
+        if (tb.rx_req_fsm_2_retransmitter_req.size() != (s.rtx == NO ? 0u : 1u)) fail("retransmissions " + std::to_string(tb.rx_req_fsm_2_retransmitter_req.size()) + " != " + std::to_string(s.rtx != NO));
+        if (!tb.rx_req_fsm_2_retransmitter_req.empty()) {
+            const retransmission r = tb.rx_req_fsm_2_retransmitter_req.read();
             if (r.qpn != q16 || r.psn != (uint32_t) s.rtx || !r.single)
                 fail("retransmission (" + hex(r.qpn) + ", " + hex(r.psn) + ", single " + hex(r.single) + ") != (" + hex(q16) + ", " + hex(s.rtx) + ", single 1)");
         }
-        if (tb.errOut.size() != (s.err == NO ? 0u : 1u)) fail("error events " + std::to_string(tb.errOut.size()) + " != " + std::to_string(s.err != NO));
-        if (!tb.errOut.empty()) {
-            const reqErrEvent e = tb.errOut.read();
+        if (tb.rx_req_fsm_2_rx_req_out.size() != (s.err == NO ? 0u : 1u)) fail("error events " + std::to_string(tb.rx_req_fsm_2_rx_req_out.size()) + " != " + std::to_string(s.err != NO));
+        if (!tb.rx_req_fsm_2_rx_req_out.empty()) {
+            const reqErrEvent e = tb.rx_req_fsm_2_rx_req_out.read();
             // psn: the PSN the error refers to (NAKed / NACKed PSN, unack_psn for local errors); code: AETH value or NACK reason
             const uint32_t expPsn  = (s.kind == ACK || s.kind == NACK) ? s.psn : before[q16 % MAX_QPS].unack;
             const uint32_t expCode = s.kind == ACK ? (s.code & 0x1F) : s.kind == NACK ? s.code : 0;
@@ -487,10 +487,10 @@ namespace
             else if (readOrder) readOrder->push_back(r.qpn);
         }
         tb.reqLog.clear();
-        while (!tb.rxClearTimer_req.empty()) { rxTimerUpdate t = tb.rxClearTimer_req.read(); tr[t.qpn].timer.push_back(hex(t.stop)); }
-        while (!tb.rx2retrans_upd.empty())   { retransUpdate u = tb.rx2retrans_upd.read();   tr[u.qpn].rel.push_back(hex(u.latest_acked_req) + "/" + hex(u.flush)); }
-        while (!tb.rx2retrans_req.empty())   { retransmission r = tb.rx2retrans_req.read();  tr[r.qpn].rtx.push_back(hex(r.psn) + "/" + hex(r.single)); }
-        while (!tb.errOut.empty())           { reqErrEvent e = tb.errOut.read();             tr[e.qpn].err.push_back(hex(e.type) + "/" + hex(e.psn) + "/" + hex(e.code)); }
+        while (!tb.rx_req_fsm_2_transport_timer.empty()) { rxTimerUpdate t = tb.rx_req_fsm_2_transport_timer.read(); tr[t.qpn].timer.push_back(hex(t.stop)); }
+        while (!tb.rx_req_fsm_2_retransmitter_upd.empty())   { retransUpdate u = tb.rx_req_fsm_2_retransmitter_upd.read();   tr[u.qpn].rel.push_back(hex(u.latest_acked_req) + "/" + hex(u.flush)); }
+        while (!tb.rx_req_fsm_2_retransmitter_req.empty())   { retransmission r = tb.rx_req_fsm_2_retransmitter_req.read();  tr[r.qpn].rtx.push_back(hex(r.psn) + "/" + hex(r.single)); }
+        while (!tb.rx_req_fsm_2_rx_req_out.empty())           { reqErrEvent e = tb.rx_req_fsm_2_rx_req_out.read();             tr[e.qpn].err.push_back(hex(e.type) + "/" + hex(e.psn) + "/" + hex(e.code)); }
     }
 
     // Three QPs (lowest, highest QPN, one across the PSN wrap) plus aliases of them, packets interleaved back to back with no
@@ -550,7 +550,7 @@ namespace
         return failures ? 1 : 0;
     }
 
-    // a packet, a timeout and a wqe error pending in the same call: metaIn > timeoutIn > wqeErrIn, nothing lost
+    // a packet, a timeout and a wqe error pending in the same call: rx_req_dispatch_2_rx_req_fsm > transport_timer_2_rx_req_fsm > tx_req_wqe_2_rx_req_fsm, nothing lost
     int runPriority(ReqFsmExtTestBench& tb)
     {
         int failures = 0;
@@ -688,9 +688,9 @@ namespace
         tb.push(TMO, 81, 0, 0);
         tb.push(WQE, 82, 0, 0);
         for (int i = 0; i < 20; ++i) tb.tickOneCycle();
-        if (tb.stateTable_req.size() != 1) fail("requests while waiting " + std::to_string(tb.stateTable_req.size()) + " != 1");
-        if (tb.metaIn.size() != 1 || tb.timeoutIn.size() != 1 || tb.wqeErrIn.size() != 1) fail("an input was consumed while waiting for the state");
-        if (!tb.rxClearTimer_req.empty() || !tb.rx2retrans_upd.empty() || !tb.rx2retrans_req.empty() || !tb.errOut.empty()) fail("output before the state arrived");
+        if (tb.rx_req_fsm_2_state_table.size() != 1) fail("requests while waiting " + std::to_string(tb.rx_req_fsm_2_state_table.size()) + " != 1");
+        if (tb.rx_req_dispatch_2_rx_req_fsm.size() != 1 || tb.transport_timer_2_rx_req_fsm.size() != 1 || tb.tx_req_wqe_2_rx_req_fsm.size() != 1) fail("an input was consumed while waiting for the state");
+        if (!tb.rx_req_fsm_2_transport_timer.empty() || !tb.rx_req_fsm_2_retransmitter_upd.empty() || !tb.rx_req_fsm_2_retransmitter_req.empty() || !tb.rx_req_fsm_2_rx_req_out.empty()) fail("output before the state arrived");
 
         // serve the read only: the decision happens, then everything else
         tb.serveOne();
@@ -714,7 +714,7 @@ int runRxReqFsmExtTest()
 
     tb.reset({});
     for (int i = 0; i < 8; ++i) tb.tickOneCycle();
-    if (!tb.stateTable_req.empty() || !tb.rxClearTimer_req.empty() || !tb.rx2retrans_upd.empty() || !tb.rx2retrans_req.empty() || !tb.errOut.empty()) {
+    if (!tb.rx_req_fsm_2_state_table.empty() || !tb.rx_req_fsm_2_transport_timer.empty() || !tb.rx_req_fsm_2_retransmitter_upd.empty() || !tb.rx_req_fsm_2_retransmitter_req.empty() || !tb.rx_req_fsm_2_rx_req_out.empty()) {
         std::cerr << "[FAIL EXT I00 idle] output without input" << std::endl;
         ++failures;
     }

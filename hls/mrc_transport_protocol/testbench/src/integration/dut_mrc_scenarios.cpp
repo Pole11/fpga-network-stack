@@ -8,7 +8,7 @@
 //   memCmd + payload   per QP, in order
 //   ackMeta            per QP, in order (requestor completions)
 //   immMeta            per QP, in order (WriteIMM completions)
-//   qp_state           multiset of (qpn, error)
+//   m_axis_qp_state           multiset of (qpn, error)
 // Missing and unexpected items are reported separately. The TX path itself is not a test target: the requestor Writes
 // and retransmissions are only matched by key so that they are not reported as unexpected.
 
@@ -186,22 +186,22 @@ namespace
 
     struct Tb
     {
-        hls::stream<ipUdpMeta> rx_meta;
-        hls::stream<net_axis<DATA_WIDTH> > rx_data;
-        hls::stream<ipUdpMeta> tx_meta;
-        hls::stream<net_axis<DATA_WIDTH> > tx_data;
-        hls::stream<txMeta> sq_meta;
-        hls::stream<ackMeta> rx_ack_meta;
-        hls::stream<immMeta> rx_imm_meta;
-        hls::stream<qpStateEvent> qp_state;
-        hls::stream<memCmd> mem_write_cmd;
-        hls::stream<memCmd> mem_read_cmd;
-        hls::stream<net_axis<DATA_WIDTH> > mem_write_data;
-        hls::stream<net_axis<DATA_WIDTH> > mem_read_data;
-        hls::stream<qpContext> qp_ctrl;
-        hls::stream<ifConnReq> qp_conn;
+        hls::stream<ipUdpMeta> s_axis_rx_meta;
+        hls::stream<net_axis<DATA_WIDTH> > s_axis_rx_data;
+        hls::stream<ipUdpMeta> m_axis_tx_meta;
+        hls::stream<net_axis<DATA_WIDTH> > m_axis_tx_data;
+        hls::stream<txMeta> s_axis_sq_meta;
+        hls::stream<ackMeta> m_axis_rx_ack_meta;
+        hls::stream<immMeta> m_axis_rx_imm_meta;
+        hls::stream<qpStateEvent> m_axis_qp_state;
+        hls::stream<memCmd> m_axis_mem_write_cmd;
+        hls::stream<memCmd> m_axis_mem_read_cmd;
+        hls::stream<net_axis<DATA_WIDTH> > m_axis_mem_write_data;
+        hls::stream<net_axis<DATA_WIDTH> > s_axis_mem_read_data;
+        hls::stream<qpContext> s_axis_qp_interface;
+        hls::stream<ifConnReq> s_axis_qp_conn_interface;
 #ifdef DBG_IBV
-        hls::stream<psnPkg> dbg0, dbg1, dbg2;
+        hls::stream<psnPkg> m_axis_dbg_0, m_axis_dbg_1, m_axis_dbg_2;
 #endif
         ap_uint<32> regDrop = 0, regRetrans = 0, regRx = 0, regTx = 0;
 
@@ -211,48 +211,48 @@ namespace
         void tick()
         {
             // local memory of the requestor: every read is answered at once with zeros
-            while (!mem_read_cmd.empty()) {
-                const memCmd cmd = mem_read_cmd.read();
+            while (!m_axis_mem_read_cmd.empty()) {
+                const memCmd cmd = m_axis_mem_read_cmd.read();
                 for (uint32_t b = 0; b < cmd.len; b += DATA_WIDTH / 8) {
                     net_axis<DATA_WIDTH> w;
                     w.data = 0;
                     w.keep = 0;
                     for (uint32_t k = 0; k < std::min<uint32_t>(DATA_WIDTH / 8, cmd.len - b); ++k) w.keep[k] = 1;
                     w.last = b + DATA_WIDTH / 8 >= cmd.len;
-                    mem_read_data.write(w);
+                    s_axis_mem_read_data.write(w);
                 }
             }
 
             mrc_transport_protocol<DATA_WIDTH, 1>(
-                rx_meta, rx_data, tx_meta, tx_data, sq_meta, rx_ack_meta, rx_imm_meta, qp_state,
-                mem_write_cmd, mem_read_cmd, mem_write_data, mem_read_data, qp_ctrl, qp_conn,
+                s_axis_rx_meta, s_axis_rx_data, m_axis_tx_meta, m_axis_tx_data, s_axis_sq_meta, m_axis_rx_ack_meta, m_axis_rx_imm_meta, m_axis_qp_state,
+                m_axis_mem_write_cmd, m_axis_mem_read_cmd, m_axis_mem_write_data, s_axis_mem_read_data, s_axis_qp_interface, s_axis_qp_conn_interface,
 #ifdef DBG_IBV
-                dbg0, dbg1, dbg2,
+                m_axis_dbg_0, m_axis_dbg_1, m_axis_dbg_2,
 #endif
                 regDrop, regRetrans, regRx, regTx);
 
 #ifdef DBG_IBV
-            while (!dbg0.empty()) dbg0.read();
-            while (!dbg1.empty()) dbg1.read();
-            while (!dbg2.empty()) dbg2.read();
+            while (!m_axis_dbg_0.empty()) m_axis_dbg_0.read();
+            while (!m_axis_dbg_1.empty()) m_axis_dbg_1.read();
+            while (!m_axis_dbg_2.empty()) m_axis_dbg_2.read();
 #endif
-            while (!tx_data.empty()) {
-                const net_axis<DATA_WIDTH> w = tx_data.read();
+            while (!m_axis_tx_data.empty()) {
+                const net_axis<DATA_WIDTH> w = m_axis_tx_data.read();
                 for (int k = 0; k < DATA_WIDTH / 8; ++k)
                     if (w.keep[k]) curTx.push_back((uint8_t) w.data(8 * k + 7, 8 * k).to_uint());
                 if (w.last) { c.txBytes.push_back(curTx); curTx.clear(); }
             }
-            while (!tx_meta.empty())       c.txMeta.push_back(tx_meta.read());
-            while (!mem_write_cmd.empty()) c.cmds.push_back(mem_write_cmd.read());
-            while (!mem_write_data.empty()) {
-                const net_axis<DATA_WIDTH> w = mem_write_data.read();
+            while (!m_axis_tx_meta.empty())       c.txMeta.push_back(m_axis_tx_meta.read());
+            while (!m_axis_mem_write_cmd.empty()) c.cmds.push_back(m_axis_mem_write_cmd.read());
+            while (!m_axis_mem_write_data.empty()) {
+                const net_axis<DATA_WIDTH> w = m_axis_mem_write_data.read();
                 for (int k = 0; k < DATA_WIDTH / 8; ++k)
                     if (w.keep[k]) curMem.push_back((uint8_t) w.data(8 * k + 7, 8 * k).to_uint());
                 if (w.last) { c.payloads.push_back(curMem); curMem.clear(); }
             }
-            while (!rx_ack_meta.empty()) c.cpl.push_back(rx_ack_meta.read());
-            while (!rx_imm_meta.empty()) c.imm.push_back(rx_imm_meta.read());
-            while (!qp_state.empty())    c.qps.push_back(qp_state.read());
+            while (!m_axis_rx_ack_meta.empty()) c.cpl.push_back(m_axis_rx_ack_meta.read());
+            while (!m_axis_rx_imm_meta.empty()) c.imm.push_back(m_axis_rx_imm_meta.read());
+            while (!m_axis_qp_state.empty())    c.qps.push_back(m_axis_qp_state.read());
         }
 
         void run(int cycles) { for (int i = 0; i < cycles; ++i) tick(); }
@@ -260,7 +260,7 @@ namespace
         void send(const std::vector<uint8_t>& p)
         {
             const uint16_t udpLen = (uint16_t) (8 + p.size() + 4);
-            rx_meta.write(ipUdpMeta(SC_REMOTE_IP, SC_REMOTE_PORT, RDMA_DEFAULT_PORT, udpLen, TOS_DAT));
+            s_axis_rx_meta.write(ipUdpMeta(SC_REMOTE_IP, SC_REMOTE_PORT, RDMA_DEFAULT_PORT, udpLen, TOS_DAT));
             const size_t bpw = DATA_WIDTH / 8;
             size_t b = 0;
             do {
@@ -272,7 +272,7 @@ namespace
                     w.keep[k] = 1;
                 }
                 w.last = b + bpw >= p.size();
-                rx_data.write(w);
+                s_axis_rx_data.write(w);
                 b += bpw;
             } while (b < p.size());
         }
@@ -281,7 +281,7 @@ namespace
         // requestor Write: laddr[51:48] = tag comes back as ackMeta.dst
         void post(uint16_t qpn, uint8_t tag, uint32_t len = 64)
         {
-            sq_meta.write(txMeta(MRC_RDMA_WRITE_ONLY, qpn, 1, 1, 0, ((uint64_t) (tag & 0xF) << 48) | 0x1000, 0x200000 + 0x100 * tag, len, 0));
+            s_axis_sq_meta.write(txMeta(MRC_RDMA_WRITE_ONLY, qpn, 1, 1, 0, ((uint64_t) (tag & 0xF) << 48) | 0x1000, 0x200000 + 0x100 * tag, len, 0));
         }
     };
 
@@ -390,7 +390,7 @@ namespace
             act.push_back(a);
         }
         if (c.txMeta.size() != c.txBytes.size())
-            fail(std::to_string(c.txBytes.size()) + " tx packet(s) but " + std::to_string(c.txMeta.size()) + " tx_meta");
+            fail(std::to_string(c.txBytes.size()) + " tx packet(s) but " + std::to_string(c.txMeta.size()) + " m_axis_tx_meta");
 
         for (const ExpTx& x : e.tx) {
             ActTx* m = nullptr;
@@ -412,7 +412,7 @@ namespace
                 const uint8_t tos = m->meta.tos.to_uint();
                 if (ctrl && tos != TOS_CTRL) fail("tx " + x.key + ": TOS " + hx(tos) + " != control " + hx(TOS_CTRL));
                 if (!ctrl && tos != TOS_DAT) fail("tx " + x.key + ": TOS " + hx(tos) + " != data " + hx(TOS_DAT));
-                if (ctrl && m->meta.length != m->len + 4) fail("tx " + x.key + ": tx_meta length " + std::to_string(m->meta.length.to_uint()) + " != " + std::to_string(m->len + 4));
+                if (ctrl && m->meta.length != m->len + 4) fail("tx " + x.key + ": m_axis_tx_meta length " + std::to_string(m->meta.length.to_uint()) + " != " + std::to_string(m->len + 4));
             }
         }
         for (const ActTx& a : act)
@@ -432,7 +432,7 @@ namespace
 
         // memory writes: command i owns payload i (one packet each, global order), compared per QP in order
         if (c.cmds.size() != c.payloads.size())
-            fail(std::to_string(c.cmds.size()) + " memCmd(s) but " + std::to_string(c.payloads.size()) + " payload(s) on mem_write_data");
+            fail(std::to_string(c.cmds.size()) + " memCmd(s) but " + std::to_string(c.payloads.size()) + " payload(s) on m_axis_mem_write_data");
         {
             std::map<uint16_t, std::vector<size_t> > actBy;
             std::map<uint16_t, std::vector<const ExpMem*> > expBy;
@@ -514,17 +514,17 @@ namespace
             }
         }
 
-        // qp_state (host view): multiset
+        // m_axis_qp_state (host view): multiset
         {
             std::vector<bool> used(c.qps.size(), false);
             for (const auto& x : e.qps) {
                 bool found = false;
                 for (size_t i = 0; i < c.qps.size() && !found; ++i)
                     if (!used[i] && c.qps[i].qpn.to_uint() == x.first && c.qps[i].error == x.second) { used[i] = true; found = true; }
-                if (!found) fail(std::string("missing qp_state ") + (x.second ? "ERROR" : "setup") + " of qp " + hx(x.first));
+                if (!found) fail(std::string("missing m_axis_qp_state ") + (x.second ? "ERROR" : "setup") + " of qp " + hx(x.first));
             }
             for (size_t i = 0; i < c.qps.size(); ++i)
-                if (!used[i]) fail(std::string("unexpected qp_state ") + (c.qps[i].error ? "ERROR" : "setup") + " of qp " + hx(c.qps[i].qpn.to_uint()));
+                if (!used[i]) fail(std::string("unexpected m_axis_qp_state ") + (c.qps[i].error ? "ERROR" : "setup") + " of qp " + hx(c.qps[i].qpn.to_uint()));
         }
 
         tb.c = Collected();
@@ -533,18 +533,18 @@ namespace
         return failures;
     }
 
-    // full setup: responder epsn, requestor first PSN, receives, remote QPN. Also expects its qp_state event
+    // full setup: responder epsn, requestor first PSN, receives, remote QPN. Also expects its m_axis_qp_state event
     void setupQp(Tb& tb, Expect& e, uint32_t qpn, uint32_t epsn, uint32_t reqPsn, uint16_t recvs = SC_RECVS)
     {
-        tb.qp_ctrl.write(qpContext(READY_RECV, qpn, reqPsn, epsn, SC_RKEY, 0));
-        if (recvs) tb.qp_ctrl.write(qpContext(READY_RECV, qpn, 0, 0, recvs, 0xCAFEBEEF));
-        tb.qp_conn.write(ifConnReq(qpn, remoteOf(qpn), SC_REMOTE_IP, SC_REMOTE_PORT));
+        tb.s_axis_qp_interface.write(qpContext(READY_RECV, qpn, reqPsn, epsn, SC_RKEY, 0));
+        if (recvs) tb.s_axis_qp_interface.write(qpContext(READY_RECV, qpn, 0, 0, recvs, 0xCAFEBEEF));
+        tb.s_axis_qp_conn_interface.write(ifConnReq(qpn, remoteOf(qpn), SC_REMOTE_IP, SC_REMOTE_PORT));
         if (qpn < MAX_QPS) e.qpState(qpn, false);
     }
     void setMr(Tb& tb, uint32_t qpn, uint32_t key, uint64_t base, uint32_t len)
     {
-        tb.qp_ctrl.write(qpContext(READY_RECV, qpn, 0, 0, key, QP_CMD_MR_SET_KEY));
-        tb.qp_ctrl.write(qpContext(READY_RECV, qpn, (base >> 24) & 0xFFFFFF, base & 0xFFFFFF, len, QP_CMD_MR_SET_REGION));
+        tb.s_axis_qp_interface.write(qpContext(READY_RECV, qpn, 0, 0, key, QP_CMD_MR_SET_KEY));
+        tb.s_axis_qp_interface.write(qpContext(READY_RECV, qpn, (base >> 24) & 0xFFFFFF, base & 0xFFFFFF, len, QP_CMD_MR_SET_REGION));
     }
 
     // 1. one QP is requestor and responder at the same time. Its epsn and its first requestor PSN are the same number,
@@ -711,9 +711,9 @@ namespace
         tb.run(300);
 
         // the configuration of 0x105: it aliases QP 5 if the tables keep only 8 bits of the QPN
-        tb.qp_ctrl.write(qpContext(READY_RECV, BAD, 0x0, E + 1, 0x9999, 0));       // full setup, epsn = QP 5's next PSN
-        tb.qp_ctrl.write(qpContext(READY_RECV, BAD, 0, 0, 8, 0xCAFEBEEF));          // 8 receives
-        tb.qp_conn.write(ifConnReq(BAD, 0x2222, SC_REMOTE_IP, SC_REMOTE_PORT));
+        tb.s_axis_qp_interface.write(qpContext(READY_RECV, BAD, 0x0, E + 1, 0x9999, 0));       // full setup, epsn = QP 5's next PSN
+        tb.s_axis_qp_interface.write(qpContext(READY_RECV, BAD, 0, 0, 8, 0xCAFEBEEF));          // 8 receives
+        tb.s_axis_qp_conn_interface.write(ifConnReq(BAD, 0x2222, SC_REMOTE_IP, SC_REMOTE_PORT));
         setMr(tb, BAD, 0xBAD0, 0x900000, 0x100);
         tb.run(200);
         tb.send(only(BAD, E + 1, true, 0x900000, 64, 0xEE));                              // dropped: no such QP

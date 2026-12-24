@@ -7,13 +7,13 @@
 // against the memory region of the QP. The payload words go on to rx_rsp_drop
 template <int WIDTH, int INSTID = 0>
 void rx_rsp_parse_reth(
-	stream<net_axis<WIDTH> >& input,            // packet without BTH, METH and TSETH: it starts with the RETH
-	stream<exhOpMeta>& metaIn,
-	stream<exhMeta>& exhMetaFifo,               // RETH checks, to rx_rsp_check
-	stream<ExHeader<WIDTH> >& metaOut,          // RETH and MRC headers, to rx_rsp_length
-	stream<net_axis<WIDTH> >& output,
-	stream<ap_uint<16> >& mrReqOut,             // memory region lookup, one per packet with a RETH
-	stream<mrEntry>& mrRspIn
+	stream<net_axis<WIDTH> >& rx_rsp_parse_meth_2_rx_rsp_parse_reth_data,            // packet without BTH, METH and TSETH: it starts with the RETH
+	stream<exhOpMeta>& rx_rsp_parse_meth_2_rx_rsp_parse_reth_meta,
+	stream<exhMeta>& rx_rsp_parse_reth_2_rx_rsp_check,               // RETH checks, to rx_rsp_check
+	stream<ExHeader<WIDTH> >& rx_rsp_parse_reth_2_rx_rsp_length,          // RETH and MRC headers, to rx_rsp_length
+	stream<net_axis<WIDTH> >& rx_rsp_parse_reth_2_rx_rsp_drop,
+	stream<ap_uint<16> >& rx_rsp_parse_reth_2_mr_table,             // memory region lookup, one per packet with a RETH
+	stream<mrEntry>& mr_table_2_rx_rsp_parse_reth
 ) {
 #pragma HLS inline off
 #pragma HLS pipeline II=1
@@ -34,7 +34,7 @@ void rx_rsp_parse_reth(
 	net_axis<WIDTH> currWord;
 	// one write per stream per call, so the pipeline keeps II = 1: the branches only fill these
 	bool fwd = false;      // currWord goes to output
-	bool wrMeta = false;   // emOut to exhMetaFifo and exhOut to metaOut
+	bool wrMeta = false;   // emOut to rx_rsp_parse_reth_2_rx_rsp_check and exhOut to rx_rsp_parse_reth_2_rx_rsp_length
 	exhMeta emOut;
 	ExHeader<WIDTH> exhOut;
 	static exhOpMeta opMeta;
@@ -43,16 +43,16 @@ void rx_rsp_parse_reth(
 	switch (state)
 	{
 	case META:
-		if (!metaIn.empty())
+		if (!rx_rsp_parse_meth_2_rx_rsp_parse_reth_meta.empty())
 		{
-			metaIn.read(opMeta);
+			rx_rsp_parse_meth_2_rx_rsp_parse_reth_meta.read(opMeta);
 			opCode = opMeta.op_code;
 			metaWritten = false;
 			rethParsed  = false;
 			hasImmDt    = checkIfImmDt(opCode);
 			mrLoaded    = false;
 			if (opMeta.mrc.hasMeth)
-				mrReqOut.write(opMeta.qpn);
+				rx_rsp_parse_reth_2_mr_table.write(opMeta.qpn);
 
 			state = opMeta.mrc.hasMeth ? RETH_HEADER : NO_HEADER; // every MRC request carries a RETH
 			std::cout << "[rx_rsp_parse_reth " << INSTID << "] state:" << state << std::endl;
@@ -60,14 +60,14 @@ void rx_rsp_parse_reth(
 		break;
 	case RETH_HEADER:
 		// the region must be known before the meta is written: wait for it (it was requested in META)
-		if (!input.empty() && (mrLoaded || !mrRspIn.empty()))
+		if (!rx_rsp_parse_meth_2_rx_rsp_parse_reth_data.empty() && (mrLoaded || !mr_table_2_rx_rsp_parse_reth.empty()))
 		{
 			if (!mrLoaded)
 			{
-				mrRspIn.read(mr);
+				mr_table_2_rx_rsp_parse_reth.read(mr);
 				mrLoaded = true;
 			}
-			input.read(currWord);
+			rx_rsp_parse_meth_2_rx_rsp_parse_reth_data.read(currWord);
 			rdmaHeader.parseWord(currWord.data);
 			rethImmHeader.parseWord(currWord.data);
 
@@ -132,9 +132,9 @@ void rx_rsp_parse_reth(
 		}
 		break;
 	case NO_HEADER:
-		if (!input.empty())
+		if (!rx_rsp_parse_meth_2_rx_rsp_parse_reth_data.empty())
 		{
-			input.read(currWord);
+			rx_rsp_parse_meth_2_rx_rsp_parse_reth_data.read(currWord);
 #ifdef DBG_FULL
 			std::cout << "\t";
 			print(std::cout, currWord);
@@ -158,9 +158,9 @@ void rx_rsp_parse_reth(
 
 	if (wrMeta)
 	{
-		exhMetaFifo.write(emOut);
-		metaOut.write(exhOut);
+		rx_rsp_parse_reth_2_rx_rsp_check.write(emOut);
+		rx_rsp_parse_reth_2_rx_rsp_length.write(exhOut);
 	}
 	if (fwd)
-		output.write(currWord);
+		rx_rsp_parse_reth_2_rx_rsp_drop.write(currWord);
 }

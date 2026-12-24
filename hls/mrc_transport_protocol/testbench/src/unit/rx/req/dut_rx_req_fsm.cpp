@@ -8,15 +8,15 @@
 #include "mrc_transport_protocol/rx/req/rx_req_fsm.hpp"
 
 // it receives:
-// 1. metaIn            requestor-side control packets (ACK / NAK, SACK, NACK) from rx_req_dispatch
-// 2. stateTable_rsp    requestor state of dest_qp: unack_psn, max_psn_sent, retries, error, valid
+// 1. rx_req_dispatch_2_rx_req_fsm            requestor-side control packets (ACK / NAK, SACK, NACK) from rx_req_dispatch
+// 2. state_table_2_rx_req_fsm    requestor state of dest_qp: unack_psn, max_psn_sent, retries, error, valid
 // it outputs
-// 1. stateTable_req    the state read of dest_qp, then at most one write back
-// 2. rxClearTimer_req  Local ACK timer stop / restart
-// 3. rx2retrans_upd    release up to cack_psn (transport ACK only)
-// 4. rx2retrans_req    retransmission of a NACKed PSN
-// 5. errOut            QP in ERROR
-// a Local ACK Timeout retry limit exceeded (timeoutIn) is processed like a packet
+// 1. rx_req_fsm_2_state_table    the state read of dest_qp, then at most one write back
+// 2. rx_req_fsm_2_transport_timer  Local ACK timer stop / restart
+// 3. rx_req_fsm_2_retransmitter_upd    release up to cack_psn (transport ACK only)
+// 4. rx_req_fsm_2_retransmitter_req    retransmission of a NACKed PSN
+// 5. rx_req_fsm_2_rx_req_out            QP in ERROR
+// a Local ACK Timeout retry limit exceeded (transport_timer_2_rx_req_fsm) is processed like a packet
 // a packet for a QP whose state says valid = false produces only the read
 
 namespace
@@ -43,27 +43,27 @@ namespace
         bool exp_timer;
         bool exp_error;
 
-        bool timeout; // input is a timeoutIn event for qpn instead of a packet
-        bool wqe;     // input is a wqeErrIn event for qpn instead of a packet
+        bool timeout; // input is a transport_timer_2_rx_req_fsm event for qpn instead of a packet
+        bool wqe;     // input is a tx_req_wqe_2_rx_req_fsm event for qpn instead of a packet
         bool prot;    // with wqe: the event is a Local Memory Protection Error
     };
 
     struct ReqFsmTestBench
     {
-        hls::stream<mrcCtrlMeta<DATA_WIDTH> > metaIn;
-        hls::stream<reqStateRsp>              stateTable_rsp;
-        hls::stream<reqStateReq>              stateTable_req;
-        hls::stream<rxTimerUpdate>            rxClearTimer_req;
-        hls::stream<retransUpdate>            rx2retrans_upd;
-        hls::stream<retransmission>           rx2retrans_req;
-        hls::stream<ap_uint<16> >             timeoutIn;
-        hls::stream<wqeErr>                   wqeErrIn;
-        hls::stream<reqErrEvent>              errOut;
+        hls::stream<mrcCtrlMeta<DATA_WIDTH> > rx_req_dispatch_2_rx_req_fsm;
+        hls::stream<reqStateRsp>              state_table_2_rx_req_fsm;
+        hls::stream<reqStateReq>              rx_req_fsm_2_state_table;
+        hls::stream<rxTimerUpdate>            rx_req_fsm_2_transport_timer;
+        hls::stream<retransUpdate>            rx_req_fsm_2_retransmitter_upd;
+        hls::stream<retransmission>           rx_req_fsm_2_retransmitter_req;
+        hls::stream<ap_uint<16> >             transport_timer_2_rx_req_fsm;
+        hls::stream<wqeErr>                   tx_req_wqe_2_rx_req_fsm;
+        hls::stream<reqErrEvent>              rx_req_fsm_2_rx_req_out;
 
         void tickOneCycle()
         {
-            rx_req_fsm<DATA_WIDTH, RX_REQ_FSM_INSTID>(metaIn, stateTable_rsp, stateTable_req,
-                                                      rxClearTimer_req, rx2retrans_upd, rx2retrans_req, timeoutIn, wqeErrIn, errOut);
+            rx_req_fsm<DATA_WIDTH, RX_REQ_FSM_INSTID>(rx_req_dispatch_2_rx_req_fsm, state_table_2_rx_req_fsm, rx_req_fsm_2_state_table,
+                                                      rx_req_fsm_2_transport_timer, rx_req_fsm_2_retransmitter_upd, rx_req_fsm_2_retransmitter_req, transport_timer_2_rx_req_fsm, tx_req_wqe_2_rx_req_fsm, rx_req_fsm_2_rx_req_out);
         }
     };
 
@@ -85,36 +85,36 @@ namespace
         m.lengthOk = true;
         m.raw      = tc.syndrome;
         if (tc.timeout)
-            tb.timeoutIn.write(tc.qpn);
+            tb.transport_timer_2_rx_req_fsm.write(tc.qpn);
         else if (tc.wqe)
-            tb.wqeErrIn.write(wqeErr(tc.qpn, tc.prot));
+            tb.tx_req_wqe_2_rx_req_fsm.write(wqeErr(tc.qpn, tc.prot));
         else
-            tb.metaIn.write(m);
+            tb.rx_req_dispatch_2_rx_req_fsm.write(m);
 
         // LOAD: the read of dest_qp, answered like the state table does
         tb.tickOneCycle();
-        expect("state reads", tb.stateTable_req.size(), 1);
-        if (!tb.stateTable_req.empty()) {
-            const reqStateReq read = tb.stateTable_req.read();
+        expect("state reads", tb.rx_req_fsm_2_state_table.size(), 1);
+        if (!tb.rx_req_fsm_2_state_table.empty()) {
+            const reqStateReq read = tb.rx_req_fsm_2_state_table.read();
         if (read.write || read.qpn != (tc.qpn & 0xFFFF)) fail("first request is not the read of qpn");        }
-        tb.stateTable_rsp.write(reqStateRsp(tc.unack_psn, tc.max_psn_sent, 0, tc.valid));
+        tb.state_table_2_rx_req_fsm.write(reqStateRsp(tc.unack_psn, tc.max_psn_sent, 0, tc.valid));
 
         // PROCESS
         tb.tickOneCycle();
-        expect("state writes",    tb.stateTable_req.size(),   tc.exp_state_write);
-        expect("releases",        tb.rx2retrans_upd.size(),   tc.exp_release);
-        expect("timer updates",   tb.rxClearTimer_req.size(), tc.exp_timer);
-        expect("error events",    tb.errOut.size(),           tc.exp_error);
-        if (tc.wqe && !tb.errOut.empty()) // the reason reported for a work request that is not sent
-            expect("error type", tb.errOut.read().type, tc.prot ? REQ_ERR_LOCAL_PROT : REQ_ERR_LOCAL_WQE);
-        expect("retransmissions", tb.rx2retrans_req.size(),   0);
-        if (!tb.stateTable_rsp.empty()) fail("state response not consumed");
+        expect("state writes",    tb.rx_req_fsm_2_state_table.size(),   tc.exp_state_write);
+        expect("releases",        tb.rx_req_fsm_2_retransmitter_upd.size(),   tc.exp_release);
+        expect("timer updates",   tb.rx_req_fsm_2_transport_timer.size(), tc.exp_timer);
+        expect("error events",    tb.rx_req_fsm_2_rx_req_out.size(),           tc.exp_error);
+        if (tc.wqe && !tb.rx_req_fsm_2_rx_req_out.empty()) // the reason reported for a work request that is not sent
+            expect("error type", tb.rx_req_fsm_2_rx_req_out.read().type, tc.prot ? REQ_ERR_LOCAL_PROT : REQ_ERR_LOCAL_WQE);
+        expect("retransmissions", tb.rx_req_fsm_2_retransmitter_req.size(),   0);
+        if (!tb.state_table_2_rx_req_fsm.empty()) fail("state response not consumed");
 
-        while (!tb.stateTable_req.empty())   tb.stateTable_req.read();
-        while (!tb.rx2retrans_upd.empty())   tb.rx2retrans_upd.read();
-        while (!tb.rxClearTimer_req.empty()) tb.rxClearTimer_req.read();
-        while (!tb.errOut.empty())           tb.errOut.read();
-        while (!tb.stateTable_rsp.empty())   tb.stateTable_rsp.read();
+        while (!tb.rx_req_fsm_2_state_table.empty())   tb.rx_req_fsm_2_state_table.read();
+        while (!tb.rx_req_fsm_2_retransmitter_upd.empty())   tb.rx_req_fsm_2_retransmitter_upd.read();
+        while (!tb.rx_req_fsm_2_transport_timer.empty()) tb.rx_req_fsm_2_transport_timer.read();
+        while (!tb.rx_req_fsm_2_rx_req_out.empty())           tb.rx_req_fsm_2_rx_req_out.read();
+        while (!tb.state_table_2_rx_req_fsm.empty())   tb.state_table_2_rx_req_fsm.read();
 
         return returnValue;
     }
@@ -186,19 +186,19 @@ namespace
         m.raw      = 0;
         mrcSet8 (m.raw, 2,  (ap_uint<8>) NACK_TRIMMED);
         mrcSet24(m.raw, 13, (ap_uint<24>) npsn);
-        tb.metaIn.write(m);
+        tb.rx_req_dispatch_2_rx_req_fsm.write(m);
 
         tb.tickOneCycle();
-        if (!tb.stateTable_req.empty()) tb.stateTable_req.read();
-        tb.stateTable_rsp.write(reqStateRsp(unack, maxSent, retries, true));
+        if (!tb.rx_req_fsm_2_state_table.empty()) tb.rx_req_fsm_2_state_table.read();
+        tb.state_table_2_rx_req_fsm.write(reqStateRsp(unack, maxSent, retries, true));
         tb.tickOneCycle();
 
-        StepResult r = {tb.stateTable_req.size(), tb.errOut.size(), tb.rx2retrans_req.size(), reqStateReq()};
-        if (!tb.stateTable_req.empty()) r.write = tb.stateTable_req.read();
-        while (!tb.stateTable_req.empty())   tb.stateTable_req.read();
-        while (!tb.rxClearTimer_req.empty()) tb.rxClearTimer_req.read();
-        while (!tb.errOut.empty())           tb.errOut.read();
-        while (!tb.rx2retrans_req.empty())   tb.rx2retrans_req.read();
+        StepResult r = {tb.rx_req_fsm_2_state_table.size(), tb.rx_req_fsm_2_rx_req_out.size(), tb.rx_req_fsm_2_retransmitter_req.size(), reqStateReq()};
+        if (!tb.rx_req_fsm_2_state_table.empty()) r.write = tb.rx_req_fsm_2_state_table.read();
+        while (!tb.rx_req_fsm_2_state_table.empty())   tb.rx_req_fsm_2_state_table.read();
+        while (!tb.rx_req_fsm_2_transport_timer.empty()) tb.rx_req_fsm_2_transport_timer.read();
+        while (!tb.rx_req_fsm_2_rx_req_out.empty())           tb.rx_req_fsm_2_rx_req_out.read();
+        while (!tb.rx_req_fsm_2_retransmitter_req.empty())   tb.rx_req_fsm_2_retransmitter_req.read();
         return r;
     }
 

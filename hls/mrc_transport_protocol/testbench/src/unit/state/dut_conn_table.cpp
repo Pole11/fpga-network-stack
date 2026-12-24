@@ -16,9 +16,9 @@
 #include "mrc_transport_protocol/state/conn_table.hpp"
 
 // conn_table: the connection of every QP (remote QPN, remote IP, remote UDP port), one request per call, priority:
-// 1. tx_ibhconnTable_req   lookup, the whole entry on tx_connTable2ibh_rsp
-// 2. qpi2connTable_req     store (host, s_axis_qp_conn_interface): every field overwritten
-// 3. tx_exhConnTable_req   lookup, only remote_qpn on tx_connTable2exh_rsp (tx_hdr_ext: remote QPN of a SACK)
+// 1. tx_sched_2_conn_table   lookup, the whole entry on conn_table_2_tx_out_meta
+// 2. s_axis_qp_conn_interface     store (host, s_axis_qp_conn_interface): every field overwritten
+// 3. tx_hdr_ext_2_conn_table   lookup, only remote_qpn on conn_table_2_tx_hdr_ext (tx_hdr_ext: remote QPN of a SACK)
 // No unit test existed. Checks: store / look up on both ports with zero and max values, overwrite, priority and
 // read-after-write order when all three are pending, isolation across QPs, qpn >= MAX_QPS
 
@@ -56,39 +56,39 @@ namespace
 
     struct ConnTableTestBench
     {
-        hls::stream<ap_uint<16> >    tx_ibhconnTable_req;
-        hls::stream<ifConnReq>       qpi2connTable_req;
-        hls::stream<connTableEntry>  tx_connTable2ibh_rsp;
-        hls::stream<ap_uint<16> >    tx_exhConnTable_req;
-        hls::stream<ap_uint<24> >    tx_connTable2exh_rsp;
+        hls::stream<ap_uint<16> >    tx_sched_2_conn_table;
+        hls::stream<ifConnReq>       s_axis_qp_conn_interface;
+        hls::stream<connTableEntry>  conn_table_2_tx_out_meta;
+        hls::stream<ap_uint<16> >    tx_hdr_ext_2_conn_table;
+        hls::stream<ap_uint<24> >    conn_table_2_tx_hdr_ext;
 
         void tickOneCycle()
         {
-            conn_table<CONN_TABLE_INSTID>(tx_ibhconnTable_req, qpi2connTable_req, tx_connTable2ibh_rsp, tx_exhConnTable_req, tx_connTable2exh_rsp);
+            conn_table<CONN_TABLE_INSTID>(tx_sched_2_conn_table, s_axis_qp_conn_interface, conn_table_2_tx_out_meta, tx_hdr_ext_2_conn_table, conn_table_2_tx_hdr_ext);
         }
 
         void store(uint16_t qpn, uint32_t rqpn, const ap_uint<128>& ip, uint16_t port)
         {
-            qpi2connTable_req.write(ifConnReq(qpn, rqpn, ip, port));
+            s_axis_qp_conn_interface.write(ifConnReq(qpn, rqpn, ip, port));
             tickOneCycle();
         }
 
         bool answered;
         connTableEntry lookupIbh(uint16_t qpn)
         {
-            tx_ibhconnTable_req.write(qpn);
+            tx_sched_2_conn_table.write(qpn);
             tickOneCycle();
-            answered = tx_connTable2ibh_rsp.size() == 1 && tx_connTable2exh_rsp.empty();
+            answered = conn_table_2_tx_out_meta.size() == 1 && conn_table_2_tx_hdr_ext.empty();
             connTableEntry e;
             e.remote_qpn = 0; e.remote_ip_address = 0; e.remote_udp_port = 0;
-            return tx_connTable2ibh_rsp.empty() ? e : tx_connTable2ibh_rsp.read();
+            return conn_table_2_tx_out_meta.empty() ? e : conn_table_2_tx_out_meta.read();
         }
         uint32_t lookupExh(uint16_t qpn)
         {
-            tx_exhConnTable_req.write(qpn);
+            tx_hdr_ext_2_conn_table.write(qpn);
             tickOneCycle();
-            answered = tx_connTable2exh_rsp.size() == 1 && tx_connTable2ibh_rsp.empty();
-            return tx_connTable2exh_rsp.empty() ? 0 : tx_connTable2exh_rsp.read().to_uint();
+            answered = conn_table_2_tx_hdr_ext.size() == 1 && conn_table_2_tx_out_meta.empty();
+            return conn_table_2_tx_hdr_ext.empty() ? 0 : conn_table_2_tx_hdr_ext.read().to_uint();
         }
     };
 
@@ -141,39 +141,39 @@ namespace
     // all three pending: ibh lookup (old entry), store, exh lookup (new remote QPN), one per call
     void casePriority(ConnTableTestBench& tb, const FailFn& fail)
     {
-        tb.tx_exhConnTable_req.write(3);
-        tb.qpi2connTable_req.write(ifConnReq(3, 0x654321, IP_B, 0x5555));
-        tb.tx_ibhconnTable_req.write(3);
+        tb.tx_hdr_ext_2_conn_table.write(3);
+        tb.s_axis_qp_conn_interface.write(ifConnReq(3, 0x654321, IP_B, 0x5555));
+        tb.tx_sched_2_conn_table.write(3);
         tb.tickOneCycle();
-        if (tb.tx_connTable2ibh_rsp.size() != 1 || !tb.tx_connTable2exh_rsp.empty()) fail("call 1: not the ibh lookup served");
-        else if (tb.tx_connTable2ibh_rsp.read().remote_qpn != 0xABCDEF) fail("call 1: ibh lookup does not see the old entry");
-        if (tb.qpi2connTable_req.size() != 1 || tb.tx_exhConnTable_req.size() != 1) fail("call 1: more than one request served");
+        if (tb.conn_table_2_tx_out_meta.size() != 1 || !tb.conn_table_2_tx_hdr_ext.empty()) fail("call 1: not the ibh lookup served");
+        else if (tb.conn_table_2_tx_out_meta.read().remote_qpn != 0xABCDEF) fail("call 1: ibh lookup does not see the old entry");
+        if (tb.s_axis_qp_conn_interface.size() != 1 || tb.tx_hdr_ext_2_conn_table.size() != 1) fail("call 1: more than one request served");
         tb.tickOneCycle();
-        if (!tb.tx_connTable2ibh_rsp.empty() || !tb.tx_connTable2exh_rsp.empty()) fail("call 2: answer instead of the store");
-        if (!tb.qpi2connTable_req.empty() || tb.tx_exhConnTable_req.size() != 1) fail("call 2: not the store served");
+        if (!tb.conn_table_2_tx_out_meta.empty() || !tb.conn_table_2_tx_hdr_ext.empty()) fail("call 2: answer instead of the store");
+        if (!tb.s_axis_qp_conn_interface.empty() || tb.tx_hdr_ext_2_conn_table.size() != 1) fail("call 2: not the store served");
         tb.tickOneCycle();
-        if (tb.tx_connTable2exh_rsp.size() != 1) fail("call 3: exh lookup not answered");
-        else if (tb.tx_connTable2exh_rsp.read() != 0x654321) fail("call 3: exh lookup does not see the store");
+        if (tb.conn_table_2_tx_hdr_ext.size() != 1) fail("call 3: exh lookup not answered");
+        else if (tb.conn_table_2_tx_hdr_ext.read() != 0x654321) fail("call 3: exh lookup does not see the store");
         expectConn(fail, tb, 3, 0x654321, IP_B, 0x5555);
     }
 
     // ibh lookups every call: the store and the exh lookup wait (strict priority, by design), then are served, nothing lost
     void caseIbhStarves(ConnTableTestBench& tb, const FailFn& fail)
     {
-        tb.qpi2connTable_req.write(ifConnReq(4, 0x444444, IP_A, 0x4444));
-        tb.tx_exhConnTable_req.write(4);
+        tb.s_axis_qp_conn_interface.write(ifConnReq(4, 0x444444, IP_A, 0x4444));
+        tb.tx_hdr_ext_2_conn_table.write(4);
         for (int i = 0; i < 32; ++i) {
-            tb.tx_ibhconnTable_req.write(3);
+            tb.tx_sched_2_conn_table.write(3);
             tb.tickOneCycle();
-            if (tb.tx_connTable2ibh_rsp.size() != 1 || !tb.tx_connTable2exh_rsp.empty() || tb.qpi2connTable_req.size() != 1) {
+            if (tb.conn_table_2_tx_out_meta.size() != 1 || !tb.conn_table_2_tx_hdr_ext.empty() || tb.s_axis_qp_conn_interface.size() != 1) {
                 fail("call " + std::to_string(i) + ": not the ibh lookup served");
                 break;
             }
-            tb.tx_connTable2ibh_rsp.read();
+            tb.conn_table_2_tx_out_meta.read();
         }
         tb.tickOneCycle();
         tb.tickOneCycle();
-        if (tb.tx_connTable2exh_rsp.size() != 1 || tb.tx_connTable2exh_rsp.read() != 0x444444) fail("store / exh lookup lost after the ibh stream");
+        if (tb.conn_table_2_tx_hdr_ext.size() != 1 || tb.conn_table_2_tx_hdr_ext.read() != 0x444444) fail("store / exh lookup lost after the ibh stream");
     }
 
     // exh lookups queued: answered in order, one per call
@@ -181,13 +181,13 @@ namespace
     {
         const uint16_t qps[] = {255, 0, 3, 1, 4};
         const uint32_t exp[] = {0xFFFFFF, 0, 0x654321, 0x000001, 0x444444};
-        for (uint16_t q : qps) tb.tx_exhConnTable_req.write(q);
+        for (uint16_t q : qps) tb.tx_hdr_ext_2_conn_table.write(q);
         for (size_t i = 0; i < 5; ++i) {
             tb.tickOneCycle();
-            if (tb.tx_connTable2exh_rsp.size() != i + 1) fail("call " + std::to_string(i) + ": " + std::to_string(tb.tx_connTable2exh_rsp.size()) + " answers");
+            if (tb.conn_table_2_tx_hdr_ext.size() != i + 1) fail("call " + std::to_string(i) + ": " + std::to_string(tb.conn_table_2_tx_hdr_ext.size()) + " answers");
         }
-        for (size_t i = 0; i < 5 && !tb.tx_connTable2exh_rsp.empty(); ++i) {
-            const uint32_t r = tb.tx_connTable2exh_rsp.read().to_uint();
+        for (size_t i = 0; i < 5 && !tb.conn_table_2_tx_hdr_ext.empty(); ++i) {
+            const uint32_t r = tb.conn_table_2_tx_hdr_ext.read().to_uint();
             if (r != exp[i]) fail("answer " + std::to_string(i) + " " + ap_uint<24>(r).to_string(16) + " != " + ap_uint<24>(exp[i]).to_string(16));
         }
     }
@@ -280,13 +280,13 @@ int runConnTableTest()
         };
         tc.run(tb, fail);
         tb.tickOneCycle();
-        if (!tb.tx_ibhconnTable_req.empty() || !tb.qpi2connTable_req.empty() || !tb.tx_exhConnTable_req.empty()) fail("requests left");
-        if (!tb.tx_connTable2ibh_rsp.empty() || !tb.tx_connTable2exh_rsp.empty()) fail("stray answers");
-        while (!tb.tx_ibhconnTable_req.empty()) tb.tx_ibhconnTable_req.read();
-        while (!tb.qpi2connTable_req.empty()) tb.qpi2connTable_req.read();
-        while (!tb.tx_exhConnTable_req.empty()) tb.tx_exhConnTable_req.read();
-        while (!tb.tx_connTable2ibh_rsp.empty()) tb.tx_connTable2ibh_rsp.read();
-        while (!tb.tx_connTable2exh_rsp.empty()) tb.tx_connTable2exh_rsp.read();
+        if (!tb.tx_sched_2_conn_table.empty() || !tb.s_axis_qp_conn_interface.empty() || !tb.tx_hdr_ext_2_conn_table.empty()) fail("requests left");
+        if (!tb.conn_table_2_tx_out_meta.empty() || !tb.conn_table_2_tx_hdr_ext.empty()) fail("stray answers");
+        while (!tb.tx_sched_2_conn_table.empty()) tb.tx_sched_2_conn_table.read();
+        while (!tb.s_axis_qp_conn_interface.empty()) tb.s_axis_qp_conn_interface.read();
+        while (!tb.tx_hdr_ext_2_conn_table.empty()) tb.tx_hdr_ext_2_conn_table.read();
+        while (!tb.conn_table_2_tx_out_meta.empty()) tb.conn_table_2_tx_out_meta.read();
+        while (!tb.conn_table_2_tx_hdr_ext.empty()) tb.conn_table_2_tx_hdr_ext.read();
         failures += !ok;
     }
     // CONN 07 left every QP with its own entry

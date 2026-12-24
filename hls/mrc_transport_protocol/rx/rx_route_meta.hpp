@@ -6,11 +6,11 @@
 // kept separate from rx_route_data so routing data words never waits for UDP metadata
 template <int INSTID = 0>
 void rx_route_meta(
-	stream<ipUdpMeta>&    input,
-	stream<bool>&         splitIn,
-	stream<ipUdpMeta>&    dataOut,
-	stream<rxUdpInfo>&    dataInfoOut,
-	stream<ipUdpMeta>&    ctrlOut
+	stream<ipUdpMeta>&    s_axis_rx_meta,
+	stream<bool>&         rx_parse_bth_2_rx_route_meta,
+	stream<ipUdpMeta>&    rx_route_meta_2_rx_rsp_length,
+	stream<rxUdpInfo>&    rx_route_meta_2_rx_rsp_check,
+	stream<ipUdpMeta>&    rx_route_meta_2_rx_req_parse
 ) {
 #pragma HLS inline off
 #pragma HLS pipeline II=1
@@ -18,17 +18,17 @@ void rx_route_meta(
 	ipUdpMeta meta;
 	bool toCtrl;
 
-	if (!input.empty() && !splitIn.empty())
+	if (!s_axis_rx_meta.empty() && !rx_parse_bth_2_rx_route_meta.empty())
 	{
-		input.read(meta);
-		splitIn.read(toCtrl);
+		s_axis_rx_meta.read(meta);
+		rx_parse_bth_2_rx_route_meta.read(toCtrl);
 		if (toCtrl)
-			ctrlOut.write(meta);
+			rx_route_meta_2_rx_req_parse.write(meta);
 		else
 		{
-			dataOut.write(meta);
+			rx_route_meta_2_rx_rsp_length.write(meta);
 			// TODO: flow label (entropy[31:16]) once ipUdpMeta carries it, 0 until then (7.5.2.1)
-			dataInfoOut.write(rxUdpInfo(meta.length, meta.their_port, meta.tos(1, 0) == 3, meta.tos(7, 2))); // CE is ECN = 0b11
+			rx_route_meta_2_rx_rsp_check.write(rxUdpInfo(meta.length, meta.their_port, meta.tos(1, 0) == 3, meta.tos(7, 2))); // CE is ECN = 0b11
 		}
 	}
 }

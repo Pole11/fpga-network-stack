@@ -21,17 +21,17 @@ inline bool mrcNackRetriable(ap_uint<8> reason)
 // through the same FIFO as the write of the previous one, so back-to-back packets of a QP see the updated state
 template <int WIDTH, int INSTID = 0>
 void rx_req_fsm(
-	stream<mrcCtrlMeta<WIDTH> >& metaIn,
-	stream<reqStateRsp>&         stateTable_rsp,
-	stream<reqStateReq>&         stateTable_req,
+	stream<mrcCtrlMeta<WIDTH> >& rx_req_dispatch_2_rx_req_fsm,
+	stream<reqStateRsp>&         state_table_2_rx_req_fsm,
+	stream<reqStateReq>&         rx_req_fsm_2_state_table,
 #ifdef RETRANS_EN
-	stream<rxTimerUpdate>&       rxClearTimer_req,
-	stream<retransUpdate>&       rx2retrans_upd,
-	stream<retransmission>&      rx2retrans_req,
-	stream<ap_uint<16> >&        timeoutIn,        // Local ACK Timeout retry limit exceeded (transport_timer)
+	stream<rxTimerUpdate>&       rx_req_fsm_2_transport_timer,
+	stream<retransUpdate>&       rx_req_fsm_2_retransmitter_upd,
+	stream<retransmission>&      rx_req_fsm_2_retransmitter_req,
+	stream<ap_uint<16> >&        transport_timer_2_rx_req_fsm,        // Local ACK Timeout retry limit exceeded (transport_timer)
 #endif
-	stream<wqeErr>&              wqeErrIn,         // work request not sent: unsupported opcode or source buffer outside its region (tx_req_wqe)
-	stream<reqErrEvent>&         errOut
+	stream<wqeErr>&              tx_req_wqe_2_rx_req_fsm,         // work request not sent: unsupported opcode or source buffer outside its region (tx_req_wqe)
+	stream<reqErrEvent>&         rx_req_fsm_2_rx_req_out
 ) {
 #pragma HLS inline off
 #pragma HLS pipeline II=1
@@ -48,30 +48,30 @@ void rx_req_fsm(
 	switch (state)
 	{
 	case LOAD:
-		if (!metaIn.empty())
+		if (!rx_req_dispatch_2_rx_req_fsm.empty())
 		{
-			metaIn.read(m);
-			stateTable_req.write(reqStateReq(m.dest_qp(15, 0)));
+			rx_req_dispatch_2_rx_req_fsm.read(m);
+			rx_req_fsm_2_state_table.write(reqStateReq(m.dest_qp(15, 0)));
 			isTimeout = false;
 			isWqeErr = false;
 			state = PROCESS;
 		}
 #ifdef RETRANS_EN
-		else if (!timeoutIn.empty())
+		else if (!transport_timer_2_rx_req_fsm.empty())
 		{
-			m.dest_qp = timeoutIn.read();
-			stateTable_req.write(reqStateReq(m.dest_qp(15, 0)));
+			m.dest_qp = transport_timer_2_rx_req_fsm.read();
+			rx_req_fsm_2_state_table.write(reqStateReq(m.dest_qp(15, 0)));
 			isTimeout = true;
 			isWqeErr = false;
 			state = PROCESS;
 		}
 #endif
-		else if (!wqeErrIn.empty())
+		else if (!tx_req_wqe_2_rx_req_fsm.empty())
 		{
-			wqeErr e = wqeErrIn.read();
+			wqeErr e = tx_req_wqe_2_rx_req_fsm.read();
 			m.dest_qp = e.qpn;
 			isProtErr = e.prot;
-			stateTable_req.write(reqStateReq(m.dest_qp(15, 0)));
+			rx_req_fsm_2_state_table.write(reqStateReq(m.dest_qp(15, 0)));
 			isTimeout = false;
 			isWqeErr = true;
 			state = PROCESS;
@@ -79,9 +79,9 @@ void rx_req_fsm(
 		break;
 
 	case PROCESS:
-		if (!stateTable_rsp.empty())
+		if (!state_table_2_rx_req_fsm.empty())
 		{
-			stateTable_rsp.read(qp);
+			state_table_2_rx_req_fsm.read(qp);
 
 			// QP not set up, out of range or in ERROR (7.4.2, Table 7-3): silently drop, nothing is written or released
 			if (!qp.valid || m.dest_qp >= MAX_QPS)
@@ -108,7 +108,7 @@ void rx_req_fsm(
 				// Local ACK Timeout, retry limit exceeded: same as RC, Requestor Class B (Table 6-11)
 				std::cout << std::hex << "[rx_req_fsm " << INSTID << "]: local ACK timeout retries exceeded on qp "
 				          << qpn << " -> QP error" << std::dec << std::endl;
-				errOut.write(reqErrEvent(qpn, unack, 0, REQ_ERR_TIMEOUT));
+				rx_req_fsm_2_rx_req_out.write(reqErrEvent(qpn, unack, 0, REQ_ERR_TIMEOUT));
 				error = true;
 				dirty = true;
 			}
@@ -117,7 +117,7 @@ void rx_req_fsm(
 				// Local Operation Error - WQE or Local Memory Protection Error: same as RC, Requestor Class B (Table 6-11)
 				std::cout << std::hex << "[rx_req_fsm " << INSTID << "]: " << (isProtErr ? "local protection error" : "unsupported WQE")
 				          << " on qp " << qpn << " -> QP error" << std::dec << std::endl;
-				errOut.write(reqErrEvent(qpn, unack, 0, isProtErr ? REQ_ERR_LOCAL_PROT : REQ_ERR_LOCAL_WQE));
+				rx_req_fsm_2_rx_req_out.write(reqErrEvent(qpn, unack, 0, isProtErr ? REQ_ERR_LOCAL_PROT : REQ_ERR_LOCAL_WQE));
 				error = true;
 				dirty = true;
 			}
@@ -152,7 +152,7 @@ void rx_req_fsm(
 						// Class B (Tables 6-11, 6-12): no retransmission, the QP goes to ERROR
 						std::cout << std::hex << "[rx_req_fsm " << INSTID << "]: NAK code " << aeth.getAckValue()
 						          << " on qp " << m.dest_qp << " -> QP error" << std::dec << std::endl;
-						errOut.write(reqErrEvent(qpn, m.psn, aeth.getAckValue(), REQ_ERR_REMOTE_NAK));
+						rx_req_fsm_2_rx_req_out.write(reqErrEvent(qpn, m.psn, aeth.getAckValue(), REQ_ERR_REMOTE_NAK));
 						error = true;
 						dirty = true;
 					}
@@ -205,7 +205,7 @@ void rx_req_fsm(
 				}
 				else if (reason == NACK_UNEXP_EVENT)
 				{
-					errOut.write(reqErrEvent(qpn, npsn, reason, REQ_ERR_REMOTE_OP));
+					rx_req_fsm_2_rx_req_out.write(reqErrEvent(qpn, npsn, reason, REQ_ERR_REMOTE_OP));
 					error = true;
 					dirty = true;
 				}
@@ -216,7 +216,7 @@ void rx_req_fsm(
 					bool head = npsn == unack;
 					if (head && retries == MRC_REQ_MAX_RETRIES)
 					{
-						errOut.write(reqErrEvent(qpn, npsn, reason, REQ_ERR_RETRY_EXCEEDED));
+						rx_req_fsm_2_rx_req_out.write(reqErrEvent(qpn, npsn, reason, REQ_ERR_RETRY_EXCEEDED));
 						error = true;
 						dirty = true;
 					}
@@ -228,7 +228,7 @@ void rx_req_fsm(
 							dirty = true;
 						}
 #ifdef RETRANS_EN
-						rx2retrans_req.write(retransmission(qpn, npsn, true));
+						rx_req_fsm_2_retransmitter_req.write(retransmission(qpn, npsn, true));
 #endif
 					}
 				}
@@ -263,24 +263,24 @@ void rx_req_fsm(
 					// a SACK may already have moved unack_psn past this cack_psn. A stale ACK releases
 					// nothing, the retransmitter compares modulo 2^24.
 					if (m.op_code == MRC_ACK)
-						rx2retrans_upd.write(retransUpdate(qpn, cack, MRC_ACK));
+						rx_req_fsm_2_retransmitter_upd.write(retransUpdate(qpn, cack, MRC_ACK));
 #endif
 				}
 			}
 
 			if (dirty)
-				stateTable_req.write(reqStateReq(qpn, unack, retries, error));
+				rx_req_fsm_2_state_table.write(reqStateReq(qpn, unack, retries, error));
 
 #ifdef RETRANS_EN
 			if (advanced)
 			{
 				// everything sent is acknowledged -> stop, otherwise restart (7.2)
 				bool allAcked = (unack == (ap_uint<24>) (qp.max_psn_sent + 1));
-				rxClearTimer_req.write(rxTimerUpdate(qpn, allAcked));
+				rx_req_fsm_2_transport_timer.write(rxTimerUpdate(qpn, allAcked));
 			}
 			else if (error)
 			{
-				rxClearTimer_req.write(rxTimerUpdate(qpn, true));   // QP just entered ERROR
+				rx_req_fsm_2_transport_timer.write(rxTimerUpdate(qpn, true));   // QP just entered ERROR
 			}
 #endif
 			state = LOAD;

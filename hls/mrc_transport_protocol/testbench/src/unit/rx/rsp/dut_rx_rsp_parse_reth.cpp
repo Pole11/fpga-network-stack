@@ -15,13 +15,13 @@
 
 // it receives:
 // 1. input         packets that starts with RETH
-// 2. metaIn        op_code, mrcExt(hasMth, rqmsn, msn, hasTseth, txTimestamp, tsr, hasImmDt, immDt)
+// 2. rx_rsp_parse_meth_2_rx_rsp_parse_reth_meta        op_code, mrcExt(hasMth, rqmsn, msn, hasTseth, txTimestamp, tsr, hasImmDt, immDt)
 // it outputs       
-// 1. exhMetaFifo   numPkg (do we really need it?), rqmsn (METH RQMSN, 0 without METH) for the max_wimm_inflight check in rx_rsp_check,
+// 1. rx_rsp_parse_reth_2_rx_rsp_check   numPkg (do we really need it?), rqmsn (METH RQMSN, 0 without METH) for the max_wimm_inflight check in rx_rsp_check,
 //                  txTimestamp (TSETH), dmaLen (RETH DMA length, 0 without RETH) for the length checks in rx_rsp_check,
 //                  keyOk / room (RETH against the QP's memory region) for the R_Key check in rx_rsp_check
-// 4. mrReqOut      one memory region lookup (qpn) per packet with a RETH, answered on mrRspIn by the bench like mr_table
-// 2. metaOut       op_code, RETH fields, hasImmDt*, immDt*
+// 4. rx_rsp_parse_reth_2_mr_table      one memory region lookup (qpn) per packet with a RETH, answered on mr_table_2_rx_rsp_parse_reth by the bench like mr_table
+// 2. rx_rsp_parse_reth_2_rx_rsp_length       op_code, RETH fields, hasImmDt*, immDt*
 // 3. output        the packet
 
 namespace
@@ -51,7 +51,7 @@ namespace
         uint32_t packet_immDt;
         std::vector<uint8_t> payload;
 
-        // expected: metaOut (RETH fields only checked if exp_hasReth)
+        // expected: rx_rsp_parse_reth_2_rx_rsp_length (RETH fields only checked if exp_hasReth)
         bool exp_hasReth;
         uint64_t exp_va;
         uint32_t exp_r_key;
@@ -77,14 +77,14 @@ namespace
 
     struct RxProcessExhTestBench 
     {
-        hls::stream<net_axis<DATA_WIDTH> > input;
-        hls::stream<exhOpMeta>             metaIn;
+        hls::stream<net_axis<DATA_WIDTH> > rx_rsp_parse_meth_2_rx_rsp_parse_reth_data;
+        hls::stream<exhOpMeta>             rx_rsp_parse_meth_2_rx_rsp_parse_reth_meta;
 
-        hls::stream<exhMeta>               exhMetaFifo;
-        hls::stream<ExHeader<DATA_WIDTH> > metaOut;
-        hls::stream<net_axis<DATA_WIDTH> > output;
-        hls::stream<ap_uint<16> >          mrReqOut;
-        hls::stream<mrEntry>               mrRspIn;
+        hls::stream<exhMeta>               rx_rsp_parse_reth_2_rx_rsp_check;
+        hls::stream<ExHeader<DATA_WIDTH> > rx_rsp_parse_reth_2_rx_rsp_length;
+        hls::stream<net_axis<DATA_WIDTH> > rx_rsp_parse_reth_2_rx_rsp_drop;
+        hls::stream<ap_uint<16> >          rx_rsp_parse_reth_2_mr_table;
+        hls::stream<mrEntry>               mr_table_2_rx_rsp_parse_reth;
 
         mrEntry mr;           // what the lookup returns
         size_t  mrLookups = 0;
@@ -93,18 +93,18 @@ namespace
         void tickOneCycle()
         {
             rx_rsp_parse_reth<DATA_WIDTH, RX_PROCESS_EXH_INSTID>(
-                input,
-                metaIn,
-                exhMetaFifo,
-                metaOut,
-                output,
-                mrReqOut,
-                mrRspIn
+                rx_rsp_parse_meth_2_rx_rsp_parse_reth_data,
+                rx_rsp_parse_meth_2_rx_rsp_parse_reth_meta,
+                rx_rsp_parse_reth_2_rx_rsp_check,
+                rx_rsp_parse_reth_2_rx_rsp_length,
+                rx_rsp_parse_reth_2_rx_rsp_drop,
+                rx_rsp_parse_reth_2_mr_table,
+                mr_table_2_rx_rsp_parse_reth
             );
             // mr_table: one cycle later
-            if (!mrReqOut.empty()) {
-                mrQpn = mrReqOut.read();
-                mrRspIn.write(mr);
+            if (!rx_rsp_parse_reth_2_mr_table.empty()) {
+                mrQpn = rx_rsp_parse_reth_2_mr_table.read();
+                mr_table_2_rx_rsp_parse_reth.write(mr);
                 mrLookups++;
             }
         }
@@ -157,22 +157,22 @@ namespace
             if (got != exp) fail(field + " 0x" + [&]{ std::ostringstream s; s << std::hex << got << " != 0x" << exp; return s.str(); }());
         };
 
-        // exhMetaFifo: one per packet
-        expect("exhMetaFifo count", tb.exhMetaFifo.size(), 1);
-        if (!tb.exhMetaFifo.empty()) {
-            const exhMeta e = tb.exhMetaFifo.read();
+        // rx_rsp_parse_reth_2_rx_rsp_check: one per packet
+        expect("rx_rsp_parse_reth_2_rx_rsp_check count", tb.rx_rsp_parse_reth_2_rx_rsp_check.size(), 1);
+        if (!tb.rx_rsp_parse_reth_2_rx_rsp_check.empty()) {
+            const exhMeta e = tb.rx_rsp_parse_reth_2_rx_rsp_check.read();
             expect("exhMeta.numPkg", e.numPkg, 1);
-            expect("exhMeta.rqmsn",  e.rqmsn,  tc.exp_rqmsn); // same RQMSN as metaOut
+            expect("exhMeta.rqmsn",  e.rqmsn,  tc.exp_rqmsn); // same RQMSN as rx_rsp_parse_reth_2_rx_rsp_length
             expect("exhMeta.txTimestamp", e.txTimestamp, tc.exp_txTimestamp); // reflected in the SACK
             expect("exhMeta.dmaLen", e.dmaLen, tc.exp_hasReth ? tc.exp_dmalen : 0); // RETH DMA length, for the length checks in rx_rsp_check
             expect("exhMeta.keyOk",  e.keyOk,  tc.exp_keyOk);
             expect("exhMeta.room",   e.room,   tc.exp_room);
         }
 
-        // metaOut: one per packet, RETH fields + MRC extension headers (+ ImmDt parsed here)
-        expect("metaOut count", tb.metaOut.size(), 1);
-        if (!tb.metaOut.empty()) {
-            ExHeader<DATA_WIDTH> m = tb.metaOut.read();
+        // rx_rsp_parse_reth_2_rx_rsp_length: one per packet, RETH fields + MRC extension headers (+ ImmDt parsed here)
+        expect("rx_rsp_parse_reth_2_rx_rsp_length count", tb.rx_rsp_parse_reth_2_rx_rsp_length.size(), 1);
+        if (!tb.rx_rsp_parse_reth_2_rx_rsp_length.empty()) {
+            ExHeader<DATA_WIDTH> m = tb.rx_rsp_parse_reth_2_rx_rsp_length.read();
             if (tc.exp_hasReth) {
                 RdmaExHeader<DATA_WIDTH> reth = m.getRdmaHeader();
                 expect("RETH.va",     reth.getVirtualAddress(), tc.exp_va);
@@ -190,9 +190,9 @@ namespace
         }
 
         // output: every word, unchanged (RETH and ImmDt are removed later, by the shifters)
-        expect("output word count", tb.output.size(), sentWords.size());
-        for (size_t i = 0; i < sentWords.size() && !tb.output.empty(); ++i) {
-            const net_axis<DATA_WIDTH> word = tb.output.read();
+        expect("output word count", tb.rx_rsp_parse_reth_2_rx_rsp_drop.size(), sentWords.size());
+        for (size_t i = 0; i < sentWords.size() && !tb.rx_rsp_parse_reth_2_rx_rsp_drop.empty(); ++i) {
+            const net_axis<DATA_WIDTH> word = tb.rx_rsp_parse_reth_2_rx_rsp_drop.read();
             if (word.data != sentWords[i].data) fail("output word " + std::to_string(i) + ": data changed");
             if (word.keep != sentWords[i].keep) fail("output word " + std::to_string(i) + ": keep changed");
             if (word.last != sentWords[i].last) fail("output word " + std::to_string(i) + ": last " + std::to_string(word.last.to_uint()));
@@ -201,25 +201,25 @@ namespace
         // one lookup of the packet's QP for a RETH packet, none otherwise
         expect("memory region lookups", tb.mrLookups, tc.hasMeth ? 1 : 0);
         if (tc.hasMeth) expect("memory region lookup qpn", tb.mrQpn, 0x0042);
-        if (!tb.mrRspIn.empty()) fail("memory region response not consumed");
+        if (!tb.mr_table_2_rx_rsp_parse_reth.empty()) fail("memory region response not consumed");
         // both inputs consumed
-        if (!tb.input.empty())  fail("input words not consumed");
-        if (!tb.metaIn.empty()) fail("metaIn not consumed");
+        if (!tb.rx_rsp_parse_meth_2_rx_rsp_parse_reth_data.empty())  fail("input words not consumed");
+        if (!tb.rx_rsp_parse_meth_2_rx_rsp_parse_reth_meta.empty()) fail("rx_rsp_parse_meth_2_rx_rsp_parse_reth_meta not consumed");
 
         // whatever is left must not leak into the next test case
-        while (!tb.exhMetaFifo.empty()) tb.exhMetaFifo.read();
-        while (!tb.metaOut.empty())     tb.metaOut.read();
-        while (!tb.output.empty())      tb.output.read();
-        while (!tb.input.empty())       tb.input.read();
-        while (!tb.metaIn.empty())      tb.metaIn.read();
-        while (!tb.mrRspIn.empty())     tb.mrRspIn.read();
+        while (!tb.rx_rsp_parse_reth_2_rx_rsp_check.empty()) tb.rx_rsp_parse_reth_2_rx_rsp_check.read();
+        while (!tb.rx_rsp_parse_reth_2_rx_rsp_length.empty())     tb.rx_rsp_parse_reth_2_rx_rsp_length.read();
+        while (!tb.rx_rsp_parse_reth_2_rx_rsp_drop.empty())      tb.rx_rsp_parse_reth_2_rx_rsp_drop.read();
+        while (!tb.rx_rsp_parse_meth_2_rx_rsp_parse_reth_data.empty())       tb.rx_rsp_parse_meth_2_rx_rsp_parse_reth_data.read();
+        while (!tb.rx_rsp_parse_meth_2_rx_rsp_parse_reth_meta.empty())      tb.rx_rsp_parse_meth_2_rx_rsp_parse_reth_meta.read();
+        while (!tb.mr_table_2_rx_rsp_parse_reth.empty())     tb.mr_table_2_rx_rsp_parse_reth.read();
         tb.mrLookups = 0;
 
         return returnValue;
     }
 
-    // Requests (every MRC write opcode carries a RETH): the MRC fields of metaIn are passed through, the *_IMM opcodes
-    // overwrite hasImmDt / immDt with the ImmDt of the packet. Anything else goes through NO_HEADER: metaOut is an
+    // Requests (every MRC write opcode carries a RETH): the MRC fields of rx_rsp_parse_meth_2_rx_rsp_parse_reth_meta are passed through, the *_IMM opcodes
+    // overwrite hasImmDt / immDt with the ImmDt of the packet. Anything else goes through NO_HEADER: rx_rsp_parse_reth_2_rx_rsp_length is an
     // empty ExHeader, MRC fields all zero. rx_rsp_parse_meth always sends hasImmDt false, immDt 0 (rows 01-18)
     const ProcessExhTestCase processExhTestCases[] = {
         // !!! probably I should also test what happens when you send non coherent information, something like MRC_ACK and hasMeth = true
@@ -273,7 +273,7 @@ namespace
          .va = 0x0000000000053000ULL, .r_key = 0x1111, .dmalen = 45, .packet_immDt = 0x0BADF00E, .payload = buildWritePayload(45, 0x83),
          .exp_hasReth = true, .exp_va = 0x0000000000053000ULL, .exp_r_key = 0x1111, .exp_dmalen = 45, .exp_hasMeth = true, .exp_rqmsn = 0x0016, .exp_msn = 0x0017, .exp_hasTseth = false, .exp_txTimestamp = 0, .exp_tsr = false, .exp_hasImmDt = true, .exp_immDt = 0x0BADF00E},
 
-        // no RETH: NO_HEADER, packet passed through unchanged, MRC fields of metaIn NOT passed through (all zero)
+        // no RETH: NO_HEADER, packet passed through unchanged, MRC fields of rx_rsp_parse_meth_2_rx_rsp_parse_reth_meta NOT passed through (all zero)
         {.name = "RETH 15 ACK", .op_code = MRC_ACK, .hasMeth = false, .rqmsn = 0x0020, .msn = 0x0021, .hasTseth = true, .txTimestamp = 0x0022, .tsr = true, .hasImmDt = true, .mrcExt_immDt = 0x23242526,
          .va = 0, .r_key = 0, .dmalen = 0, .packet_immDt = 0, .payload = buildWritePayload(4, 0x90),
          .exp_hasReth = false, .exp_va = 0, .exp_r_key = 0, .exp_dmalen = 0, .exp_hasMeth = false, .exp_rqmsn = 0, .exp_msn = 0, .exp_hasTseth = false, .exp_txTimestamp = 0, .exp_tsr = false, .exp_hasImmDt = false, .exp_immDt = 0},
@@ -289,7 +289,7 @@ namespace
          .va = 0x0000000000061000ULL, .r_key = 0x2222, .dmalen = 200, .packet_immDt = 0, .payload = buildWritePayload(200, 0xA1),
          .exp_hasReth = true, .exp_va = 0x0000000000061000ULL, .exp_r_key = 0x2222, .exp_dmalen = 200, .exp_hasMeth = true, .exp_rqmsn = 0x0032, .exp_msn = 0x0033, .exp_hasTseth = true, .exp_txTimestamp = 0x0034, .exp_tsr = false, .exp_hasImmDt = false, .exp_immDt = 0},
 
-        // ImmDt fields already set in metaIn: an *_IMM opcode overwrites them with the ImmDt of the packet,
+        // ImmDt fields already set in rx_rsp_parse_meth_2_rx_rsp_parse_reth_meta: an *_IMM opcode overwrites them with the ImmDt of the packet,
         // CURRENT BEHAVIOUR: any other opcode passes them through unchanged
         {.name = "RETH 19 IMM overwrites meta", .op_code = MRC_RDMA_WRITE_ONLY_IMM, .hasMeth = true, .rqmsn = 0x0040, .msn = 0x0041, .hasTseth = false, .txTimestamp = 0, .tsr = false, .hasImmDt = true, .mrcExt_immDt = 0xFFFFFFFF,
          .va = 0x0000000000070000ULL, .r_key = 0x3333, .dmalen = 64, .packet_immDt = 0x0A0B0C0D, .payload = buildWritePayload(64, 0xB0),
@@ -337,7 +337,7 @@ int runRxRspParseRethTest()
         std::cout << "\n" << tc.name << "\n" << std::endl;
 
         const std::vector<uint8_t> packet = buildProcessExhPacket(tc);
-        tb.metaIn.write(buildExhOpMeta(tc));
+        tb.rx_rsp_parse_meth_2_rx_rsp_parse_reth_meta.write(buildExhOpMeta(tc));
         tb.mr = mrEntry();
         tb.mr.valid = tc.mr_valid;
         tb.mr.key   = tc.mr_key;
@@ -359,7 +359,7 @@ int runRxRspParseRethTest()
             wordToSend.last = byteIndex + bytesPerWord >= packet.size();
 
             words.push_back(wordToSend);
-            tb.input.write(wordToSend);
+            tb.rx_rsp_parse_meth_2_rx_rsp_parse_reth_data.write(wordToSend);
         }
 
         for (size_t c = 0; c < words.size() + 3; ++c) tb.tickOneCycle(); // META, the region lookup, then one word per call

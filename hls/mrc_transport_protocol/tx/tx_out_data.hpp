@@ -5,8 +5,8 @@
 // Puts the BTH in front of each packet and sends it to the network (m_axis_tx_data)
 template <int WIDTH, int INSTID = 0>
 void tx_out_data(
-	stream<BaseTransportHeader<WIDTH> >& headerIn,
-	stream<net_axis<WIDTH> >& payloadIn,
+	stream<BaseTransportHeader<WIDTH> >& tx_hdr_bth_2_tx_out_data,
+	stream<net_axis<WIDTH> >& tx_shift_bth_2_tx_out_data,
 	stream<net_axis<WIDTH> >& m_axis_tx_data,
 	ap_uint<32>& regIbvCountTx
 ) {
@@ -23,9 +23,9 @@ void tx_out_data(
 	switch (state)
 	{
 	case GET_HEADER:
-		if (!headerIn.empty())
+		if (!tx_hdr_bth_2_tx_out_data.empty())
 		{
-			headerIn.read(header);
+			tx_hdr_bth_2_tx_out_data.read(header);
 			if (BTH_SIZE >= WIDTH)
 			{
 				state = HEADER;
@@ -53,9 +53,9 @@ void tx_out_data(
 	}
 		break;
 	case PARTIAL_HEADER:
-		if (!payloadIn.empty())
+		if (!tx_shift_bth_2_tx_out_data.empty())
 		{
-			payloadIn.read(currWord);
+			tx_shift_bth_2_tx_out_data.read(currWord);
 #ifdef DBG_FULL
 			std::cout << "[tx_out_data " << INSTID << "]: IBH PARTIAL PAYLOAD" << std::endl;
 			print(std::cout, currWord);
@@ -80,9 +80,9 @@ void tx_out_data(
 		}
 		break;
 	case BODY:
-		if (!payloadIn.empty())
+		if (!tx_shift_bth_2_tx_out_data.empty())
 		{
-			payloadIn.read(currWord);
+			tx_shift_bth_2_tx_out_data.read(currWord);
 			m_axis_tx_data.write(currWord);
 
 #ifdef DBG_FULL

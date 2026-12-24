@@ -11,22 +11,22 @@
 #include "mrc_transport_protocol/rx/rsp/rx_rsp_fsm.hpp"
 
 // rx_rsp_fsm gets one packet accepted by rx_rsp_check at a time:
-// 1. metaIn (ibhMeta)            op_code, dest_qp, padCnt and the decisions of rx_rsp_check: msnInc (messages completed by this packet),
+// 1. rx_rsp_check_2_rx_rsp_fsm (ibhMeta)            op_code, dest_qp, padCnt and the decisions of rx_rsp_check: msnInc (messages completed by this packet),
 //                                immInc (WriteIMMs completed), cack (cack_psn after the packet), ackReq, rqmsnHead (RQMSN ring head before)
-// 2. headerInput (ExHeader)      RETH + mrcExt (METH rqmsn, TSETH, ImmDt), paired with metaIn
-// 3. udpLengthFifo               UDP length, from rx_rsp_length
-// 4. msnTable2rxExh_rsp          MSN of the QP, answer to the read it writes on rxExh2msnTable_upd_req
+// 2. rx_rsp_length_2_rx_rsp_fsm_hdr (ExHeader)      RETH + mrcExt (METH rqmsn, TSETH, ImmDt), paired with rx_rsp_check_2_rx_rsp_fsm
+// 3. rx_rsp_length_2_rx_rsp_fsm_len               UDP length, from rx_rsp_length
+// 4. msn_table_2_rx_rsp_fsm          MSN of the QP, answer to the read it writes on rx_rsp_fsm_2_msn_table
 // it outputs, per packet:
-// 1. rxExh2msnTable_upd_req      one read (qpn) per packet, then the write old MSN + msnInc (24-bit) only when msnInc != 0. Same stream:
+// 1. rx_rsp_fsm_2_msn_table      one read (qpn) per packet, then the write old MSN + msnInc (24-bit) only when msnInc != 0. Same stream:
 //                                the read of the next packet comes after the write of this one, so it sees the new MSN
-// 2. memoryWriteCmd              when the payload is not empty: {op, qpn, addr = RETH va, len = payload, lst = immInc != 0 (6.3.2)}
+// 2. m_axis_mem_write_cmd              when the payload is not empty: {op, qpn, addr = RETH va, len = payload, lst = immInc != 0 (6.3.2)}
 //                                payload = UDP length - (UDP 8 + BTH 12 + METH 4 + TSETH 4? + RETH 16 + ImmDt 4? + ICRC 4) - padCnt
 //                                a zero-length Write accesses no memory (6.2.2.2): no command
-// 3. rxExh2immTable_req          when the opcode carries an ImmDt or immInc != 0: {qpn, hasImmDt, rqmsn, immDt, head = rqmsnHead, immInc,
+// 3. rx_rsp_fsm_2_imm_table          when the opcode carries an ImmDt or immInc != 0: {qpn, hasImmDt, rqmsn, immDt, head = rqmsnHead, immInc,
 //                                noData = zero-length}
-// 4. rx_exhEventMetaFifo         Transport ACK (6.3.1) only when ackReq: {qpn, psn = cack, msn = old MSN + msnInc}
-// 5. rx_pkgSplitTypeFifo         every packet: {op, drop = zero-length}
-// 6. rx_pkgShiftTypeFifo         when the payload is not empty: {SHIFT_RETH_IMM for *_IMM else SHIFT_RETH, qpn, padCnt}
+// 4. rx_rsp_fsm_2_rx_ack_merge         Transport ACK (6.3.1) only when ackReq: {qpn, psn = cack, msn = old MSN + msnInc}
+// 5. rx_rsp_fsm_2_rx_rsp_payload_split         every packet: {op, drop = zero-length}
+// 6. rx_rsp_fsm_2_rx_rsp_payload_merge         when the payload is not empty: {SHIFT_RETH_IMM for *_IMM else SHIFT_RETH, qpn, padCnt}
 // nothing comes out of a packet before its meta, header, UDP length and MSN are all there
 
 namespace
@@ -124,28 +124,28 @@ namespace
         return h;
     }
 
-    // what rx_rsp_fsm writes on rxExh2msnTable_upd_req, as seen by the bench
+    // what rx_rsp_fsm writes on rx_rsp_fsm_2_msn_table, as seen by the bench
     struct MsnReqLog { uint16_t qpn; bool write; uint32_t msn; };
 
     struct RxExhFsmTestBench
     {
-        hls::stream<psnPkg>               m_axis_dbg;
-        hls::stream<ibhMeta>              metaIn;
-        hls::stream<ap_uint<16> >         udpLengthFifo;
-        hls::stream<dmaState>             msnTable2rxExh_rsp;
-        hls::stream<ExHeader<DATA_WIDTH> > headerInput;
-        hls::stream<memCmd>               memoryWriteCmd;
-        hls::stream<rxMsnReq>             rxExh2msnTable_upd_req;
-        hls::stream<rxImmReq>             rxExh2immTable_req;
-        hls::stream<ackEvent>             rx_exhEventMetaFifo;
-        hls::stream<pkgSplit>             rx_pkgSplitTypeFifo;
-        hls::stream<pkgShift>             rx_pkgShiftTypeFifo;
+        hls::stream<psnPkg>               m_axis_dbg_2;
+        hls::stream<ibhMeta>              rx_rsp_check_2_rx_rsp_fsm;
+        hls::stream<ap_uint<16> >         rx_rsp_length_2_rx_rsp_fsm_len;
+        hls::stream<dmaState>             msn_table_2_rx_rsp_fsm;
+        hls::stream<ExHeader<DATA_WIDTH> > rx_rsp_length_2_rx_rsp_fsm_hdr;
+        hls::stream<memCmd>               m_axis_mem_write_cmd;
+        hls::stream<rxMsnReq>             rx_rsp_fsm_2_msn_table;
+        hls::stream<rxImmReq>             rx_rsp_fsm_2_imm_table;
+        hls::stream<ackEvent>             rx_rsp_fsm_2_rx_ack_merge;
+        hls::stream<pkgSplit>             rx_rsp_fsm_2_rx_rsp_payload_split;
+        hls::stream<pkgShift>             rx_rsp_fsm_2_rx_rsp_payload_merge;
 
         void tickOneCycle()
         {
-            rx_rsp_fsm<DATA_WIDTH, RX_EXH_FSM_INSTID>(m_axis_dbg, metaIn, udpLengthFifo, msnTable2rxExh_rsp, headerInput,
-                                                     memoryWriteCmd, rxExh2msnTable_upd_req, rxExh2immTable_req,
-                                                     rx_exhEventMetaFifo, rx_pkgSplitTypeFifo, rx_pkgShiftTypeFifo);
+            rx_rsp_fsm<DATA_WIDTH, RX_EXH_FSM_INSTID>(m_axis_dbg_2, rx_rsp_check_2_rx_rsp_fsm, rx_rsp_length_2_rx_rsp_fsm_len, msn_table_2_rx_rsp_fsm, rx_rsp_length_2_rx_rsp_fsm_hdr,
+                                                     m_axis_mem_write_cmd, rx_rsp_fsm_2_msn_table, rx_rsp_fsm_2_imm_table,
+                                                     rx_rsp_fsm_2_rx_ack_merge, rx_rsp_fsm_2_rx_rsp_payload_split, rx_rsp_fsm_2_rx_rsp_payload_merge);
         }
     };
 
@@ -184,15 +184,15 @@ namespace
         for (int c = 0; c < cycles; ++c) {
             for (size_t i = 0; i < n; ++i) {
                 const int t = (int) i * s.metaGap;
-                if (t == c) { tb.metaIn.write(buildMeta(tc.pkts[i])); metas++; }
-                if (t + s.headerLag == c) { tb.headerInput.write(buildHeader(tc.pkts[i])); headers++; }
-                if ((s.lenLag < 0 ? 0 : t + s.lenLag) == c) { tb.udpLengthFifo.write(tc.pkts[i].udpLen); lens++; }
+                if (t == c) { tb.rx_rsp_check_2_rx_rsp_fsm.write(buildMeta(tc.pkts[i])); metas++; }
+                if (t + s.headerLag == c) { tb.rx_rsp_length_2_rx_rsp_fsm_hdr.write(buildHeader(tc.pkts[i])); headers++; }
+                if ((s.lenLag < 0 ? 0 : t + s.lenLag) == c) { tb.rx_rsp_length_2_rx_rsp_fsm_len.write(tc.pkts[i].udpLen); lens++; }
             }
             for (auto it = pendingRsp.begin(); it != pendingRsp.end();) {
                 if (it->first == c) {
                     dmaState d;
                     d.msn = it->second; d.vaddr = 0; d.dma_length = 0; d.r_key = 0; d.lst = 0;
-                    tb.msnTable2rxExh_rsp.write(d);
+                    tb.msn_table_2_rx_rsp_fsm.write(d);
                     rsps++;
                     it = pendingRsp.erase(it);
                 } else ++it;
@@ -200,18 +200,18 @@ namespace
 
             tb.tickOneCycle();
 
-            while (!tb.rxExh2msnTable_upd_req.empty()) {
-                const rxMsnReq r = tb.rxExh2msnTable_upd_req.read();
+            while (!tb.rx_rsp_fsm_2_msn_table.empty()) {
+                const rxMsnReq r = tb.rx_rsp_fsm_2_msn_table.read();
                 reqLog.push_back({(uint16_t) r.qpn, r.write, (uint32_t) r.msn});
                 if (r.write) msnModel[r.qpn] = r.msn;
                 else         pendingRsp.push_back({c + 1 + s.rspLatency, msnModel[r.qpn]});
             }
-            while (!tb.memoryWriteCmd.empty())      cmds.push_back(tb.memoryWriteCmd.read());
-            while (!tb.rxExh2immTable_req.empty())  imms.push_back(tb.rxExh2immTable_req.read());
-            while (!tb.rx_exhEventMetaFifo.empty()) acks.push_back(tb.rx_exhEventMetaFifo.read());
-            while (!tb.rx_pkgShiftTypeFifo.empty()) shifts.push_back(tb.rx_pkgShiftTypeFifo.read());
-            while (!tb.rx_pkgSplitTypeFifo.empty()) splits.push_back(tb.rx_pkgSplitTypeFifo.read());
-            while (!tb.m_axis_dbg.empty())          tb.m_axis_dbg.read();
+            while (!tb.m_axis_mem_write_cmd.empty())      cmds.push_back(tb.m_axis_mem_write_cmd.read());
+            while (!tb.rx_rsp_fsm_2_imm_table.empty())  imms.push_back(tb.rx_rsp_fsm_2_imm_table.read());
+            while (!tb.rx_rsp_fsm_2_rx_ack_merge.empty()) acks.push_back(tb.rx_rsp_fsm_2_rx_ack_merge.read());
+            while (!tb.rx_rsp_fsm_2_rx_rsp_payload_merge.empty()) shifts.push_back(tb.rx_rsp_fsm_2_rx_rsp_payload_merge.read());
+            while (!tb.rx_rsp_fsm_2_rx_rsp_payload_split.empty()) splits.push_back(tb.rx_rsp_fsm_2_rx_rsp_payload_split.read());
+            while (!tb.m_axis_dbg_2.empty())          tb.m_axis_dbg_2.read();
 
             // a packet is done (pkgSplit, written for every packet) only once all its inputs exist
             const size_t avail = std::min(std::min(metas, headers), std::min(lens, rsps));
@@ -223,10 +223,10 @@ namespace
                 fail("call " + std::to_string(c) + ": MSN read without a packet");
         }
 
-        if (!tb.metaIn.empty())             fail("metaIn not consumed");
-        if (!tb.headerInput.empty())        fail("headerInput not consumed");
-        if (!tb.udpLengthFifo.empty())      fail("udpLengthFifo not consumed");
-        if (!tb.msnTable2rxExh_rsp.empty()) fail("MSN response not consumed");
+        if (!tb.rx_rsp_check_2_rx_rsp_fsm.empty())             fail("rx_rsp_check_2_rx_rsp_fsm not consumed");
+        if (!tb.rx_rsp_length_2_rx_rsp_fsm_hdr.empty())        fail("rx_rsp_length_2_rx_rsp_fsm_hdr not consumed");
+        if (!tb.rx_rsp_length_2_rx_rsp_fsm_len.empty())      fail("rx_rsp_length_2_rx_rsp_fsm_len not consumed");
+        if (!tb.msn_table_2_rx_rsp_fsm.empty()) fail("MSN response not consumed");
         if (!pendingRsp.empty())            fail("MSN response not consumed");
 
         // MSN table requests: read, then write (only when msnInc != 0), packet after packet
@@ -419,31 +419,31 @@ namespace
     template <int INSTID>
     struct CompletionPipelineBench
     {
-        hls::stream<psnPkg>               m_axis_dbg;
-        hls::stream<ibhMeta>              metaIn;
-        hls::stream<ap_uint<16> >         udpLengthFifo;
-        hls::stream<ExHeader<DATA_WIDTH> > headerInput;
-        hls::stream<memCmd>               memoryWriteCmd;
-        hls::stream<ackEvent>             rx_exhEventMetaFifo;
-        hls::stream<pkgSplit>             rx_pkgSplitTypeFifo;
-        hls::stream<pkgShift>             rx_pkgShiftTypeFifo;
+        hls::stream<psnPkg>               m_axis_dbg_2;
+        hls::stream<ibhMeta>              rx_rsp_check_2_rx_rsp_fsm;
+        hls::stream<ap_uint<16> >         rx_rsp_length_2_rx_rsp_fsm_len;
+        hls::stream<ExHeader<DATA_WIDTH> > rx_rsp_length_2_rx_rsp_fsm_hdr;
+        hls::stream<memCmd>               m_axis_mem_write_cmd;
+        hls::stream<ackEvent>             rx_rsp_fsm_2_rx_ack_merge;
+        hls::stream<pkgSplit>             rx_rsp_fsm_2_rx_rsp_payload_split;
+        hls::stream<pkgShift>             rx_rsp_fsm_2_rx_rsp_payload_merge;
         // internal
-        hls::stream<dmaState>             msnTable2rxExh_rsp;
-        hls::stream<rxMsnReq>             rxExh2msnTable_upd_req;
-        hls::stream<rxImmReq>             rxExh2immTable_req;
+        hls::stream<dmaState>             msn_table_2_rx_rsp_fsm;
+        hls::stream<rxMsnReq>             rx_rsp_fsm_2_msn_table;
+        hls::stream<rxImmReq>             rx_rsp_fsm_2_imm_table;
         // msn_table ports of tx (tx_hdr_ext) and qp_ctrl
-        hls::stream<ap_uint<16> >         txExh2msnTable_req;
-        hls::stream<ifMsnReq>             if2msnTable_init;
-        hls::stream<txMsnRsp>             msnTable2txExh_rsp;
+        hls::stream<ap_uint<16> >         tx_hdr_ext_2_msn_table;
+        hls::stream<ifMsnReq>             qp_ctrl_2_msn_table;
+        hls::stream<txMsnRsp>             msn_table_2_tx_hdr_ext;
         hls::stream<immMeta>              m_axis_rx_imm_meta;
 
         void tickOneCycle()
         {
-            rx_rsp_fsm<DATA_WIDTH, INSTID>(m_axis_dbg, metaIn, udpLengthFifo, msnTable2rxExh_rsp, headerInput,
-                                          memoryWriteCmd, rxExh2msnTable_upd_req, rxExh2immTable_req,
-                                          rx_exhEventMetaFifo, rx_pkgSplitTypeFifo, rx_pkgShiftTypeFifo);
-            msn_table<INSTID>(rxExh2msnTable_upd_req, txExh2msnTable_req, if2msnTable_init, msnTable2rxExh_rsp, msnTable2txExh_rsp);
-            imm_table<INSTID>(rxExh2immTable_req, m_axis_rx_imm_meta);
+            rx_rsp_fsm<DATA_WIDTH, INSTID>(m_axis_dbg_2, rx_rsp_check_2_rx_rsp_fsm, rx_rsp_length_2_rx_rsp_fsm_len, msn_table_2_rx_rsp_fsm, rx_rsp_length_2_rx_rsp_fsm_hdr,
+                                          m_axis_mem_write_cmd, rx_rsp_fsm_2_msn_table, rx_rsp_fsm_2_imm_table,
+                                          rx_rsp_fsm_2_rx_ack_merge, rx_rsp_fsm_2_rx_rsp_payload_split, rx_rsp_fsm_2_rx_rsp_payload_merge);
+            msn_table<INSTID>(rx_rsp_fsm_2_msn_table, tx_hdr_ext_2_msn_table, qp_ctrl_2_msn_table, msn_table_2_rx_rsp_fsm, msn_table_2_tx_hdr_ext);
+            imm_table<INSTID>(rx_rsp_fsm_2_imm_table, m_axis_rx_imm_meta);
         }
     };
 
@@ -508,13 +508,13 @@ namespace
         }
 
         // setup before the traffic (qp_ctrl, init = true)
-        tb.if2msnTable_init.write(ifMsnReq(0,   0x0000000A, true));
-        tb.if2msnTable_init.write(ifMsnReq(128, 0x0000000B, true));
-        tb.if2msnTable_init.write(ifMsnReq(255, 0x0000000C, true));
+        tb.qp_ctrl_2_msn_table.write(ifMsnReq(0,   0x0000000A, true));
+        tb.qp_ctrl_2_msn_table.write(ifMsnReq(128, 0x0000000B, true));
+        tb.qp_ctrl_2_msn_table.write(ifMsnReq(255, 0x0000000C, true));
         for (int c = 0; c < 4; ++c) tb.tickOneCycle();
 
-        tb.if2msnTable_init.write(ifMsnReq(128, 0x000000BB, false));
-        tb.if2msnTable_init.write(ifMsnReq(7,   0x00000007, true));
+        tb.qp_ctrl_2_msn_table.write(ifMsnReq(128, 0x000000BB, false));
+        tb.qp_ctrl_2_msn_table.write(ifMsnReq(7,   0x00000007, true));
 
         std::vector<memCmd> cmds;
         std::vector<ackEvent> acks;
@@ -525,22 +525,22 @@ namespace
         for (int c = 0; c < cycles; ++c) {
             for (size_t i = 0; i < pkts.size(); ++i) {
                 if ((int) i * metaGap == c) {
-                    tb.metaIn.write(buildMeta(pkts[i]));
-                    tb.headerInput.write(buildHeader(pkts[i]));
+                    tb.rx_rsp_check_2_rx_rsp_fsm.write(buildMeta(pkts[i]));
+                    tb.rx_rsp_length_2_rx_rsp_fsm_hdr.write(buildHeader(pkts[i]));
                 }
-                if ((int) i * metaGap + (metaGap ? 1 : 0) == c) tb.udpLengthFifo.write(pkts[i].udpLen);
+                if ((int) i * metaGap + (metaGap ? 1 : 0) == c) tb.rx_rsp_length_2_rx_rsp_fsm_len.write(pkts[i].udpLen);
             }
             tb.tickOneCycle();
-            while (!tb.memoryWriteCmd.empty())      cmds.push_back(tb.memoryWriteCmd.read());
-            while (!tb.rx_exhEventMetaFifo.empty()) acks.push_back(tb.rx_exhEventMetaFifo.read());
-            while (!tb.rx_pkgSplitTypeFifo.empty()) splits.push_back(tb.rx_pkgSplitTypeFifo.read());
-            while (!tb.rx_pkgShiftTypeFifo.empty()) shifts.push_back(tb.rx_pkgShiftTypeFifo.read());
-            while (!tb.m_axis_dbg.empty())          tb.m_axis_dbg.read();
+            while (!tb.m_axis_mem_write_cmd.empty())      cmds.push_back(tb.m_axis_mem_write_cmd.read());
+            while (!tb.rx_rsp_fsm_2_rx_ack_merge.empty()) acks.push_back(tb.rx_rsp_fsm_2_rx_ack_merge.read());
+            while (!tb.rx_rsp_fsm_2_rx_rsp_payload_split.empty()) splits.push_back(tb.rx_rsp_fsm_2_rx_rsp_payload_split.read());
+            while (!tb.rx_rsp_fsm_2_rx_rsp_payload_merge.empty()) shifts.push_back(tb.rx_rsp_fsm_2_rx_rsp_payload_merge.read());
+            while (!tb.m_axis_dbg_2.empty())          tb.m_axis_dbg_2.read();
             while (!tb.m_axis_rx_imm_meta.empty()) { const immMeta m = tb.m_axis_rx_imm_meta.read(); cpls[m.qpn].push_back(m); }
         }
 
-        if (!tb.metaIn.empty() || !tb.headerInput.empty() || !tb.udpLengthFifo.empty()) fail("inputs not consumed");
-        if (!tb.rxExh2msnTable_upd_req.empty() || !tb.msnTable2rxExh_rsp.empty() || !tb.rxExh2immTable_req.empty() || !tb.if2msnTable_init.empty())
+        if (!tb.rx_rsp_check_2_rx_rsp_fsm.empty() || !tb.rx_rsp_length_2_rx_rsp_fsm_hdr.empty() || !tb.rx_rsp_length_2_rx_rsp_fsm_len.empty()) fail("inputs not consumed");
+        if (!tb.rx_rsp_fsm_2_msn_table.empty() || !tb.msn_table_2_rx_rsp_fsm.empty() || !tb.rx_rsp_fsm_2_imm_table.empty() || !tb.qp_ctrl_2_msn_table.empty())
             fail("internal streams not empty at the end");
 
         // memCmds, ACKs, pkgSplit / pkgShift: in packet order
@@ -598,15 +598,15 @@ namespace
         // final MSN and r_key, through the tx port of msn_table
         const uint16_t qps[] = {0, 128, 255, 7};
         const uint32_t expMsn[] = {5, 4, 34, 0}, expKey[] = {0x0A, 0xBB, 0x0C, 0x07};
-        for (uint16_t q : qps) tb.txExh2msnTable_req.write(q);
+        for (uint16_t q : qps) tb.tx_hdr_ext_2_msn_table.write(q);
         for (int c = 0; c < 8; ++c) tb.tickOneCycle();
-        expect("final tx response count", tb.msnTable2txExh_rsp.size(), 4);
-        for (int k = 0; k < 4 && !tb.msnTable2txExh_rsp.empty(); ++k) {
-            const txMsnRsp r = tb.msnTable2txExh_rsp.read();
+        expect("final tx response count", tb.msn_table_2_tx_hdr_ext.size(), 4);
+        for (int k = 0; k < 4 && !tb.msn_table_2_tx_hdr_ext.empty(); ++k) {
+            const txMsnRsp r = tb.msn_table_2_tx_hdr_ext.read();
             expect("QP " + std::to_string(qps[k]) + " final msn",   r.msn,   expMsn[k]);
             expect("QP " + std::to_string(qps[k]) + " final r_key", r.r_key, expKey[k]);
         }
-        if (!tb.memoryWriteCmd.empty() || !tb.rx_exhEventMetaFifo.empty() || !tb.m_axis_rx_imm_meta.empty() || !tb.msnTable2rxExh_rsp.empty())
+        if (!tb.m_axis_mem_write_cmd.empty() || !tb.rx_rsp_fsm_2_rx_ack_merge.empty() || !tb.m_axis_rx_imm_meta.empty() || !tb.msn_table_2_rx_rsp_fsm.empty())
             fail("outputs after the end of the traffic");
         return failures;
     }

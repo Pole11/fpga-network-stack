@@ -31,10 +31,10 @@ net_axis<W> mrcJoin(net_axis<W>& lo, net_axis<W>& hi, bool hasTseth)
 // Requires WIDTH >= 64 (METH + TSETH = 8 bytes)
 template <int WIDTH, int INSTID = 0>
 void rx_rsp_parse_meth(
-	stream<net_axis<WIDTH> >& input,
-	stream<mrcEthMeta>&       metaIn,
-	stream<exhOpMeta>&        metaOut,
-	stream<net_axis<WIDTH> >& output
+	stream<net_axis<WIDTH> >& rx_route_data_2_rx_rsp_parse_meth,
+	stream<mrcEthMeta>&       rx_parse_bth_2_rx_rsp_parse_meth,
+	stream<exhOpMeta>&        rx_rsp_parse_meth_2_rx_rsp_parse_reth_meta,
+	stream<net_axis<WIDTH> >& rx_rsp_parse_meth_2_rx_rsp_parse_reth_data
 ) {
 #pragma HLS inline off
 #pragma HLS pipeline II=1
@@ -58,9 +58,9 @@ void rx_rsp_parse_meth(
 	switch (state)
 	{
 	case META: // obtain the correct offest (4 or 8)
-		if (!metaIn.empty())
+		if (!rx_parse_bth_2_rx_rsp_parse_meth.empty())
 		{
-			metaIn.read(inMeta);
+			rx_parse_bth_2_rx_rsp_parse_meth.read(inMeta);
 			opCode   = inMeta.op_code;
 			qpn      = inMeta.qpn;
 			hasTseth = inMeta.req && inMeta.ts; // ts is only meaningful on requests
@@ -72,9 +72,9 @@ void rx_rsp_parse_meth(
 		break;
 
 	case FIRST:
-		if (!input.empty())
+		if (!rx_route_data_2_rx_rsp_parse_meth.empty())
 		{
-			input.read(currWord);
+			rx_route_data_2_rx_rsp_parse_meth.read(currWord);
 			DBG_WORD("STRIP MRC headers IN", currWord);
 
 			exhOpMeta out;
@@ -94,11 +94,11 @@ void rx_rsp_parse_meth(
 					out.mrc.tsr         = currWord.data[55];
 				}
 			}
-			metaOut.write(out);
+			rx_rsp_parse_meth_2_rx_rsp_parse_reth_meta.write(out);
 
 			if (offset == 0)                      // not an MRC request: pass through
 			{
-				output.write(currWord);
+				rx_rsp_parse_meth_2_rx_rsp_parse_reth_data.write(currWord);
 				state = currWord.last ? META : BODY;
 				// we just read one word, and we must not remove anything, simply forward the packet
 			}
@@ -106,7 +106,7 @@ void rx_rsp_parse_meth(
 			{
 				sendWord = mrcJoin(currWord, emptyWord, hasTseth);
 				sendWord.last = 1;
-				output.write(sendWord);
+				rx_rsp_parse_meth_2_rx_rsp_parse_reth_data.write(sendWord);
 				DBG_WORD("STRIP MRC headers OUT", sendWord);
 				state = META;
 				// we must remove the first 4 bytes of the METH header
@@ -125,14 +125,14 @@ void rx_rsp_parse_meth(
 		break;
 
 	case BODY:
-		if (!input.empty())
+		if (!rx_route_data_2_rx_rsp_parse_meth.empty())
 		{
-			input.read(currWord);
+			rx_route_data_2_rx_rsp_parse_meth.read(currWord);
 			DBG_WORD("STRIP MRC headers IN", currWord);
 			if (offset == 0)
 			{
 				// propagate word as is
-				output.write(currWord);
+				rx_rsp_parse_meth_2_rx_rsp_parse_reth_data.write(currWord);
 				if (currWord.last)
 					state = META;
 			}
@@ -151,7 +151,7 @@ void rx_rsp_parse_meth(
 					state = remainder ? REMAINDER : META;
 				}
 				DBG_WORD("STRIP MRC headers OUT", sendWord);
-				output.write(sendWord);
+				rx_rsp_parse_meth_2_rx_rsp_parse_reth_data.write(sendWord);
 				prevWord = currWord;
 			}
 		}
@@ -160,7 +160,7 @@ void rx_rsp_parse_meth(
 	case REMAINDER:
 		sendWord = mrcJoin(prevWord, emptyWord, hasTseth);
 		sendWord.last = 1;
-		output.write(sendWord);
+		rx_rsp_parse_meth_2_rx_rsp_parse_reth_data.write(sendWord);
 		DBG_WORD("STRIP MRC headers OUT", sendWord);
 		state = META;
 		break;

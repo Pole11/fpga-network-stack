@@ -7,11 +7,11 @@
 // Gives the remote QP to tx_hdr_bth
 template <int INSTID = 0>
 void tx_out_meta(
-	stream<connTableEntry>& connTable_rsp,
-	stream<ap_uint<16> >&   lengthIn,
-	stream<ap_uint<24> >&   ipInfoIn,       // mrcTxIpInfo
+	stream<connTableEntry>& conn_table_2_tx_out_meta,
+	stream<ap_uint<16> >&   tx_hdr_ext_2_tx_out_meta,
+	stream<ap_uint<24> >&   tx_sched_2_tx_out_meta,       // mrcTxIpInfo
 	stream<ipUdpMeta>&      m_axis_tx_meta,
-	stream<ap_uint<24> >&   dstQpOut
+	stream<ap_uint<24> >&   tx_out_meta_2_tx_hdr_bth
 ) {
 #pragma HLS inline off
 #pragma HLS pipeline II=1
@@ -20,13 +20,13 @@ void tx_out_meta(
 	ap_uint<16> len;
 	ap_uint<24> ipInfo;
 
-	if (!connTable_rsp.empty() && !lengthIn.empty() && !ipInfoIn.empty())
+	if (!conn_table_2_tx_out_meta.empty() && !tx_hdr_ext_2_tx_out_meta.empty() && !tx_sched_2_tx_out_meta.empty())
 	{
-		connTable_rsp.read(connMeta);
-		lengthIn.read(len);
-		ipInfoIn.read(ipInfo);
+		conn_table_2_tx_out_meta.read(connMeta);
+		tx_hdr_ext_2_tx_out_meta.read(len);
+		tx_sched_2_tx_out_meta.read(ipInfo);
 		std::cout << "[tx_out_meta " << INSTID << "]: port " << connMeta.remote_udp_port << std::endl;
 		m_axis_tx_meta.write(ipUdpMeta(connMeta.remote_ip_address, RDMA_DEFAULT_PORT, connMeta.remote_udp_port, len, ipInfo(7, 0), ipInfo(23, 8)));
-		dstQpOut.write(connMeta.remote_qpn);
+		tx_out_meta_2_tx_hdr_bth.write(connMeta.remote_qpn);
 	}
 }

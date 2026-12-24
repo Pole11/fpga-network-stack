@@ -39,19 +39,19 @@ struct connTableEntry
 };
 
 template <int INSTID>
-void conn_table(	hls::stream<ap_uint<16> >&	txSched_req,
-						hls::stream<ifConnReq>&		connIn,
-						hls::stream<connTableEntry>&	txOutMeta_rsp,
-						hls::stream<ap_uint<16> >&	txExt_req,	// tx_hdr_ext: remote QPN of a SACK
-						hls::stream<ap_uint<24> >&	txExt_rsp);
+void conn_table(	hls::stream<ap_uint<16> >&	tx_sched_2_conn_table,
+						hls::stream<ifConnReq>&		s_axis_qp_conn_interface,
+						hls::stream<connTableEntry>&	conn_table_2_tx_out_meta,
+						hls::stream<ap_uint<16> >&	tx_hdr_ext_2_conn_table,	// tx_hdr_ext: remote QPN of a SACK
+						hls::stream<ap_uint<24> >&	conn_table_2_tx_hdr_ext);
 
 
 template <int INSTID>
-void conn_table(	hls::stream<ap_uint<16> >&	txSched_req,
-						hls::stream<ifConnReq>&		connIn,
-						hls::stream<connTableEntry>&	txOutMeta_rsp,
-						hls::stream<ap_uint<16> >&	txExt_req,
-						hls::stream<ap_uint<24> >&	txExt_rsp)
+void conn_table(	hls::stream<ap_uint<16> >&	tx_sched_2_conn_table,
+						hls::stream<ifConnReq>&		s_axis_qp_conn_interface,
+						hls::stream<connTableEntry>&	conn_table_2_tx_out_meta,
+						hls::stream<ap_uint<16> >&	tx_hdr_ext_2_conn_table,
+						hls::stream<ap_uint<24> >&	conn_table_2_tx_hdr_ext)
 {
 #pragma HLS PIPELINE II=1
 #pragma HLS INLINE off
@@ -61,14 +61,14 @@ void conn_table(	hls::stream<ap_uint<16> >&	txSched_req,
 	ap_uint<16> txRequest;
 	ifConnReq ifRequest;
 
-	if (!txSched_req.empty())
+	if (!tx_sched_2_conn_table.empty())
 	{
-		txSched_req.read(txRequest);
-		txOutMeta_rsp.write(conn_table[txRequest % MAX_QPS]);
+		tx_sched_2_conn_table.read(txRequest);
+		conn_table_2_tx_out_meta.write(conn_table[txRequest % MAX_QPS]);
 	}
-	else if (!connIn.empty())
+	else if (!s_axis_qp_conn_interface.empty())
 	{
-		connIn.read(ifRequest);
+		s_axis_qp_conn_interface.read(ifRequest);
 		if (ifRequest.qpn < MAX_QPS)
 		{
 			conn_table[ifRequest.qpn].remote_qpn = ifRequest.remote_qpn;
@@ -76,9 +76,9 @@ void conn_table(	hls::stream<ap_uint<16> >&	txSched_req,
 			conn_table[ifRequest.qpn].remote_udp_port = ifRequest.remote_udp_port;
 		}
 	}
-	else if (!txExt_req.empty())
+	else if (!tx_hdr_ext_2_conn_table.empty())
 	{
-		txExt_req.read(txRequest);
-		txExt_rsp.write(conn_table[txRequest % MAX_QPS].remote_qpn);
+		tx_hdr_ext_2_conn_table.read(txRequest);
+		conn_table_2_tx_hdr_ext.write(conn_table[txRequest % MAX_QPS].remote_qpn);
 	}
 }

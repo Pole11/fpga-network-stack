@@ -4,9 +4,9 @@
 #include "retransmitter_types.hpp"
 
 void retrans_insert_merge(
-	stream<retransMeta>&		tx2retrans_insertMeta,
-	stream<retransAddrLen>&		tx2retrans_insertAddrLen,
-	stream<retransEntry>&		tx2retrans_insertRequest
+	stream<retransMeta>&		tx_hdr_bth_2_retrans_insert_merge,
+	stream<retransAddrLen>&		tx_req_wqe_2_retrans_insert_merge,
+	stream<retransEntry>&		retrans_insert_merge_2_retransmitter
 ) {
 #pragma HLS inline off
 #pragma HLS pipeline II=1
@@ -14,10 +14,10 @@ void retrans_insert_merge(
 	retransMeta meta;
 	retransAddrLen addrlen;
 
-	if (!tx2retrans_insertMeta.empty() && !tx2retrans_insertAddrLen.empty())
+	if (!tx_hdr_bth_2_retrans_insert_merge.empty() && !tx_req_wqe_2_retrans_insert_merge.empty())
 	{
-		tx2retrans_insertMeta.read(meta);
-		tx2retrans_insertAddrLen.read(addrlen);
-		tx2retrans_insertRequest.write(retransEntry(meta, addrlen));
+		tx_hdr_bth_2_retrans_insert_merge.read(meta);
+		tx_req_wqe_2_retrans_insert_merge.read(addrlen);
+		retrans_insert_merge_2_retransmitter.write(retransEntry(meta, addrlen));
 	}
 }

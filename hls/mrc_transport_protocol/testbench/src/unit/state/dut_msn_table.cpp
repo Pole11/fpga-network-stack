@@ -14,10 +14,10 @@
 
 // it keeps, per QP, the responder MSN (plus the DMA state written with it) and the r_key of the connection.
 // it receives (one request per call, priority rx_rsp_fsm > tx_hdr_ext > qp_ctrl):
-// 1. rxExh2msnTable_upd_req  rx_rsp_fsm: read (write = false) -> one dmaState on msnTable2rxExh_rsp,
+// 1. rx_rsp_fsm_2_msn_table  rx_rsp_fsm: read (write = false) -> one dmaState on msn_table_2_rx_rsp_fsm,
 //                            or write of msn / vaddr / dma_length / lst (r_key untouched)
-// 2. txExh2msnTable_req      tx_hdr_ext: read -> one txMsnRsp {msn, r_key} on msnTable2txExh_rsp
-// 3. if2msnTable_init        qp_ctrl: r_key, and with init = true (new connection) MSN and DMA state back to 0.
+// 2. tx_hdr_ext_2_msn_table      tx_hdr_ext: read -> one txMsnRsp {msn, r_key} on msn_table_2_tx_hdr_ext
+// 3. qp_ctrl_2_msn_table        qp_ctrl: r_key, and with init = true (new connection) MSN and DMA state back to 0.
 //                            init = false (r_key update, 0xDEADBEEF) keeps the MSN
 // rx_rsp_fsm uses the same stream for the read of a packet and the write of the previous one, so a read always sees
 // the writes queued before it. An access with qpn >= MAX_QPS (16-bit qpn, the table has MAX_QPS rows) must never
@@ -67,43 +67,43 @@ namespace
 
     struct MsnTableTestBench
     {
-        hls::stream<rxMsnReq>      rxExh2msnTable_upd_req;
-        hls::stream<ap_uint<16> >  txExh2msnTable_req;
-        hls::stream<ifMsnReq>      if2msnTable_init;
-        hls::stream<dmaState>      msnTable2rxExh_rsp;
-        hls::stream<txMsnRsp>      msnTable2txExh_rsp;
+        hls::stream<rxMsnReq>      rx_rsp_fsm_2_msn_table;
+        hls::stream<ap_uint<16> >  tx_hdr_ext_2_msn_table;
+        hls::stream<ifMsnReq>      qp_ctrl_2_msn_table;
+        hls::stream<dmaState>      msn_table_2_rx_rsp_fsm;
+        hls::stream<txMsnRsp>      msn_table_2_tx_hdr_ext;
 
         void tickOneCycle()
         {
-            msn_table<MSN_TABLE_INSTID>(rxExh2msnTable_upd_req, txExh2msnTable_req, if2msnTable_init,
-                                        msnTable2rxExh_rsp, msnTable2txExh_rsp);
+            msn_table<MSN_TABLE_INSTID>(rx_rsp_fsm_2_msn_table, tx_hdr_ext_2_msn_table, qp_ctrl_2_msn_table,
+                                        msn_table_2_rx_rsp_fsm, msn_table_2_tx_hdr_ext);
         }
 
         size_t inSize(int p)
         {
-            return p == RX ? rxExh2msnTable_upd_req.size() : p == TX ? txExh2msnTable_req.size() : if2msnTable_init.size();
+            return p == RX ? rx_rsp_fsm_2_msn_table.size() : p == TX ? tx_hdr_ext_2_msn_table.size() : qp_ctrl_2_msn_table.size();
         }
 
         void push(const MsnReqIn& r)
         {
             if (r.port == RX) {
-                if (!r.write)                         rxExh2msnTable_upd_req.write(rxMsnReq(r.qpn));
-                else if (r.vaddr || r.len || r.lst)   rxExh2msnTable_upd_req.write(rxMsnReq(r.qpn, r.msn, r.vaddr, r.len, r.lst));
-                else                                  rxExh2msnTable_upd_req.write(rxMsnReq(r.qpn, r.msn));
+                if (!r.write)                         rx_rsp_fsm_2_msn_table.write(rxMsnReq(r.qpn));
+                else if (r.vaddr || r.len || r.lst)   rx_rsp_fsm_2_msn_table.write(rxMsnReq(r.qpn, r.msn, r.vaddr, r.len, r.lst));
+                else                                  rx_rsp_fsm_2_msn_table.write(rxMsnReq(r.qpn, r.msn));
             } else if (r.port == TX) {
-                txExh2msnTable_req.write(r.qpn);
+                tx_hdr_ext_2_msn_table.write(r.qpn);
             } else {
-                if2msnTable_init.write(ifMsnReq(r.qpn, r.r_key, r.init));
+                qp_ctrl_2_msn_table.write(ifMsnReq(r.qpn, r.r_key, r.init));
             }
         }
 
         void drain()
         {
-            while (!rxExh2msnTable_upd_req.empty()) rxExh2msnTable_upd_req.read();
-            while (!txExh2msnTable_req.empty()) txExh2msnTable_req.read();
-            while (!if2msnTable_init.empty()) if2msnTable_init.read();
-            while (!msnTable2rxExh_rsp.empty()) msnTable2rxExh_rsp.read();
-            while (!msnTable2txExh_rsp.empty()) msnTable2txExh_rsp.read();
+            while (!rx_rsp_fsm_2_msn_table.empty()) rx_rsp_fsm_2_msn_table.read();
+            while (!tx_hdr_ext_2_msn_table.empty()) tx_hdr_ext_2_msn_table.read();
+            while (!qp_ctrl_2_msn_table.empty()) qp_ctrl_2_msn_table.read();
+            while (!msn_table_2_rx_rsp_fsm.empty()) msn_table_2_rx_rsp_fsm.read();
+            while (!msn_table_2_tx_hdr_ext.empty()) msn_table_2_tx_hdr_ext.read();
         }
     };
 
@@ -153,9 +153,9 @@ namespace
         for (int p = 0; p < 3; ++p)
             if (tb.inSize(p) != 0) fail(std::string(portName(p)) + " request(s) not consumed");
 
-        expect("rx response count", tb.msnTable2rxExh_rsp.size(), tc.exp_rx.size());
-        for (size_t k = 0; k < tc.exp_rx.size() && !tb.msnTable2rxExh_rsp.empty(); ++k) {
-            const dmaState s = tb.msnTable2rxExh_rsp.read();
+        expect("rx response count", tb.msn_table_2_rx_rsp_fsm.size(), tc.exp_rx.size());
+        for (size_t k = 0; k < tc.exp_rx.size() && !tb.msn_table_2_rx_rsp_fsm.empty(); ++k) {
+            const dmaState s = tb.msn_table_2_rx_rsp_fsm.read();
             const ExpRx& e = tc.exp_rx[k];
             const std::string i = "rx rsp " + std::to_string(k) + " ";
             expect(i + "msn",        s.msn,        e.msn);
@@ -164,9 +164,9 @@ namespace
             expect(i + "lst",        s.lst,        e.lst);
             expect(i + "r_key",      s.r_key,      e.r_key);
         }
-        expect("tx response count", tb.msnTable2txExh_rsp.size(), tc.exp_tx.size());
-        for (size_t k = 0; k < tc.exp_tx.size() && !tb.msnTable2txExh_rsp.empty(); ++k) {
-            const txMsnRsp s = tb.msnTable2txExh_rsp.read();
+        expect("tx response count", tb.msn_table_2_tx_hdr_ext.size(), tc.exp_tx.size());
+        for (size_t k = 0; k < tc.exp_tx.size() && !tb.msn_table_2_tx_hdr_ext.empty(); ++k) {
+            const txMsnRsp s = tb.msn_table_2_tx_hdr_ext.read();
             const std::string i = "tx rsp " + std::to_string(k) + " ";
             expect(i + "msn",   s.msn,   tc.exp_tx[k].msn);
             expect(i + "r_key", s.r_key, tc.exp_tx[k].r_key);
@@ -269,22 +269,22 @@ namespace
         bool ok = true;
         auto fail = [&](const std::string& msg) { std::cerr << "[FAIL MSN 28 qpn >= MAX_QPS writes] " << msg << std::endl; ok = false; };
 
-        tb.rxExh2msnTable_upd_req.write(rxMsnReq(0x105, 0xABCDE));
-        tb.if2msnTable_init.write(ifMsnReq(0x100, 0xBAD00100, true));
-        tb.if2msnTable_init.write(ifMsnReq(0x1FF, 0xBAD001FF, false));
+        tb.rx_rsp_fsm_2_msn_table.write(rxMsnReq(0x105, 0xABCDE));
+        tb.qp_ctrl_2_msn_table.write(ifMsnReq(0x100, 0xBAD00100, true));
+        tb.qp_ctrl_2_msn_table.write(ifMsnReq(0x1FF, 0xBAD001FF, false));
         for (int c = 0; c < 4; ++c) tb.tickOneCycle();
         // the write must be dropped: nothing reads it back, not even the same out-of-range qpn
-        tb.txExh2msnTable_req.write(0x105);
+        tb.tx_hdr_ext_2_msn_table.write(0x105);
         // valid QPs keep their entries
-        tb.txExh2msnTable_req.write(5);
-        tb.txExh2msnTable_req.write(0);
-        tb.txExh2msnTable_req.write(255);
+        tb.tx_hdr_ext_2_msn_table.write(5);
+        tb.tx_hdr_ext_2_msn_table.write(0);
+        tb.tx_hdr_ext_2_msn_table.write(255);
         for (int c = 0; c < 6; ++c) tb.tickOneCycle();
-        if (tb.msnTable2txExh_rsp.size() != 4) { fail("tx response count " + std::to_string(tb.msnTable2txExh_rsp.size()) + " != 4"); return false; }
-        const txMsnRsp r105 = tb.msnTable2txExh_rsp.read();
+        if (tb.msn_table_2_tx_hdr_ext.size() != 4) { fail("tx response count " + std::to_string(tb.msn_table_2_tx_hdr_ext.size()) + " != 4"); return false; }
+        const txMsnRsp r105 = tb.msn_table_2_tx_hdr_ext.read();
         // DUT BUG?: msn_table indexes msn_table[qpn] with the unchecked 16-bit qpn: out of bounds in C-sim, aliases QP qpn % 256 in HW
         if (r105.msn == 0xABCDE) fail("rx write for qpn 0x105 was stored (read back msn 0xabcde)");
-        const txMsnRsp r5 = tb.msnTable2txExh_rsp.read(), r0 = tb.msnTable2txExh_rsp.read(), r255 = tb.msnTable2txExh_rsp.read();
+        const txMsnRsp r5 = tb.msn_table_2_tx_hdr_ext.read(), r0 = tb.msn_table_2_tx_hdr_ext.read(), r255 = tb.msn_table_2_tx_hdr_ext.read();
         if (r5.msn != 0x55 || r5.r_key != 0x5555)              fail("QP5 changed: msn " + r5.msn.to_string(16) + " r_key " + r5.r_key.to_string(16));
         if (r0.msn != 0x111 || r0.r_key != 0xABCD)             fail("QP0 changed: msn " + r0.msn.to_string(16) + " r_key " + r0.r_key.to_string(16));
         if (r255.msn != 0xFFFFFE || r255.r_key != 0xFFFFFFFF)  fail("QP255 changed: msn " + r255.msn.to_string(16) + " r_key " + r255.r_key.to_string(16));
@@ -308,7 +308,7 @@ int runMsnTableTest()
     // nothing comes out once every request has been served
     for (int c = 0; c < 8; ++c)
         tb.tickOneCycle();
-    if (!tb.msnTable2rxExh_rsp.empty() || !tb.msnTable2txExh_rsp.empty()) {
+    if (!tb.msn_table_2_rx_rsp_fsm.empty() || !tb.msn_table_2_tx_hdr_ext.empty()) {
         std::cerr << "[FAIL MSN] response(s) after the last row" << std::endl;
         ++failures;
     }

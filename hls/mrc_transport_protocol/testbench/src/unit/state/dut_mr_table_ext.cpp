@@ -65,29 +65,29 @@ namespace
     struct MrTableExtTestBench
     {
         // [0]: KIND 0, [1]: KIND 1
-        hls::stream<ap_uint<16> > req[2];
-        hls::stream<mrEntry>      rsp[2];
-        hls::stream<ifMrReq>      upd[2];
+        hls::stream<ap_uint<16> > requester_2_mr_table[2];
+        hls::stream<mrEntry>      mr_table_2_requester[2];
+        hls::stream<ifMrReq>      qp_ctrl_2_mr_table[2];
 
         void tickOneCycle()
         {
-            mr_table<MR_TABLE_EXT_INSTID, 0>(req[0], rsp[0], upd[0]);
-            mr_table<MR_TABLE_EXT_INSTID, 1>(req[1], rsp[1], upd[1]);
+            mr_table<MR_TABLE_EXT_INSTID, 0>(requester_2_mr_table[0], mr_table_2_requester[0], qp_ctrl_2_mr_table[0]);
+            mr_table<MR_TABLE_EXT_INSTID, 1>(requester_2_mr_table[1], mr_table_2_requester[1], qp_ctrl_2_mr_table[1]);
         }
 
         void update(int kind, const ifMrReq& r)
         {
-            upd[kind].write(r);
+            qp_ctrl_2_mr_table[kind].write(r);
             tickOneCycle();
         }
 
         bool answered;
         mrEntry lookup(int kind, uint16_t qpn)
         {
-            req[kind].write(qpn);
+            requester_2_mr_table[kind].write(qpn);
             tickOneCycle();
-            answered = rsp[kind].size() == 1;
-            return rsp[kind].empty() ? mrEntry() : rsp[kind].read();
+            answered = mr_table_2_requester[kind].size() == 1;
+            return mr_table_2_requester[kind].empty() ? mrEntry() : mr_table_2_requester[kind].read();
         }
     };
 
@@ -177,8 +177,8 @@ namespace
         tb.update(1, ifMrReq(10, MR_CLEAR));
         expectLookup(fail, tb, 0, 10, mr(true, 0xAB, 0x1000, 0x2000), "after KIND 1 clear");
         // both kinds updated in the same call
-        tb.upd[0].write(ifMrReq(13, MR_SET_REGION, 0xA, 0xB));
-        tb.upd[1].write(ifMrReq(13, MR_SET_REGION, 0xC, 0xD));
+        tb.qp_ctrl_2_mr_table[0].write(ifMrReq(13, MR_SET_REGION, 0xA, 0xB));
+        tb.qp_ctrl_2_mr_table[1].write(ifMrReq(13, MR_SET_REGION, 0xC, 0xD));
         tb.tickOneCycle();
         expectLookup(fail, tb, 0, 13, mr(true, 0, 0xA, 0xB));
         expectLookup(fail, tb, 1, 13, mr(true, 0, 0xC, 0xD));
@@ -187,30 +187,30 @@ namespace
     // lookup and update pending together: the lookup is served first with the old entry, the update in the next call
     void caseLookupBeforeUpdate(MrTableExtTestBench& tb, const FailFn& fail)
     {
-        tb.req[0].write(13);
-        tb.upd[0].write(ifMrReq(13, MR_SET_REGION, 0xFEDCBA987654ULL, 0x100));
+        tb.requester_2_mr_table[0].write(13);
+        tb.qp_ctrl_2_mr_table[0].write(ifMrReq(13, MR_SET_REGION, 0xFEDCBA987654ULL, 0x100));
         tb.tickOneCycle();
-        if (tb.rsp[0].size() != 1) fail("call 1: lookup not answered");
-        else expectMr(fail, "call 1 lookup (old)", tb.rsp[0].read(), mr(true, 0, 0xA, 0xB));
-        if (tb.upd[0].size() != 1) fail("call 1: update served together with the lookup");
+        if (tb.mr_table_2_requester[0].size() != 1) fail("call 1: lookup not answered");
+        else expectMr(fail, "call 1 lookup (old)", tb.mr_table_2_requester[0].read(), mr(true, 0, 0xA, 0xB));
+        if (tb.qp_ctrl_2_mr_table[0].size() != 1) fail("call 1: update served together with the lookup");
         tb.tickOneCycle();
-        if (!tb.upd[0].empty()) fail("call 2: update not served");
+        if (!tb.qp_ctrl_2_mr_table[0].empty()) fail("call 2: update not served");
         expectLookup(fail, tb, 0, 13, mr(true, 0, 0xFEDCBA987654ULL, 0x100), "after update");
     }
 
     // lookups back to back delay the update (strict priority); updates queued are applied in order, nothing lost
     void caseQueues(MrTableExtTestBench& tb, const FailFn& fail)
     {
-        tb.upd[0].write(ifMrReq(14, MR_SET_KEY, 0, 0x1));
-        tb.upd[0].write(ifMrReq(14, MR_SET_REGION, 0x2000, 0x30));
-        tb.upd[0].write(ifMrReq(14, MR_CLEAR));
-        tb.upd[0].write(ifMrReq(14, MR_SET_KEY, 0, 0x2));
-        for (int i = 0; i < 3; ++i) tb.req[0].write(14);
+        tb.qp_ctrl_2_mr_table[0].write(ifMrReq(14, MR_SET_KEY, 0, 0x1));
+        tb.qp_ctrl_2_mr_table[0].write(ifMrReq(14, MR_SET_REGION, 0x2000, 0x30));
+        tb.qp_ctrl_2_mr_table[0].write(ifMrReq(14, MR_CLEAR));
+        tb.qp_ctrl_2_mr_table[0].write(ifMrReq(14, MR_SET_KEY, 0, 0x2));
+        for (int i = 0; i < 3; ++i) tb.requester_2_mr_table[0].write(14);
         for (int i = 0; i < 3; ++i) {
             tb.tickOneCycle();
-            if (tb.rsp[0].size() != 1) fail("lookup call " + std::to_string(i) + ": not one answer");
-            else expectMr(fail, "lookup call " + std::to_string(i), tb.rsp[0].read(), NONE);
-            if (tb.upd[0].size() != 4) fail("lookup call " + std::to_string(i) + ": an update served before the lookups");
+            if (tb.mr_table_2_requester[0].size() != 1) fail("lookup call " + std::to_string(i) + ": not one answer");
+            else expectMr(fail, "lookup call " + std::to_string(i), tb.mr_table_2_requester[0].read(), NONE);
+            if (tb.qp_ctrl_2_mr_table[0].size() != 4) fail("lookup call " + std::to_string(i) + ": an update served before the lookups");
         }
         tb.tickOneCycle();
         expectLookup(fail, tb, 0, 14, mr(false, 0x1, 0, 0), "after SET_KEY");
@@ -300,10 +300,10 @@ namespace
         };
         std::cout << "\n" << tc.name << "\n" << std::endl;
         if (tc.lookup) {
-            tb.req[tc.kind].write(tc.qpn);
+            tb.requester_2_mr_table[tc.kind].write(tc.qpn);
             tb.tickOneCycle();
             // DUT BUG?: the lookup indexes mr_table with an unchecked qpn (state_table reads use qpn % MAX_QPS)
-            if (tb.rsp[tc.kind].size() != 1) fail("lookup not answered once");
+            if (tb.mr_table_2_requester[tc.kind].size() != 1) fail("lookup not answered once");
         } else {
             // DUT BUG?: the update indexes mr_table with an unchecked qpn (C-sim: out of bounds, hardware: QP qpn % 256)
             tb.update(tc.kind, ifMrReq(tc.qpn, MR_SET_KEY, 0, 0xDEAD0000));
@@ -322,8 +322,8 @@ namespace
             if (changed) fail(std::to_string(changed) + " QP(s) changed");
         }
         for (int k = 0; k < 2; ++k) {
-            while (!tb.rsp[k].empty()) tb.rsp[k].read();
-            if (!tb.req[k].empty() || !tb.upd[k].empty()) fail("requests left");
+            while (!tb.mr_table_2_requester[k].empty()) tb.mr_table_2_requester[k].read();
+            if (!tb.requester_2_mr_table[k].empty() || !tb.qp_ctrl_2_mr_table[k].empty()) fail("requests left");
         }
         return ok ? 0 : 1;
     }
@@ -343,11 +343,11 @@ int runMrTableExtTest()
         tc.run(tb, fail);
         tb.tickOneCycle();
         for (int k = 0; k < 2; ++k) {
-            if (!tb.rsp[k].empty()) fail("stray answer on KIND " + std::to_string(k));
-            if (!tb.req[k].empty() || !tb.upd[k].empty()) fail("requests left on KIND " + std::to_string(k));
-            while (!tb.rsp[k].empty()) tb.rsp[k].read();
-            while (!tb.req[k].empty()) tb.req[k].read();
-            while (!tb.upd[k].empty()) tb.upd[k].read();
+            if (!tb.mr_table_2_requester[k].empty()) fail("stray answer on KIND " + std::to_string(k));
+            if (!tb.requester_2_mr_table[k].empty() || !tb.qp_ctrl_2_mr_table[k].empty()) fail("requests left on KIND " + std::to_string(k));
+            while (!tb.mr_table_2_requester[k].empty()) tb.mr_table_2_requester[k].read();
+            while (!tb.requester_2_mr_table[k].empty()) tb.requester_2_mr_table[k].read();
+            while (!tb.qp_ctrl_2_mr_table[k].empty()) tb.qp_ctrl_2_mr_table[k].read();
         }
         failures += !ok;
     }

@@ -34,20 +34,20 @@ EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 template <int INSTID = 0>
 void process_retransmissions(
-	stream<retransUpdate>&	        rx2retrans_upd,
-    stream<retransRdInit>&          retrans2rx_init,
-	stream<retransmission>&         rx2retrans_req,
-	stream<retransmission>&         timer2retrans_req,
-	stream<retransEntry>&	        tx2retrans_insertRequest,
-	stream<pointerReq>&				pointerReqFifo,
-	stream<pointerUpdate>&			pointerUpdFifo,
-	stream<retransPointerEntry>& 	pointerRspFifo,
-	stream<retransMetaReq>&			metaReqFifo,
-	stream<retransMetaEntry>&		metaRspFifo,
-	stream<ap_uint<16> >&			freeListFifo,
-	stream<ap_uint<16> >&			releaseFifo,
-	stream<retransEvent>&			retrans2event,
-	stream<qpStateEvent>&			state2retrans_evt  // QP entered ERROR (flush) or was set up again (state_table)
+	stream<retransUpdate>&	        rx_req_fsm_2_retransmitter_upd,
+    stream<retransRdInit>&          retransmitter_2_rx_req_out,
+	stream<retransmission>&         rx_req_fsm_2_retransmitter_req,
+	stream<retransmission>&         transport_timer_2_retransmitter,
+	stream<retransEntry>&	        retrans_insert_merge_2_retransmitter,
+	stream<pointerReq>&				process_retransmissions_2_retrans_pointer_table_req,
+	stream<pointerUpdate>&			process_retransmissions_2_retrans_pointer_table_upd,
+	stream<retransPointerEntry>& 	retrans_pointer_table_2_process_retransmissions,
+	stream<retransMetaReq>&			process_retransmissions_2_retrans_meta_table,
+	stream<retransMetaEntry>&		retrans_meta_table_2_process_retransmissions,
+	stream<ap_uint<16> >&			freelist_handler_2_process_retransmissions,
+	stream<ap_uint<16> >&			process_retransmissions_2_freelist_handler,
+	stream<retransEvent>&			retransmitter_2_tx_req_wqe,
+	stream<qpStateEvent>&			tx_req_wqe_2_retransmitter  // QP entered ERROR (flush) or was set up again (state_table)
 ) {
 #pragma HLS PIPELINE II=1
 #pragma HLS INLINE off
@@ -69,79 +69,79 @@ void process_retransmissions(
 	switch (rt_state)
 	{
 	case MAIN:
-		if (!state2retrans_evt.empty())
+		if (!tx_req_wqe_2_retransmitter.empty())
 		{
 			// ERROR (Table 6-11, 10.7): every outstanding work request completes in error ("flushed in error").
 			// Full setup: whatever is still in the list belongs to the old connection, it is flushed too
-			state2retrans_evt.read(ev);
+			tx_req_wqe_2_retransmitter.read(ev);
 			qpFlushed[ev.qpn % MAX_QPS] = ev.error;
 			update = retransUpdate(ev.qpn);
-			pointerReqFifo.write(pointerReq(ev.qpn, true));
+			process_retransmissions_2_retrans_pointer_table_req.write(pointerReq(ev.qpn, true));
 			rt_state = UPDATE_0;
 			std::cout << std::hex << "[process_retransmissions " << INSTID << "]: qp " << ev.qpn
 			          << (ev.error ? " in ERROR" : " set up again") << ", flushing its entries" << std::dec << std::endl;
 		}
-		else if (!rx2retrans_upd.empty())
+		else if (!rx_req_fsm_2_retransmitter_upd.empty())
 		{
-			rx2retrans_upd.read(update);
-			pointerReqFifo.write(pointerReq(update.qpn, true)); // enquire whether we have previous req for this qpn
+			rx_req_fsm_2_retransmitter_upd.read(update);
+			process_retransmissions_2_retrans_pointer_table_req.write(pointerReq(update.qpn, true)); // enquire whether we have previous req for this qpn
 			rt_state = UPDATE_0;
 			std::cout << std::hex << "[process_retransmissions " << INSTID << "]: updating " << update.latest_acked_req << std::endl;
 		}
-		else if (!rx2retrans_req.empty())
+		else if (!rx_req_fsm_2_retransmitter_req.empty())
 		{
-			rx2retrans_req.read(retrans);
+			rx_req_fsm_2_retransmitter_req.read(retrans);
 			std::cout << "[process_retransmissions " << INSTID << "]: RX Retransmit triggered!!" << std::endl;
-			pointerReqFifo.write(pointerReq(retrans.qpn)); 		// enquire whether we have previous req for this qpn
+			process_retransmissions_2_retrans_pointer_table_req.write(pointerReq(retrans.qpn)); 		// enquire whether we have previous req for this qpn
 			rt_state = RETRANS_0;
 		}
-		else if (!timer2retrans_req.empty())
+		else if (!transport_timer_2_retransmitter.empty())
 		{
 			std::cout << "[process_retransmissions " << INSTID << "]: TIMER Retransmit triggered!!" << std::endl;
-			timer2retrans_req.read(retrans);
+			transport_timer_2_retransmitter.read(retrans);
 			// Uses always head psn
-			pointerReqFifo.write(pointerReq(retrans.qpn)); 		// enquire whether we have previous req for this qpn
+			process_retransmissions_2_retrans_pointer_table_req.write(pointerReq(retrans.qpn)); 		// enquire whether we have previous req for this qpn
 			rt_state = TIMER_RETRANS_0;
 		}
-		else if (!tx2retrans_insertRequest.empty() && !freeListFifo.empty())
+		else if (!retrans_insert_merge_2_retransmitter.empty() && !freelist_handler_2_process_retransmissions.empty())
 		{
-			newMetaIdx = freeListFifo.read();					// check whether we still have place to insert into `retrans meta table`
-			tx2retrans_insertRequest.read(insert);
+			newMetaIdx = freelist_handler_2_process_retransmissions.read();					// check whether we still have place to insert into `retrans meta table`
+			retrans_insert_merge_2_retransmitter.read(insert);
 			if (qpFlushed[insert.qpn % MAX_QPS])
 			{
 				// the QP went to ERROR while this work request was on its way: complete it in error, never keep it
-				retrans2rx_init.write(retransRdInit(insert.qpn, insert.psn, insert.localAddr, insert.lst, insert.host, 1));
-				releaseFifo.write(newMetaIdx);
+				retransmitter_2_rx_req_out.write(retransRdInit(insert.qpn, insert.psn, insert.localAddr, insert.lst, insert.host, 1));
+				process_retransmissions_2_freelist_handler.write(newMetaIdx);
 				std::cout << std::hex << "[process_retransmissions " << INSTID << "]: qp " << insert.qpn << " in ERROR, psn "
 				          << insert.psn << " flushed" << std::dec << std::endl;
 			}
 			else
 			{
-				pointerReqFifo.write(pointerReq(insert.qpn, true));	// enquire whether we have previous req for this qpn
+				process_retransmissions_2_retrans_pointer_table_req.write(pointerReq(insert.qpn, true));	// enquire whether we have previous req for this qpn
 				rt_state = INSERT_0;
 				std::cout << "[process_retransmissions " << INSTID << "]: inserting new meta, psn " << std::hex << insert.psn << ", occupying pointer " << newMetaIdx << std::endl;
 			}
 		}
 		break;
 	case INSERT_0:
-		if (!pointerRspFifo.empty())
+		if (!retrans_pointer_table_2_process_retransmissions.empty())
 		{
-			pointerRspFifo.read(ptrMeta);
+			retrans_pointer_table_2_process_retransmissions.read(ptrMeta);
 			if (!ptrMeta.valid)
 			{
 				// First request for this qpn, write into both `Retrans Pointer Table`, `Retrans Meta Table`
 				ptrMeta.valid = true;
 				ptrMeta.head = newMetaIdx;
 				ptrMeta.tail = newMetaIdx;
-				metaReqFifo.write(retransMetaReq(newMetaIdx, retransMetaEntry(insert)));
-				pointerUpdFifo.write(pointerUpdate(insert.qpn, ptrMeta));
+				process_retransmissions_2_retrans_meta_table.write(retransMetaReq(newMetaIdx, retransMetaEntry(insert)));
+				process_retransmissions_2_retrans_pointer_table_upd.write(pointerUpdate(insert.qpn, ptrMeta));
 				rt_state = MAIN;
 				std::cout << "[process_retransmissions " << INSTID << "]: inserting new entry at qpn " << insert.qpn << ", last " << insert.lst << std::endl;
 			}
 			else
 			{
 				// Update the existing "tail" entry in `Retrans Meta Table` with next=newMetaIdx
-				metaReqFifo.write(retransMetaReq(ptrMeta.tail, newMetaIdx));
+				process_retransmissions_2_retrans_meta_table.write(retransMetaReq(ptrMeta.tail, newMetaIdx));
 				// Update the tail pointer to the next index in `Retrans Meta Table`
 				ptrMeta.tail = newMetaIdx;
 				rt_state = INSERT_1;
@@ -151,21 +151,21 @@ void process_retransmissions(
 		break;
 	case INSERT_1:
 		// Add new entry into `Retrans Meta Table`
-		metaReqFifo.write(retransMetaReq(newMetaIdx, retransMetaEntry(insert)));
+		process_retransmissions_2_retrans_meta_table.write(retransMetaReq(newMetaIdx, retransMetaEntry(insert)));
 		// updates `Retrans Pointer Table` with new "tail"
-		pointerUpdFifo.write(pointerUpdate(insert.qpn, ptrMeta));
+		process_retransmissions_2_retrans_pointer_table_upd.write(pointerUpdate(insert.qpn, ptrMeta));
 		rt_state = MAIN;
 		break;
 	case UPDATE_0:
-		if (!pointerRspFifo.empty())
+		if (!retrans_pointer_table_2_process_retransmissions.empty())
 		{
             std::cout << "[process_retransmissions " << INSTID << "]: state UPDATE_0 init entry" << std::endl;
-			pointerRspFifo.read(ptrMeta);
+			retrans_pointer_table_2_process_retransmissions.read(ptrMeta);
 			if (ptrMeta.valid)
 			{
                 std::cout << "[process_retransmissions " << INSTID << "]: state UPDATE_0 valid meta entry" << std::endl;
 				// Enquire the first uncleared index (head) in `Retrans Meta Table`
-				metaReqFifo.write(retransMetaReq(ptrMeta.head));
+				process_retransmissions_2_retrans_meta_table.write(retransMetaReq(ptrMeta.head));
 				curr = ptrMeta.head;
 				rt_state = UPDATE_1;
 			}
@@ -174,15 +174,15 @@ void process_retransmissions(
 				// this should not happen
 				std::cout << "[process_retransmissions " << INSTID << "]: state UPDATE_0 invalid meta entry" << std::endl;
 				// Release lock
-				pointerUpdFifo.write(pointerUpdate(update.qpn, ptrMeta));
+				process_retransmissions_2_retrans_pointer_table_upd.write(pointerUpdate(update.qpn, ptrMeta));
 				rt_state = MAIN;
 			}
 		}
 		break;
 	case UPDATE_1:
-		if (!metaRspFifo.empty())
+		if (!retrans_meta_table_2_process_retransmissions.empty())
 		{
-			metaRspFifo.read(meta);
+			retrans_meta_table_2_process_retransmissions.read(meta);
 			rt_state = UPDATE_2;
 		}
 		break;
@@ -190,11 +190,11 @@ void process_retransmissions(
 		// Release every entry with psn <= cack_psn (every entry when flushing), reporting each one (posted order) as a completion
 		if (meta.valid && (update.flush || mrcPsnLE(meta.psn, update.latest_acked_req)))
 		{
-			retrans2rx_init.write(retransRdInit(update.qpn, meta.psn, meta.localAddr, meta.lst, meta.host, update.flush));
+			retransmitter_2_rx_req_out.write(retransRdInit(update.qpn, meta.psn, meta.localAddr, meta.lst, meta.host, update.flush));
 			std::cout << std::hex << "[process_retransmissions " << INSTID << "]: " << (update.flush ? "flushed" : "released") << " psn " << meta.psn
 			          << " (cack " << update.latest_acked_req << "), last " << meta.lst << std::dec << std::endl;
 
-			releaseFifo.write(curr);
+			process_retransmissions_2_freelist_handler.write(curr);
 			ptrMeta.head  = meta.next;
 			ptrMeta.valid = !meta.isTail;
 			curr          = meta.next;
@@ -202,25 +202,25 @@ void process_retransmissions(
 			if (!meta.isTail)
 			{
 				// next entry may be covered too: keep the lock and request it
-				metaReqFifo.write(retransMetaReq(meta.next));
+				process_retransmissions_2_retrans_meta_table.write(retransMetaReq(meta.next));
 				rt_state = UPDATE_1;
 				break;
 			}
 		}
 		// first entry beyond cack_psn, end of list, or invalid entry: write back and unlock
-		pointerUpdFifo.write(pointerUpdate(update.qpn, ptrMeta));
+		process_retransmissions_2_retrans_pointer_table_upd.write(pointerUpdate(update.qpn, ptrMeta));
 		rt_state = MAIN;
 		break;
 	case RETRANS_0:
-		if (!pointerRspFifo.empty())
+		if (!retrans_pointer_table_2_process_retransmissions.empty())
 		{
 			std::cout << "[process_retransmissions " << INSTID << "]: NAK, retransmitting qpn " << retrans.qpn << std::endl;
-			pointerRspFifo.read(ptrMeta);
+			retrans_pointer_table_2_process_retransmissions.read(ptrMeta);
 			rt_state = MAIN;
 			if (ptrMeta.valid)
 			{
 				// Enquire the first uncleared index (head) in `Retrans Meta Table`
-				metaReqFifo.write(retransMetaReq(ptrMeta.head));
+				process_retransmissions_2_retrans_meta_table.write(retransMetaReq(ptrMeta.head));
 				curr = ptrMeta.head;
 				rt_state = RETRANS_1;
 			}
@@ -228,9 +228,9 @@ void process_retransmissions(
 		break;
 	case RETRANS_1:
 		// walk the list until the requested psn
-		if (!metaRspFifo.empty())
+		if (!retrans_meta_table_2_process_retransmissions.empty())
 		{
-			metaRspFifo.read(meta);
+			retrans_meta_table_2_process_retransmissions.read(meta);
 			rt_state = MAIN;
 			if (meta.valid)
 			{
@@ -238,16 +238,16 @@ void process_retransmissions(
 				{
 					std::cout << std::hex << "[process_retransmissions " << INSTID << "]: retransmitting psn " << meta.psn
 					          << (retrans.single ? " (single)" : "") << std::dec << std::endl;
-					retrans2event.write(retransEvent(meta.opCode, retrans.qpn, meta.localAddr, meta.remoteAddr, meta.length, meta.psn, meta.lst, meta.offs));
+					retransmitter_2_tx_req_wqe.write(retransEvent(meta.opCode, retrans.qpn, meta.localAddr, meta.remoteAddr, meta.length, meta.psn, meta.lst, meta.offs));
 					if (!retrans.single && !meta.isTail)
 					{
-						metaReqFifo.write(retransMetaReq(meta.next));
+						process_retransmissions_2_retrans_meta_table.write(retransMetaReq(meta.next));
 						rt_state = RETRANS_2;   // go-back-N: everything up to the tail
 					}
 				}
 				else if (!meta.isTail)
 				{
-					metaReqFifo.write(retransMetaReq(meta.next));
+					process_retransmissions_2_retrans_meta_table.write(retransMetaReq(meta.next));
 					rt_state = RETRANS_1;
 				}
 				else
@@ -260,32 +260,32 @@ void process_retransmissions(
 		break;
 	case RETRANS_2:
 		// Retransmit everything until reach tail
-		if (!metaRspFifo.empty())
+		if (!retrans_meta_table_2_process_retransmissions.empty())
 		{
-			metaRspFifo.read(meta);
+			retrans_meta_table_2_process_retransmissions.read(meta);
 			rt_state = MAIN;
 			if (meta.valid)
 			{
 				if (!meta.isTail)
 				{
 					// keep retransmitting
-					metaReqFifo.write(retransMetaReq(meta.next));
+					process_retransmissions_2_retrans_meta_table.write(retransMetaReq(meta.next));
 					rt_state = RETRANS_2;
 				}
 				std::cout << std::hex << "[process_retransmissions " << INSTID << "]: retransmitting psn " << meta.psn << std::endl;
-				retrans2event.write(retransEvent(meta.opCode, retrans.qpn, meta.localAddr, meta.remoteAddr, meta.length, meta.psn, meta.lst, meta.offs));
+				retransmitter_2_tx_req_wqe.write(retransEvent(meta.opCode, retrans.qpn, meta.localAddr, meta.remoteAddr, meta.length, meta.psn, meta.lst, meta.offs));
 			}
 		}
 		break;
 	case TIMER_RETRANS_0:
-		if (!pointerRspFifo.empty())
+		if (!retrans_pointer_table_2_process_retransmissions.empty())
 		{
 			std::cout << std::hex << "[process_retransmissions " << INSTID << "]: timed out, retransmitting qpn " << retrans.qpn << std::endl;
-			pointerRspFifo.read(ptrMeta);
+			retrans_pointer_table_2_process_retransmissions.read(ptrMeta);
 			if (ptrMeta.valid)
 			{
 				// Get continuous stream of meta entries
-				metaReqFifo.write(retransMetaReq(ptrMeta.head));
+				process_retransmissions_2_retrans_meta_table.write(retransMetaReq(ptrMeta.head));
 				rt_state = RETRANS_2;
 			}
 			else

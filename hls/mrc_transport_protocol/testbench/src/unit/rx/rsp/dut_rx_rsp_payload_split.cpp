@@ -13,12 +13,12 @@
 #include "mrc_transport_protocol/rx/rsp/rx_rsp_payload_split.hpp"
 
 // it receives:
-// 1. metaIn                    one pkgSplit (op_code) per packet, read before its first word
+// 1. rx_rsp_fsm_2_rx_rsp_payload_split                    one pkgSplit (op_code) per packet, read before its first word
 // 2. input                     the packet, starting with the RETH
 // it outputs every word unchanged, the whole packet to the output its op_code selects:
-// 1. rx_exh2rethImmShiftFifo   WRITE_LAST_IMM, WRITE_ONLY_IMM (RETH + ImmDt, 20 bytes to remove)
-// 2. rx_exh2rethShiftFifo      WRITE_FIRST, WRITE_MIDDLE, WRITE_LAST, WRITE_ONLY (RETH, 16 bytes to remove)
-// 3. rx_exhNoShiftFifo         any other op_code
+// 1. rx_rsp_payload_split_2_rx_shift_reth_imm   WRITE_LAST_IMM, WRITE_ONLY_IMM (RETH + ImmDt, 20 bytes to remove)
+// 2. rx_rsp_payload_split_2_rx_shift_reth      WRITE_FIRST, WRITE_MIDDLE, WRITE_LAST, WRITE_ONLY (RETH, 16 bytes to remove)
+// 3. rx_rsp_payload_split_2_rx_rsp_payload_merge         any other op_code
 // one call reads the pkgSplit, then one word per call
 
 namespace
@@ -31,7 +31,7 @@ namespace
         const char* name;
 
         // input: written before the calls of this row
-        int meta;               // op_code written to metaIn, -1 for none
+        int meta;               // op_code written to rx_rsp_fsm_2_rx_rsp_payload_split, -1 for none
         uint16_t length;        // bytes written to input, 0 for no words
         uint8_t seed;           // byte i = seed + i
         bool last;              // last on the final word
@@ -46,21 +46,21 @@ namespace
 
     struct RxExhPayloadTestBench
     {
-        hls::stream<pkgSplit>              metaIn;
-        hls::stream<net_axis<DATA_WIDTH> > input;
+        hls::stream<pkgSplit>              rx_rsp_fsm_2_rx_rsp_payload_split;
+        hls::stream<net_axis<DATA_WIDTH> > rx_rsp_drop_2_rx_rsp_payload_split;
 
-        hls::stream<net_axis<DATA_WIDTH> > rx_exh2rethShiftFifo;
-        hls::stream<net_axis<DATA_WIDTH> > rx_exh2rethImmShiftFifo;
-        hls::stream<net_axis<DATA_WIDTH> > rx_exhNoShiftFifo;
+        hls::stream<net_axis<DATA_WIDTH> > rx_rsp_payload_split_2_rx_shift_reth;
+        hls::stream<net_axis<DATA_WIDTH> > rx_rsp_payload_split_2_rx_shift_reth_imm;
+        hls::stream<net_axis<DATA_WIDTH> > rx_rsp_payload_split_2_rx_rsp_payload_merge;
 
         void tickOneCycle()
         {
             rx_rsp_payload_split<DATA_WIDTH, RX_EXH_PAYLOAD_INSTID>(
-                metaIn,
-                input,
-                rx_exh2rethShiftFifo,
-                rx_exh2rethImmShiftFifo,
-                rx_exhNoShiftFifo
+                rx_rsp_fsm_2_rx_rsp_payload_split,
+                rx_rsp_drop_2_rx_rsp_payload_split,
+                rx_rsp_payload_split_2_rx_shift_reth,
+                rx_rsp_payload_split_2_rx_shift_reth_imm,
+                rx_rsp_payload_split_2_rx_rsp_payload_merge
             );
         }
     };
@@ -101,9 +101,9 @@ namespace
                     break;
                 }
         };
-        checkOutput(tb.rx_exh2rethImmShiftFifo, "rethImmShift", tc.exp_fifo == SHIFT_RETH_IMM ? tc.exp_length : 0, tc.exp_fifo == SHIFT_RETH_IMM && tc.exp_last);
-        checkOutput(tb.rx_exh2rethShiftFifo,    "rethShift",    tc.exp_fifo == SHIFT_RETH     ? tc.exp_length : 0, tc.exp_fifo == SHIFT_RETH     && tc.exp_last);
-        checkOutput(tb.rx_exhNoShiftFifo,       "noShift",      tc.exp_fifo == SHIFT_NONE     ? tc.exp_length : 0, tc.exp_fifo == SHIFT_NONE     && tc.exp_last);
+        checkOutput(tb.rx_rsp_payload_split_2_rx_shift_reth_imm, "rethImmShift", tc.exp_fifo == SHIFT_RETH_IMM ? tc.exp_length : 0, tc.exp_fifo == SHIFT_RETH_IMM && tc.exp_last);
+        checkOutput(tb.rx_rsp_payload_split_2_rx_shift_reth,    "rethShift",    tc.exp_fifo == SHIFT_RETH     ? tc.exp_length : 0, tc.exp_fifo == SHIFT_RETH     && tc.exp_last);
+        checkOutput(tb.rx_rsp_payload_split_2_rx_rsp_payload_merge,       "noShift",      tc.exp_fifo == SHIFT_NONE     ? tc.exp_length : 0, tc.exp_fifo == SHIFT_NONE     && tc.exp_last);
 
         return returnValue;
     }
@@ -240,7 +240,7 @@ int runRxRspPayloadSplitTest()
         const ExhPayloadTestCase& tc = exhPayloadTestCases[tcIndex];
         std::cout << "\n" << tc.name << "\n" << std::endl;
 
-        if (tc.meta >= 0) tb.metaIn.write(pkgSplit((mrcOpCode) tc.meta));
+        if (tc.meta >= 0) tb.rx_rsp_fsm_2_rx_rsp_payload_split.write(pkgSplit((mrcOpCode) tc.meta));
 
         const std::vector<uint8_t> packet = buildWritePayload(tc.length, tc.seed);
         const size_t bytesPerWord = DATA_WIDTH / 8;
@@ -256,7 +256,7 @@ int runRxRspPayloadSplitTest()
             }
             wordToSend.last = tc.last && byteIndex + bytesPerWord >= packet.size();
 
-            tb.input.write(wordToSend);
+            tb.rx_rsp_drop_2_rx_rsp_payload_split.write(wordToSend);
         }
 
         for (size_t c = 0; c < tc.calls; ++c) tb.tickOneCycle();
@@ -264,7 +264,7 @@ int runRxRspPayloadSplitTest()
     }
 
     // every pkgSplit and every word has been used by the end
-    if (!tb.metaIn.empty() || !tb.input.empty()) {
+    if (!tb.rx_rsp_fsm_2_rx_rsp_payload_split.empty() || !tb.rx_rsp_drop_2_rx_rsp_payload_split.empty()) {
         std::cerr << "[FAIL EXH PAYLOAD] inputs not consumed at the end" << std::endl;
         ++failures;
     }

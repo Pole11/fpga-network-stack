@@ -14,11 +14,11 @@
 
 // it receives (one of each per data packet, it waits for all three):
 // 1. input             ipUdpMeta of the packet (their_address, their_port, my_port, length)
-// 2. exHeaderInput     ExHeader from rx_rsp_parse_reth (raw RETH + mrcExt)
-// 3. dropMetaIn        fwdPolicy from rx_rsp_check (isDrop, ackOnly)
+// 2. rx_rsp_parse_reth_2_rx_rsp_length     ExHeader from rx_rsp_parse_reth (raw RETH + mrcExt)
+// 3. rx_rsp_check_2_rx_rsp_length        fwdPolicy from rx_rsp_check (isDrop, ackOnly)
 // it outputs, only if the packet is accepted (!isDrop && !ackOnly):
-// 1. exh_lengthFifo    UDP length
-// 2. exHeaderOutput    the ExHeader, unchanged
+// 1. rx_rsp_length_2_rx_rsp_fsm_len    UDP length
+// 2. rx_rsp_length_2_rx_rsp_fsm_hdr    the ExHeader, unchanged
 
 namespace
 {
@@ -59,21 +59,21 @@ namespace
 
     struct IpUdpMetaHandlerTestBench
     {
-        hls::stream<ipUdpMeta>             input;
-        hls::stream<ExHeader<DATA_WIDTH> > exHeaderInput;
-        hls::stream<fwdPolicy>             dropMetaIn;
+        hls::stream<ipUdpMeta>             rx_route_meta_2_rx_rsp_length;
+        hls::stream<ExHeader<DATA_WIDTH> > rx_rsp_parse_reth_2_rx_rsp_length;
+        hls::stream<fwdPolicy>             rx_rsp_check_2_rx_rsp_length;
 
-        hls::stream<ap_uint<16> >          exh_lengthFifo;
-        hls::stream<ExHeader<DATA_WIDTH> > exHeaderOutput;
+        hls::stream<ap_uint<16> >          rx_rsp_length_2_rx_rsp_fsm_len;
+        hls::stream<ExHeader<DATA_WIDTH> > rx_rsp_length_2_rx_rsp_fsm_hdr;
 
         void tickOneCycle()
         {
             rx_rsp_length<DATA_WIDTH, IP_UDP_META_HANDLER_INSTID>(
-                input,
-                exHeaderInput,
-                dropMetaIn,
-                exh_lengthFifo,
-                exHeaderOutput
+                rx_route_meta_2_rx_rsp_length,
+                rx_rsp_parse_reth_2_rx_rsp_length,
+                rx_rsp_check_2_rx_rsp_length,
+                rx_rsp_length_2_rx_rsp_fsm_len,
+                rx_rsp_length_2_rx_rsp_fsm_hdr
             );
         }
     };
@@ -105,12 +105,12 @@ namespace
         };
 
         // one length and one ExHeader if the packet is accepted, nothing otherwise
-        expect("exh_lengthFifo count", tb.exh_lengthFifo.size(), tc.exp_forwarded);
-        expect("exHeaderOutput count", tb.exHeaderOutput.size(), tc.exp_forwarded);
-        if (tc.exp_forwarded && !tb.exh_lengthFifo.empty())
-            expect("length", tb.exh_lengthFifo.read(), tc.length);
-        if (tc.exp_forwarded && !tb.exHeaderOutput.empty()) {
-            ExHeader<DATA_WIDTH> h = tb.exHeaderOutput.read();
+        expect("rx_rsp_length_2_rx_rsp_fsm_len count", tb.rx_rsp_length_2_rx_rsp_fsm_len.size(), tc.exp_forwarded);
+        expect("rx_rsp_length_2_rx_rsp_fsm_hdr count", tb.rx_rsp_length_2_rx_rsp_fsm_hdr.size(), tc.exp_forwarded);
+        if (tc.exp_forwarded && !tb.rx_rsp_length_2_rx_rsp_fsm_len.empty())
+            expect("length", tb.rx_rsp_length_2_rx_rsp_fsm_len.read(), tc.length);
+        if (tc.exp_forwarded && !tb.rx_rsp_length_2_rx_rsp_fsm_hdr.empty()) {
+            ExHeader<DATA_WIDTH> h = tb.rx_rsp_length_2_rx_rsp_fsm_hdr.read();
             expect("reth",            h.getRawHeader(),  tc.reth);
             expect("mrc.hasMeth",     h.mrc.hasMeth,     tc.hasMeth);
             expect("mrc.rqmsn",       h.mrc.rqmsn,       tc.rqmsn);
@@ -124,16 +124,16 @@ namespace
 
         // the three inputs are consumed together, or none of them is (the one that was sent is still there)
         const bool allSent = tc.sendUdpMeta && tc.sendExHeader && tc.sendPolicy;
-        expect("input left",         tb.input.size(),         tc.sendUdpMeta  && !allSent);
-        expect("exHeaderInput left", tb.exHeaderInput.size(), tc.sendExHeader && !allSent);
-        expect("dropMetaIn left",    tb.dropMetaIn.size(),    tc.sendPolicy   && !allSent);
+        expect("input left",         tb.rx_route_meta_2_rx_rsp_length.size(),         tc.sendUdpMeta  && !allSent);
+        expect("rx_rsp_parse_reth_2_rx_rsp_length left", tb.rx_rsp_parse_reth_2_rx_rsp_length.size(), tc.sendExHeader && !allSent);
+        expect("rx_rsp_check_2_rx_rsp_length left",    tb.rx_rsp_check_2_rx_rsp_length.size(),    tc.sendPolicy   && !allSent);
 
         // whatever is left must not leak into the next test case
-        while (!tb.exh_lengthFifo.empty()) tb.exh_lengthFifo.read();
-        while (!tb.exHeaderOutput.empty()) tb.exHeaderOutput.read();
-        while (!tb.input.empty())          tb.input.read();
-        while (!tb.exHeaderInput.empty())  tb.exHeaderInput.read();
-        while (!tb.dropMetaIn.empty())     tb.dropMetaIn.read();
+        while (!tb.rx_rsp_length_2_rx_rsp_fsm_len.empty()) tb.rx_rsp_length_2_rx_rsp_fsm_len.read();
+        while (!tb.rx_rsp_length_2_rx_rsp_fsm_hdr.empty()) tb.rx_rsp_length_2_rx_rsp_fsm_hdr.read();
+        while (!tb.rx_route_meta_2_rx_rsp_length.empty())          tb.rx_route_meta_2_rx_rsp_length.read();
+        while (!tb.rx_rsp_parse_reth_2_rx_rsp_length.empty())  tb.rx_rsp_parse_reth_2_rx_rsp_length.read();
+        while (!tb.rx_rsp_check_2_rx_rsp_length.empty())     tb.rx_rsp_check_2_rx_rsp_length.read();
 
         return returnValue;
     }
@@ -261,9 +261,9 @@ int runRxRspLengthTest()
         const RxRspLengthTestCase& tc = rxRspLengthTestCases[tcIndex];
         std::cout << "\n" << tc.name << "\n" << std::endl;
 
-        if (tc.sendUdpMeta)  tb.input.write(ipUdpMeta(ap_uint<128>("0x0A000002"), 0xC000, RDMA_DEFAULT_PORT, tc.length));
-        if (tc.sendExHeader) tb.exHeaderInput.write(buildExHeader(tc));
-        if (tc.sendPolicy)   tb.dropMetaIn.write(fwdPolicy(tc.isDrop, tc.ackOnly));
+        if (tc.sendUdpMeta)  tb.rx_route_meta_2_rx_rsp_length.write(ipUdpMeta(ap_uint<128>("0x0A000002"), 0xC000, RDMA_DEFAULT_PORT, tc.length));
+        if (tc.sendExHeader) tb.rx_rsp_parse_reth_2_rx_rsp_length.write(buildExHeader(tc));
+        if (tc.sendPolicy)   tb.rx_rsp_check_2_rx_rsp_length.write(fwdPolicy(tc.isDrop, tc.ackOnly));
 
         tb.tickOneCycle(); // one packet per call
         failures += !checkUdpMetaHandled(tb, tc);

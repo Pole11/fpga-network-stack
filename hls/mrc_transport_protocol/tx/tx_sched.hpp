@@ -8,16 +8,16 @@
 // IP/UDP info to conn_table and tx_out_meta
 template <int INSTID = 0>
 void tx_sched(
-	stream<ackEvent>&     ackIn,
-	stream<sackEvent>&    sackIn,
-	stream<nackEvent>&    nackIn,
-	stream<event>&        writeIn,
-	stream<ap_uint<16> >& connTable_req,
-	stream<ap_uint<24> >& ipInfoOut,        // IP TOS and UDP length override of each packet (mrcTxIpInfo), in connTable_req order
-	stream<ibhMeta>&      bthMetaOut,
-	stream<event>&        extMetaOut,
-	stream<sackEvent>&    sackOut,
-	stream<nackEvent>&    nackOut
+	stream<ackEvent>&     rx_ack_merge_2_tx_sched,
+	stream<sackEvent>&    rx_rsp_check_2_tx_sched_sack,
+	stream<nackEvent>&    rx_rsp_check_2_tx_sched_nack,
+	stream<event>&        tx_req_wqe_2_tx_sched,
+	stream<ap_uint<16> >& tx_sched_2_conn_table,
+	stream<ap_uint<24> >& tx_sched_2_tx_out_meta,        // IP TOS and UDP length override of each packet (mrcTxIpInfo), in tx_sched_2_conn_table order
+	stream<ibhMeta>&      tx_sched_2_tx_hdr_bth,
+	stream<event>&        tx_sched_2_tx_hdr_ext_meta,
+	stream<sackEvent>&    tx_sched_2_tx_hdr_ext_sack,
+	stream<nackEvent>&    tx_sched_2_tx_hdr_ext_nack
 ) {
 #pragma HLS inline off
 #pragma HLS pipeline II=1
@@ -28,59 +28,59 @@ void tx_sched(
 	event ev;
 	ap_uint<16> key = 0; // P_Key, tx_hdr_bth sets the real one
 
-	if (!ackIn.empty())
+	if (!rx_ack_merge_2_tx_sched.empty())
 	{
-		ackIn.read(aev);
+		rx_ack_merge_2_tx_sched.read(aev);
 
-		connTable_req.write(aev.qpn(15, 0));
-		ipInfoOut.write(mrcTxIpInfo(mrcTos(DSCP_CONTROL, false)));
+		tx_sched_2_conn_table.write(aev.qpn(15, 0));
+		tx_sched_2_tx_out_meta.write(mrcTxIpInfo(mrcTos(DSCP_CONTROL, false)));
 
-		bthMetaOut.write(ibhMeta(MRC_ACK, key, aev.qpn, aev.psn, aev.validPsn));
-		extMetaOut.write(event(aev));
+		tx_sched_2_tx_hdr_bth.write(ibhMeta(MRC_ACK, key, aev.qpn, aev.psn, aev.validPsn));
+		tx_sched_2_tx_hdr_ext_meta.write(event(aev));
 		std::cout << "[tx_sched " << INSTID << "]: reading from ack event with qpn " << aev.qpn << ", psn " << aev.psn << std::endl;
 	}
-	else if (!nackIn.empty())
+	else if (!rx_rsp_check_2_tx_sched_nack.empty())
 	{
-		nackIn.read(nev);
+		rx_rsp_check_2_tx_sched_nack.read(nev);
 
-		connTable_req.write(nev.qpn(15, 0));
-		ipInfoOut.write(mrcTxIpInfo(mrcTos(DSCP_CONTROL, false), nev.udpLen)); // UDP length = trimmed packet (7.5.5.6)
+		tx_sched_2_conn_table.write(nev.qpn(15, 0));
+		tx_sched_2_tx_out_meta.write(mrcTxIpInfo(mrcTos(DSCP_CONTROL, false), nev.udpLen)); // UDP length = trimmed packet (7.5.5.6)
 
 		// BTH.psn = nack_psn (Table 7-6), BTH.rtx copied from the triggering packet (7.5.3)
-		bthMetaOut.write(ibhMeta(MRC_NACK, key, nev.qpn, nev.psn, true, false, nev.rtx, false));
-		extMetaOut.write(event(MRC_NACK, nev.qpn));
-		nackOut.write(nev);
+		tx_sched_2_tx_hdr_bth.write(ibhMeta(MRC_NACK, key, nev.qpn, nev.psn, true, false, nev.rtx, false));
+		tx_sched_2_tx_hdr_ext_meta.write(event(MRC_NACK, nev.qpn));
+		tx_sched_2_tx_hdr_ext_nack.write(nev);
 	}
-	else if (!sackIn.empty())
+	else if (!rx_rsp_check_2_tx_sched_sack.empty())
 	{
-		sackIn.read(sev);
+		rx_rsp_check_2_tx_sched_sack.read(sev);
 
-		connTable_req.write(sev.qpn(15, 0));
-		ipInfoOut.write(mrcTxIpInfo(mrcTos(DSCP_CONTROL, false)));
+		tx_sched_2_conn_table.write(sev.qpn(15, 0));
+		tx_sched_2_tx_out_meta.write(mrcTxIpInfo(mrcTos(DSCP_CONTROL, false)));
 
 		// BTH.psn = cack_psn (Table 7-6), BTH.rtx copied from the triggering packet (7.5.2.3)
-		bthMetaOut.write(ibhMeta(MRC_SACK, key, sev.qpn, sev.cack, true, false, sev.rtx, false));
-		extMetaOut.write(event(MRC_SACK, sev.qpn));
-		sackOut.write(sev);
+		tx_sched_2_tx_hdr_bth.write(ibhMeta(MRC_SACK, key, sev.qpn, sev.cack, true, false, sev.rtx, false));
+		tx_sched_2_tx_hdr_ext_meta.write(event(MRC_SACK, sev.qpn));
+		tx_sched_2_tx_hdr_ext_sack.write(sev);
 	}
-	else if (!writeIn.empty())
+	else if (!tx_req_wqe_2_tx_sched.empty())
 	{
-		writeIn.read(ev);
+		tx_req_wqe_2_tx_sched.read(ev);
 
 		ap_uint<22> numPkg = 1;
 
-		connTable_req.write(ev.qpn(15, 0));
-		ipInfoOut.write(mrcTxIpInfo(mrcTos(ev.validPsn ? DSCP_TRIMMABLE_RETX : DSCP_NO_TRIM, true))); // validPsn: retransmission
+		tx_sched_2_conn_table.write(ev.qpn(15, 0));
+		tx_sched_2_tx_out_meta.write(mrcTxIpInfo(mrcTos(ev.validPsn ? DSCP_TRIMMABLE_RETX : DSCP_NO_TRIM, true))); // validPsn: retransmission
 
 		if (ev.validPsn) // retransmission: keeps its PSN
 		{
-			bthMetaOut.write(ibhMeta(ev.op_code, key, ev.qpn, ev.psn, true, true, true, false));
+			tx_sched_2_tx_hdr_bth.write(ibhMeta(ev.op_code, key, ev.qpn, ev.psn, true, true, true, false));
 		}
 		else // new WRITE: tx_hdr_bth gives the PSN
 		{
-			bthMetaOut.write(ibhMeta(ev.op_code, key, ev.qpn, numPkg));
+			tx_sched_2_tx_hdr_bth.write(ibhMeta(ev.op_code, key, ev.qpn, numPkg));
 		}
-		extMetaOut.write(ev);
+		tx_sched_2_tx_hdr_ext_meta.write(ev);
 		std::cout << "[tx_sched " << INSTID << "]: reading from app event with qpn " << ev.qpn << ", psn " << ev.psn << std::endl;
 	}
 }

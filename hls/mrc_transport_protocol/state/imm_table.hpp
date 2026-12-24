@@ -21,7 +21,7 @@ struct rxImmReq
 // one completion per cycle, so a packet completing many WriteIMMs never stalls rx_rsp_fsm
 template <int INSTID = 0>
 void imm_table(
-	stream<rxImmReq>& rxRspFsm_req,
+	stream<rxImmReq>& rx_rsp_fsm_2_imm_table,
     stream<immMeta>& m_axis_rx_imm_meta
 ) {
 #pragma HLS PIPELINE II=1
@@ -45,9 +45,9 @@ void imm_table(
 		req.head++;
 		req.immInc--;
 	}
-	else if (!rxRspFsm_req.empty())
+	else if (!rx_rsp_fsm_2_imm_table.empty())
 	{
-		rxRspFsm_req.read(req);
+		rx_rsp_fsm_2_imm_table.read(req);
 		if (req.hasImmDt && req.qpn < MAX_QPS)
 			imm_table[req.qpn][req.rqmsn(MRC_MAX_WIMM_BITS - 1, 0)] = req.immDt;
 	}

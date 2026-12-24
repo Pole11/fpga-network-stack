@@ -6,11 +6,11 @@
 // AETH, RETH (first packet of a WRITE) or none (RAW, the following packets)
 template <int WIDTH, int INSTID = 0>
 void tx_payload_split(
-	stream<pkgInfo>& pkgInfoIn,
+	stream<pkgInfo>& tx_req_mem_read_2_tx_payload_split,
 	stream<net_axis<WIDTH> >& s_axis_mem_read_data,
-	stream<net_axis<WIDTH> >& aethShiftOut,
-	stream<net_axis<WIDTH> >& rethShiftOut,
-	stream<net_axis<WIDTH> >& rawPayFifo
+	stream<net_axis<WIDTH> >& tx_payload_split_2_tx_shift_aeth,
+	stream<net_axis<WIDTH> >& tx_payload_split_2_tx_shift_reth,
+	stream<net_axis<WIDTH> >& tx_payload_split_2_tx_payload_append
 ) {
 #pragma HLS inline off
 #pragma HLS pipeline II=1
@@ -25,9 +25,9 @@ void tx_payload_split(
 	switch (state)
 	{
 	case IDLE:
-		if (!pkgInfoIn.empty())
+		if (!tx_req_mem_read_2_tx_payload_split.empty())
 		{
-			pkgInfoIn.read(info);
+			tx_req_mem_read_2_tx_payload_split.read(info);
 			wordCounter = 0;
 
 			if (info.type == AETH)
@@ -59,7 +59,7 @@ void tx_payload_split(
 				currWord.last = 1;
 				state = IDLE;
 			}
-			aethShiftOut.write(currWord);
+			tx_payload_split_2_tx_shift_aeth.write(currWord);
 		}
 		break;
 	case FWD_RETH:
@@ -77,7 +77,7 @@ void tx_payload_split(
 				currWord.last = 1;
 				state = IDLE;
 			}
-			rethShiftOut.write(currWord);
+			tx_payload_split_2_tx_shift_reth.write(currWord);
 		}
 		break;
 	case FWD_RAW:
@@ -95,7 +95,7 @@ void tx_payload_split(
 				currWord.last = 1;
 				state = IDLE;
 			}
-			rawPayFifo.write(currWord);
+			tx_payload_split_2_tx_payload_append.write(currWord);
 		}
 		break;
 	}
