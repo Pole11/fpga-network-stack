@@ -68,19 +68,22 @@ void conn_table(	hls::stream<ap_uint<16> >&	tx_ibhconnTable_req,
 	{
 		tx_ibhconnTable_req.read(txRequest);
 		//std::cout << "Requested conn data for: " << txRequest << std::endl;
-		tx_connTable2ibh_rsp.write(conn_table[txRequest]);
+		tx_connTable2ibh_rsp.write(conn_table[txRequest % MAX_QPS]);
 	}
 	else if (!qpi2connTable_req.empty())
 	{
 		qpi2connTable_req.read(ifRequest);
 		//std::cout << "Storing conn data for: " << ifRequest.qpn << std::endl;
-		conn_table[ifRequest.qpn].remote_qpn = ifRequest.remote_qpn;
-		conn_table[ifRequest.qpn].remote_ip_address = ifRequest.remote_ip_address;
-		conn_table[ifRequest.qpn].remote_udp_port = ifRequest.remote_udp_port;
+		if (ifRequest.qpn < MAX_QPS)
+		{
+			conn_table[ifRequest.qpn].remote_qpn = ifRequest.remote_qpn;
+			conn_table[ifRequest.qpn].remote_ip_address = ifRequest.remote_ip_address;
+			conn_table[ifRequest.qpn].remote_udp_port = ifRequest.remote_udp_port;
+		}
 	}
 	else if (!tx_exhConnTable_req.empty())
 	{
 		tx_exhConnTable_req.read(txRequest);
-		tx_connTable2exh_rsp.write(conn_table[txRequest].remote_qpn);
+		tx_connTable2exh_rsp.write(conn_table[txRequest % MAX_QPS].remote_qpn);
 	}
 }

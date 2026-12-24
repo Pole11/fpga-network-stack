@@ -60,6 +60,12 @@ void rx_exh_fsm(
             m_axis_dbg.write(psnPkg(meta.op_code, meta.psn, meta.dest_qp, 0));
         #endif
 
+		if (meta.ackOnly) // duplicate: no memory command, its words were dropped by drop_ooo_ibh (no pkgSplit)
+		{
+			rx_exhEventMetaFifo.write(ackEvent(meta.dest_qp, meta.cack, (ap_uint<24>) dmaMeta.msn));
+			pe_fsmState = META;
+			break;
+		}
 		switch(meta.op_code) {
 		case MRC_RDMA_WRITE_FIRST:
 		case MRC_RDMA_WRITE_MIDDLE:

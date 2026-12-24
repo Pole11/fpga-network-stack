@@ -115,29 +115,30 @@ void msn_table(hls::stream<rxMsnReq>&		rxExh2msnTable_upd_req,
 	if (!rxExh2msnTable_upd_req.empty())
 	{
 		rxExh2msnTable_upd_req.read(rxRequest);
-		if (rxRequest.write)
+		if (rxRequest.write && rxRequest.qpn < MAX_QPS)
 		{
 			msn_table[rxRequest.qpn].msn = rxRequest.msn;
 			msn_table[rxRequest.qpn].vaddr = rxRequest.vaddr;
 			msn_table[rxRequest.qpn].dma_length= rxRequest.dma_length;
             msn_table[rxRequest.qpn].lst = rxRequest.lst;
 		}
-		else
+		else if (!rxRequest.write)
 		{
-			msnTable2rxExh_rsp.write(dmaState(msn_table[rxRequest.qpn]));
+			msnTable2rxExh_rsp.write(dmaState(msn_table[rxRequest.qpn % MAX_QPS]));
 		}
 	}
 	else if (!txExh2msnTable_req.empty())
 	{
 		txExh2msnTable_req.read(qpn);
-		msnTable2txExh_rsp.write(txMsnRsp(msn_table[qpn].msn, msn_table[qpn].r_key));
+		msnTable2txExh_rsp.write(txMsnRsp(msn_table[qpn % MAX_QPS].msn, msn_table[qpn % MAX_QPS].r_key));
 	}
 	else if (!if2msnTable_init.empty()) //move up??
 	{
 		if2msnTable_init.read(ifRequest);
 		std::cout << std::hex << "[MSN TABLE " << INSTID << "]: MSN init " << ifRequest.init << " for qpn " << ifRequest.qpn << std::endl;
-		msn_table[ifRequest.qpn].r_key = ifRequest.r_key;
-		if (ifRequest.init)
+		if (ifRequest.qpn < MAX_QPS)
+			msn_table[ifRequest.qpn].r_key = ifRequest.r_key;
+		if (ifRequest.init && ifRequest.qpn < MAX_QPS)
 		{
 			msn_table[ifRequest.qpn].msn = 0;
 			msn_table[ifRequest.qpn].vaddr = 0; //TODO requried?

@@ -573,6 +573,7 @@ struct ibhMeta
 	ap_uint<2>  padCnt = 0; // BTH.PadCnt, 0 for every constructor that does not set it
 	ap_uint<8>  immInc;	// how many of the msnInc messages are WriteIMM
 	ap_uint<16> rqmsnHead; // RQMSN ring head before this packet (copy of state_table.resp_rqmsn): the first of the immInc completions (6.3.3)
+	bool        ackOnly = false; // duplicate: its payload is dropped, rx_exh_fsm only sends its Transport ACK (cack, MSN read in order)
 
 	ibhMeta()
 		:op_code(MRC_ACK), ar(false), ackReq(false), sackReq(false), rtx(false), ts(false) {}

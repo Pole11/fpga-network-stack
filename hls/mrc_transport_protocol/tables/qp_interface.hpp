@@ -28,8 +28,11 @@ void qp_interface(
 		if (!contextIn.empty())
 		{
 			contextIn.read(context);
-			qpi2stateTable_upd_req.write(context.qp_num);
-			qp_fsmState = UPD_STATE;
+			if (context.qp_num < MAX_QPS) // otherwise dropped: the request structs carry 16 bits, 0x010005 would be QP 5
+			{
+				qpi2stateTable_upd_req.write(context.qp_num);
+				qp_fsmState = UPD_STATE;
+			}
 		}
 		break;
 	case UPD_STATE:

@@ -119,6 +119,10 @@ void rx_process_exh( // probably it is useless now ...
 			}
 			if (currWord.last)
 			{
+				// narrow bus (RETH words are not forwarded): a packet that ends with its RETH (zero-length Write) or whose RETH is
+				// cut short still has to give drop_ooo_ibh / rx_exh_payload one last word, they drop it (pkgSplit.drop)
+				if (WIDTH <= RETH_SIZE)
+					fwd = true;
 				rdmaHeader.clear();
 				rethImmHeader.clear();
 				state = META;

@@ -369,8 +369,8 @@ namespace
             e.after = q;
             return e;
         }
-        if (seen || behind) { // duplicate: ACK epsn - 1 + SACK, state written back (6.3.1 rule 5)
-            e.kind = DUP; e.cack = psnAdd(q.epsn, -1);
+        if (seen || behind) { // duplicate: ackOnly meta (rx_exh_fsm sends the ACK epsn - 1) + SACK, state written back (6.3.1 rule 5)
+            e.kind = DUP; e.cack = psnAdd(q.epsn, -1); e.ackReq = true; e.sackReq = true;
             if (!trimmed) { q.rcvdBytes += len + 40; q.cnt += inc; }
             q.cnt = 0; e.sack = true; e.write = true;
             ref.dropCount++;
@@ -484,11 +484,11 @@ namespace
         ctx.eq(pn + " fwdPolicy call", pol.call, c);
         ctx.eq(pn + " ibhDropFifo",      dr.drop,           e.kind != ACCEPT);
         ctx.eq(pn + " fwdPolicy.isDrop", pol.v.isDrop,      e.kind != ACCEPT && e.kind != DUP);
-        ctx.eq(pn + " fwdPolicy.ackOnly", pol.v.ackOnly,    e.kind == DUP);
+        ctx.eq(pn + " fwdPolicy.ackOnly", pol.v.ackOnly,    false); // a duplicate's ExHeader and length go on with its meta
         ctx.eq(pn + " regInvalidPsnDropCount", dr.reg,      ref.dropCount);
 
-        // metaOut: accepted packets only
-        if (e.kind == ACCEPT) {
+        // metaOut: accepted packets, and duplicates as an ackOnly meta (rx_exh_fsm sends their ACK with the MSN it reads in order)
+        if (e.kind == ACCEPT || e.kind == DUP) {
             if (!atCall(tb.metas, c)) ctx.fail(pn + ": metaOut missing");
             else {
                 const ibhMeta m = popFront(tb.metas).v;
@@ -507,21 +507,23 @@ namespace
                 ctx.eq(pn + " metaOut.cack",      m.cack,      e.cack);
                 ctx.eq(pn + " metaOut.ackReq",    m.ackReq,    e.ackReq);
                 ctx.eq(pn + " metaOut.sackReq",   m.sackReq,   e.sackReq);
-                ctx.eq(pn + " metaOut.rqmsnHead", m.rqmsnHead, e.rqmsnHead);
+                ctx.eq(pn + " metaOut.ackOnly",   m.ackOnly,   e.kind == DUP);
+                if (e.kind == ACCEPT) ctx.eq(pn + " metaOut.rqmsnHead", m.rqmsnHead, e.rqmsnHead); // a duplicate completes nothing
+                if (e.kind == DUP) { o.ack = true; o.a = ackEvent(m.dest_qp, m.cack, false); } // the ACK rx_exh_fsm will send
             }
         } else if (atCall(tb.metas, c)) { ctx.fail(pn + ": unexpected metaOut"); popFront(tb.metas); }
 
-        // ibhEventFifo: ACK epsn - 1 for a duplicate, NAK for an error
-        if (e.kind == DUP || e.kind == NAK) {
+        // ibhEventFifo: NAK for an error (a duplicate's ACK is its ackOnly meta, above)
+        if (e.kind == NAK) {
             if (!atCall(tb.acks, c)) ctx.fail(pn + ": ACK/NAK missing");
             else {
                 const ackEvent a = popFront(tb.acks).v;
                 o.ack = true; o.a = a;
                 ctx.eq(pn + " event.qpn",      a.qpn,      p.qpn);
                 ctx.eq(pn + " event.validPsn", a.validPsn, true);
-                ctx.eq(pn + " event.isNak",    a.isNak,    e.kind == NAK);
-                ctx.eq(pn + " event.psn",      a.psn,      e.kind == NAK ? e.nakPsn : e.cack);
-                if (e.kind == NAK) ctx.eq(pn + " event.nakCode", a.nakCode, e.nakCode);
+                ctx.eq(pn + " event.isNak",    a.isNak,    true);
+                ctx.eq(pn + " event.psn",      a.psn,      e.nakPsn);
+                ctx.eq(pn + " event.nakCode",  a.nakCode,  e.nakCode);
             }
         } else if (atCall(tb.acks, c)) { ctx.fail(pn + ": unexpected ACK/NAK"); popFront(tb.acks); }
 

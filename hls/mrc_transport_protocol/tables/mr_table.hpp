@@ -52,14 +52,18 @@ void mr_table(
 	if (!rxExh2mrTable_req.empty())
 	{
 		rxExh2mrTable_req.read(qpn);
-		mrTable2rxExh_rsp.write(mr_table[qpn]);
+		mrTable2rxExh_rsp.write(qpn < MAX_QPS ? mr_table[qpn % MAX_QPS] : mrEntry());
 	}
 	else if (!if2mrTable_upd.empty())
 	{
 		if2mrTable_upd.read(upd);
 		std::cout << std::hex << "[MR TABLE " << INSTID << "." << KIND << "]: qpn " << upd.qpn << " op " << upd.op
 		          << " base " << upd.base << " value " << upd.value << std::dec << std::endl;
-		if (upd.op == MR_CLEAR)
+		if (upd.qpn >= MAX_QPS)
+		{
+			// no such QP: ignored, it must not alias QP qpn % MAX_QPS
+		}
+		else if (upd.op == MR_CLEAR)
 		{
 			mr_table[upd.qpn].valid = false;
 			mr_table[upd.qpn].key   = 0;

@@ -316,13 +316,18 @@ void rx_ibh_fsm(
 				// drop counter increased
 				droppedPackets++;
 				regInvalidPsnDropCount = droppedPackets;
-				ibhEventFifo.write(ackEvent(meta.dest_qp, qpState.epsn - 1, false));
-				// drop payload
+				// drop payload. The meta (with its ExHeader and length) goes on to rx_exh_fsm, which sends the Transport ACK with the MSN
+				// of this cack: it reads msn_table in order, after the MSN update of the packet duplicated and before any later Write's
 				ibhDropFifo.write(true);
-				ibhDropMetaFifo.write(fwdPolicy(false, true)); // no drop, yes ack
+				ibhDropMetaFifo.write(fwdPolicy(false, false));
 
 				meta.cack    = qpState.epsn - 1;
-				meta.sackReq = true; // 6.3.1 rule 5, the Transport ACK is the ackEvent above
+				meta.sackReq = true; // 6.3.1 rule 5
+				meta.ackReq  = true;
+				meta.ackOnly = true;
+				meta.msnInc  = 0;
+				meta.immInc  = 0;
+				meta.rqmsnHead = qpState.rqmsn; // not used (no completions), set like an accepted packet's
 			}
 			else // out of window (PSN >= ePSN + MPR or PSN <= ePSN - 2^23): silently dropped, no ACK/NACK, QP state untouched (6.3.1 rule 6)
 				 // PSN_OOR_WINDOW (Table 7-3) is not sent: with a fixed MPR the requestor would only retransmit into a window that has not moved
@@ -349,7 +354,7 @@ void rx_ibh_fsm(
 					s.txTimestamp  = emeta.txTimestamp;
 					sackOut.write(s);
 				}
-				if (accepted && !noRecv)
+				if ((accepted && !noRecv) || meta.ackOnly)
 					metaOut.write(meta);
 				rxStateReq upd(meta.dest_qp, qpState); // probably not the cleanest way to wrap data
 				upd.error = invalidReq || badAccess || noRecv;
