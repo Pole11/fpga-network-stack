@@ -8,7 +8,7 @@
 #include "util.hpp"
 
 #include "rocev2/rocev2.hpp"
-#include "mrc_transport_protocol/mrc_headers.hpp" // SackExHeader, to read the SACKs sent back
+#include "mrc_transport_protocol/mrc_transport_protocol.hpp" // SackExHeader, to read the SACKs sent back
 
 #ifndef __VITIS_HLS__ // uses the g++ rocev2_top (net_axis ports): make run only
 
@@ -63,7 +63,7 @@ namespace
         stream<immMeta> imm_meta;
         stream<qpStateEvent> qp_state;
         stream<memCmd> mem_write_cmd, mem_read_cmd;
-        stream<qpContext> qp_interface;
+        stream<qpContext> qp_ctrl;
         stream<ifConnReq> conn_interface;
 #ifdef DBG_IBV
         stream<psnPkg> dbg_0, dbg_1, dbg_2;
@@ -74,7 +74,7 @@ namespace
         void tickOneCycle()
         {
             rocev2_top(rx_data, tx_data, sq_meta, ack_meta, imm_meta, qp_state, mem_write_cmd, mem_read_cmd, mem_write_data, mem_read_data,
-                       qp_interface, conn_interface, 0x0A000001, RDMA_DEFAULT_PORT,
+                       qp_ctrl, conn_interface, 0x0A000001, RDMA_DEFAULT_PORT,
 #ifdef DBG_IBV
                        dbg_0, dbg_1, dbg_2,
 #endif
@@ -236,8 +236,8 @@ int runRocev2Test()
 {
     Rocev2TestBench tb;
 
-    tb.qp_interface.write(qpContext(READY_RECV, QPN, 0x500, FIRST_PSN, 0x1234, 0));
-    tb.qp_interface.write(qpContext(READY_RECV, QPN, 0, 0, 16, 0xCAFEBEEF)); // post 16 receives: every WriteIMM completion consumes one
+    tb.qp_ctrl.write(qpContext(READY_RECV, QPN, 0x500, FIRST_PSN, 0x1234, 0));
+    tb.qp_ctrl.write(qpContext(READY_RECV, QPN, 0, 0, 16, 0xCAFEBEEF)); // post 16 receives: every WriteIMM completion consumes one
     tb.conn_interface.write(ifConnReq(QPN, 0x22, 0x0A000002, RDMA_DEFAULT_PORT));
     for (int c = 0; c < 50; ++c) tb.tickOneCycle();
 

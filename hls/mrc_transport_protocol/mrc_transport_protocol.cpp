@@ -26,860 +26,709 @@ HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABI
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE,
 EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ************************************************/
-
-// state machines and tables, and ipv4/, udp/ and crc/
-
 #include "mrc_transport_protocol.hpp"
-#include "mrc_headers.hpp"
-#include "tables/conn_table.hpp"
-#include "tables/state_table.hpp"
-#include "tables/msn_table.hpp"
-#include "tables/mr_table.hpp"
-#include "tables/imm_table.hpp"
-#include "tables/transport_timer.hpp"
-#include "tables/qp_interface.hpp"
-#include "tables/retransmitter/retransmitter.hpp"
-// RX common
-#include "rx/rx_process_ibh.hpp"
-#include "rx/rx_split_ctrl.hpp"
-#include "rx/rx_split_udp_meta.hpp"
-// RX control
-#include "rx/rx_process_ctrl.hpp"
-#include "rx/rx_ctrl_fsm.hpp"
-// RX requestor control: receive ACK/NACK/SACK/EP_RSP
-#include "rx/rx_ack_cpl.hpp"
-#include "rx/rx_req_fsm.hpp"
-// RX responder data: receive WRITEs
-#include "rx/rx_strip_mrc_eth.hpp"
-#include "rx/rx_process_exh.hpp"
-#include "rx/rx_ibh_fsm.hpp"
-#include "rx/rx_exh_fsm.hpp"
-#include "rx/drop_ooo_ibh.hpp"
-#include "rx/rx_exh_payload.hpp"
-#include "rx/merge_rx_pkgs.hpp"
-#include "rx/ipUdpMetaHandler.hpp"
-// TX common
-#include "tx/meta_merger.hpp"
-#include "tx/generate_ibh.hpp"
-#include "tx/generate_exh.hpp"
-#include "tx/append_payload.hpp"
-#include "tx/prepend_ibh_header.hpp"
-#include "tx/tx_ipUdpMetaMerger.hpp"
-// TX requestor data: send WRITEs
-#include "tx/local_req_handler.hpp"
-#include "tx/mem_cmd_merger.hpp"
-#include "tx/tx_pkg_arbiter.hpp"
-#include "tx/merge_retrans_request.hpp"
 
+#include "ctrl/qp_ctrl.hpp"
+#include "state/conn_table.hpp"
+#include "state/state_table.hpp"
+#include "state/msn_table.hpp"
+#include "state/mr_table.hpp"
+#include "state/imm_table.hpp"
+#include "reliability/transport_timer.hpp"
+#include "reliability/retransmitter/retransmitter.hpp"
+#include "reliability/retransmitter/retrans_insert_merge.hpp"
 
+#include "rx/rx_parse_bth.hpp"
+#include "rx/rx_route_data.hpp"
+#include "rx/rx_route_meta.hpp"
+
+#include "rx/rsp/rx_rsp_parse_meth.hpp"
+#include "rx/rsp/rx_rsp_parse_reth.hpp"
+#include "rx/rsp/rx_rsp_check.hpp"
+#include "rx/rsp/rx_rsp_drop.hpp"
+#include "rx/rsp/rx_rsp_length.hpp"
+#include "rx/rsp/rx_rsp_fsm.hpp"
+#include "rx/rsp/rx_rsp_payload_split.hpp"
+#include "rx/rsp/rx_rsp_payload_merge.hpp"
+
+#include "rx/req/rx_req_parse.hpp"
+#include "rx/req/rx_req_dispatch.hpp"
+#include "rx/req/rx_req_fsm.hpp"
+#include "rx/req/rx_req_out.hpp"
+
+#include "tx/tx_req_wqe.hpp"
+#include "tx/tx_req_mem_read.hpp"
+#include "tx/tx_payload_split.hpp"
+#include "tx/tx_sched.hpp"
+#include "tx/tx_hdr_ext.hpp"
+#include "tx/tx_payload_append.hpp"
+#include "tx/tx_hdr_bth.hpp"
+#include "tx/tx_out_data.hpp"
+#include "tx/tx_out_meta.hpp"
+
+// Stream names are <producer>2<consumer>_<content>
 template <int WIDTH, int INSTID = 0>
-void mrc_transport_protocol(	
-	// RX - net module
+void mrc_transport_protocol(
+	// network: UDP payload and its IP/UDP meta
 	stream<ipUdpMeta>& s_axis_rx_meta,
 	stream<net_axis<WIDTH> >& s_axis_rx_data,
-
-	// TX - net module
 	stream<ipUdpMeta>& m_axis_tx_meta,
 	stream<net_axis<WIDTH> >& m_axis_tx_data,
 
-	// S(R)Q
+	// host: work requests and completions
 	stream<txMeta>& s_axis_sq_meta,
-
-	// ACKs
 	stream<ackMeta>& m_axis_rx_ack_meta,
 	stream<immMeta>& m_axis_rx_imm_meta,
 	stream<qpStateEvent>& m_axis_qp_state,
 
-	// RDMA
+	// memory
 	stream<memCmd>& m_axis_mem_write_cmd,
 	stream<memCmd>& m_axis_mem_read_cmd,
 	stream<net_axis<WIDTH> >& m_axis_mem_write_data,
 	stream<net_axis<WIDTH> >& s_axis_mem_read_data,
 
-	// QP
+	// host: QP configuration
 	stream<qpContext>& s_axis_qp_interface,
 	stream<ifConnReq>& s_axis_qp_conn_interface,
 
-	// Debug
+	// debug
 #ifdef DBG_IBV
 	stream<psnPkg>& m_axis_dbg_0,
-    stream<psnPkg>& m_axis_dbg_1,
-    stream<psnPkg>& m_axis_dbg_2,
+	stream<psnPkg>& m_axis_dbg_1,
+	stream<psnPkg>& m_axis_dbg_2,
 #endif
 	ap_uint<32>& regInvalidPsnDropCount,
-    ap_uint<32>& regRetransCount,
+	ap_uint<32>& regRetransCount,
 	ap_uint<32>& regIbvCountRx,
-    ap_uint<32>& regIbvCountTx
+	ap_uint<32>& regIbvCountTx
 ) {
 #pragma HLS INLINE
 
-	static stream<net_axis<WIDTH> > rx_ibh2shiftFifo("rx_ibh2shiftFifo");
-	static stream<net_axis<WIDTH> > rx_shift2exhFifo("rx_shift2exhFifo");
-	static stream<net_axis<WIDTH> > rx_exh2dropFifo("rx_exh2dropFifo");
-	static stream<net_axis<WIDTH> >	rx_ibhDrop2exhFifo("rx_ibhDrop2exhFifo");
-	static stream<ibhMeta> 			rx_ibh2fsm_MetaFifo("rx_ibh2fsm_MetaFifo");
-	static stream<ibhMeta>			rx_fsm2exh_MetaFifo("rx_fsm2exh_MetaFifo");
-	static stream<net_axis<WIDTH> >	rx_exh2rethShiftFifo("rx_exh2rethShiftFifo");
-	static stream<net_axis<WIDTH> >	rx_exhNoShiftFifo("rx_exhNoShiftFifo");
-	static stream<net_axis<WIDTH> >	rx_rethSift2mergerFifo("rx_rethSift2mergerFifo");
-	static stream<pkgSplit>			rx_pkgSplitTypeFifo("rx_pkgSplitTypeFifo");
-	static stream<pkgShift> 		rx_pkgShiftTypeFifo("rx_pkgShiftTypeFifo");
-	#pragma HLS STREAM depth=2 variable=rx_ibh2shiftFifo
-	#pragma HLS STREAM depth=2 variable=rx_shift2exhFifo
-	#pragma HLS STREAM depth=32 variable=rx_exh2dropFifo
-	#pragma HLS STREAM depth=32 variable=rx_ibhDrop2exhFifo
-	#pragma HLS STREAM depth=2 variable=rx_ibh2fsm_MetaFifo
-	#pragma HLS STREAM depth=2 variable=rx_fsm2exh_MetaFifo
-	#pragma HLS STREAM depth=4 variable=rx_exh2rethShiftFifo
-	#pragma HLS STREAM depth=4 variable=rx_exhNoShiftFifo
-	#pragma HLS STREAM depth=4 variable=rx_rethSift2mergerFifo
-	#pragma HLS STREAM depth=2 variable=rx_pkgSplitTypeFifo
-	#pragma HLS STREAM depth=2 variable=rx_pkgShiftTypeFifo
+	// QP configuration and memory regions
+
+	static stream<ifStateReq>     qpCtrl2stateTable_req("qpCtrl2stateTable_req");
+	static stream<stateTableEntry> stateTable2qpCtrl_rsp("stateTable2qpCtrl_rsp");
+	static stream<ifMsnReq>       qpCtrl2msnTable_init("qpCtrl2msnTable_init");
+	static stream<ifMrReq>        qpCtrl2mrTable_upd("qpCtrl2mrTable_upd");
+	static stream<ifMrReq>        qpCtrl2lmrTable_upd("qpCtrl2lmrTable_upd");
+	static stream<ap_uint<16> >   rxReth2mrTable_req("rxReth2mrTable_req");
+	static stream<mrEntry>        mrTable2rxReth_rsp("mrTable2rxReth_rsp");
+	static stream<ap_uint<16> >   txWqe2lmrTable_req("txWqe2lmrTable_req");
+	static stream<mrEntry>        lmrTable2txWqe_rsp("lmrTable2txWqe_rsp");
+	#pragma HLS STREAM depth=2 variable=qpCtrl2stateTable_req
+	#pragma HLS STREAM depth=2 variable=stateTable2qpCtrl_rsp
+	#pragma HLS STREAM depth=2 variable=qpCtrl2msnTable_init
+	#pragma HLS STREAM depth=2 variable=qpCtrl2mrTable_upd
+	#pragma HLS STREAM depth=2 variable=qpCtrl2lmrTable_upd
+	#pragma HLS STREAM depth=2 variable=rxReth2mrTable_req
+	#pragma HLS STREAM depth=2 variable=mrTable2rxReth_rsp
+	#pragma HLS STREAM depth=2 variable=txWqe2lmrTable_req
+	#pragma HLS STREAM depth=2 variable=lmrTable2txWqe_rsp
 #if defined( __VITIS_HLS__)
-	#pragma HLS aggregate  variable=rx_ibh2fsm_MetaFifo compact=bit
-	#pragma HLS aggregate  variable=rx_fsm2exh_MetaFifo compact=bit
-	#pragma HLS aggregate  variable=rx_pkgSplitTypeFifo compact=bit
-	#pragma HLS aggregate  variable=rx_pkgShiftTypeFifo compact=bit
-#else 
-	#pragma HLS DATA_PACK variable=rx_ibh2fsm_MetaFifo
-	#pragma HLS DATA_PACK variable=rx_fsm2exh_MetaFifo
-	#pragma HLS DATA_PACK variable=rx_pkgSplitTypeFifo
-	#pragma HLS DATA_PACK variable=rx_pkgShiftTypeFifo
-#endif 
-	static stream<ackEvent>  rx_ibhEventFifo("rx_ibhEventFifo"); //TODO rename
-	static stream<ackEvent>  rx_exhEventMetaFifo("rx_exhEventMetaFifo");
-	#pragma HLS STREAM depth=2 variable=rx_ibhEventFifo
-	#pragma HLS STREAM depth=2 variable=rx_exhEventMetaFifo
-#if defined( __VITIS_HLS__)
-	#pragma HLS aggregate  variable=rx_ibhEventFifo compact=bit
-	#pragma HLS aggregate  variable=rx_exhEventMetaFifo compact=bit
+	#pragma HLS aggregate variable=qpCtrl2stateTable_req compact=bit
+	#pragma HLS aggregate variable=stateTable2qpCtrl_rsp compact=bit
+	#pragma HLS aggregate variable=qpCtrl2msnTable_init compact=bit
+	#pragma HLS aggregate variable=qpCtrl2mrTable_upd compact=bit
+	#pragma HLS aggregate variable=qpCtrl2lmrTable_upd compact=bit
+	#pragma HLS aggregate variable=mrTable2rxReth_rsp compact=bit
+	#pragma HLS aggregate variable=lmrTable2txWqe_rsp compact=bit
 #else
-	#pragma HLS DATA_PACK variable=rx_ibhEventFifo
-	#pragma HLS DATA_PACK variable=rx_exhEventMetaFifo
+	#pragma HLS DATA_PACK variable=qpCtrl2stateTable_req
+	#pragma HLS DATA_PACK variable=stateTable2qpCtrl_rsp
+	#pragma HLS DATA_PACK variable=qpCtrl2msnTable_init
+	#pragma HLS DATA_PACK variable=qpCtrl2mrTable_upd
+	#pragma HLS DATA_PACK variable=qpCtrl2lmrTable_upd
+	#pragma HLS DATA_PACK variable=mrTable2rxReth_rsp
+	#pragma HLS DATA_PACK variable=lmrTable2txWqe_rsp
 #endif
 
-	static stream<ibhMeta>	tx_ibhMetaFifo("tx_ibhMetaFifo");
-	static stream<event>	tx_appMetaFifo("tx_appMetaFifo");
-	//static stream<event>	tx_localMetaFifo("tx_localMetaFifo");
-	static stream<net_axis<WIDTH> >	tx_appDataFifo("tx_appDataFifo");
-	#pragma HLS STREAM depth=8 variable=tx_ibhMetaFifo
-	#pragma HLS STREAM depth=32 variable=tx_appMetaFifo
-	//#pragma HLS STREAM depth=8 variable=tx_localMetaFifo
-	#pragma HLS STREAM depth=8 variable=tx_appDataFifo
+	qp_ctrl<INSTID>(s_axis_qp_interface, stateTable2qpCtrl_rsp, qpCtrl2stateTable_req, qpCtrl2msnTable_init, qpCtrl2mrTable_upd, qpCtrl2lmrTable_upd);
+	mr_table<INSTID, 0>(rxReth2mrTable_req, mrTable2rxReth_rsp, qpCtrl2mrTable_upd);
+	mr_table<INSTID, 1>(txWqe2lmrTable_req, lmrTable2txWqe_rsp, qpCtrl2lmrTable_upd);
 
-	static stream<event> tx_exhMetaFifo("tx_exhMetaFifo");
-	static stream<net_axis<WIDTH> > tx_exh2shiftFifo("tx_exh2shiftFifo");
-	static stream<net_axis<WIDTH> > tx_shift2ibhFifo("tx_shift2ibhFifo");
-	static stream<net_axis<WIDTH> > tx_aethShift2payFifo("tx_aethShift2payFifo");
-	static stream<net_axis<WIDTH> > tx_rethShift2payFifo("tx_rethShift2payFifo");
-	static stream<net_axis<WIDTH> > tx_rawPayFifo("tx_rawPayFifo");
-	static stream<net_axis<WIDTH> > tx_exh2payFifo("tx_exh2payFifo");
-	static stream<BaseTransportHeader<WIDTH> > tx_ibhHeaderFifo("tx_ibhHeaderFifo");
-	static stream<memCmdInternal>  tx_localMemCmdFifo("tx_localMemCmdFifo");
-	#pragma HLS STREAM depth=4 variable=tx_exhMetaFifo
-	#pragma HLS STREAM depth=2 variable=tx_exh2shiftFifo
-	#pragma HLS STREAM depth=8 variable=tx_shift2ibhFifo
-	#pragma HLS STREAM depth=2 variable=tx_aethShift2payFifo
-	#pragma HLS STREAM depth=2 variable=tx_rethShift2payFifo
-	#pragma HLS STREAM depth=4 variable=tx_rawPayFifo
-	#pragma HLS STREAM depth=4 variable=tx_exh2payFifo
-	#pragma HLS STREAM depth=2 variable=tx_ibhHeaderFifo
-	#pragma HLS STREAM depth=2 variable=tx_localMemCmdFifo
+	// RX: parse the BTH and send each packet to the responder (WRITE) or the requestor (control) path
+
+	static stream<net_axis<WIDTH> > rxBth2shift_data("rxBth2shift_data");
+	static stream<net_axis<WIDTH> > rxShift2route_data("rxShift2route_data");
+	static stream<ibhMeta>          rxBth2rxCheck_meta("rxBth2rxCheck_meta");
+	static stream<mrcEthMeta>       rxBth2rxMeth_meta("rxBth2rxMeth_meta");
+	static stream<mrcCtrlBthMeta>   rxBth2rxReqParse_meta("rxBth2rxReqParse_meta");
+	static stream<bool>             rxBth2routeData_isCtrl("rxBth2routeData_isCtrl");
+	static stream<bool>             rxBth2routeMeta_isCtrl("rxBth2routeMeta_isCtrl");
+	static stream<net_axis<WIDTH> > rxRoute2rsp_data("rxRoute2rsp_data");
+	static stream<net_axis<WIDTH> > rxRoute2req_data("rxRoute2req_data");
+	static stream<ipUdpMeta>        rxRoute2rxLength_meta("rxRoute2rxLength_meta");
+	static stream<rxUdpInfo>        rxRoute2rxCheck_udp("rxRoute2rxCheck_udp");
+	static stream<ipUdpMeta>        rxRoute2rxReqParse_meta("rxRoute2rxReqParse_meta");
+	#pragma HLS STREAM depth=2 variable=rxBth2shift_data
+	#pragma HLS STREAM depth=2 variable=rxShift2route_data
+	#pragma HLS STREAM depth=2 variable=rxBth2rxCheck_meta
+	#pragma HLS STREAM depth=2 variable=rxBth2rxMeth_meta
+	#pragma HLS STREAM depth=4 variable=rxBth2rxReqParse_meta
+	#pragma HLS STREAM depth=4 variable=rxBth2routeData_isCtrl
+	#pragma HLS STREAM depth=4 variable=rxBth2routeMeta_isCtrl
+	#pragma HLS STREAM depth=2 variable=rxRoute2rsp_data
+	#pragma HLS STREAM depth=8 variable=rxRoute2req_data
+	#pragma HLS STREAM depth=8 variable=rxRoute2rxLength_meta
+	#pragma HLS STREAM depth=8 variable=rxRoute2rxCheck_udp
+	#pragma HLS STREAM depth=4 variable=rxRoute2rxReqParse_meta
 #if defined( __VITIS_HLS__)
-	#pragma HLS aggregate  variable=tx_exhMetaFifo compact=bit
-	#pragma HLS aggregate  variable=tx_ibhHeaderFifo compact=bit
-	#pragma HLS aggregate  variable=tx_localMemCmdFifo compact=bit
+	#pragma HLS aggregate variable=rxBth2rxCheck_meta compact=bit
+	#pragma HLS aggregate variable=rxBth2rxMeth_meta compact=bit
+	#pragma HLS aggregate variable=rxBth2rxReqParse_meta compact=bit
+	#pragma HLS aggregate variable=rxRoute2rxLength_meta compact=bit
+	#pragma HLS aggregate variable=rxRoute2rxReqParse_meta compact=bit
 #else
-	#pragma HLS DATA_PACK variable=tx_exhMetaFifo
-	#pragma HLS DATA_PACK variable=tx_ibhHeaderFifo
-	#pragma HLS DATA_PACK variable=tx_localMemCmdFifo
+	#pragma HLS DATA_PACK variable=rxBth2rxCheck_meta
+	#pragma HLS DATA_PACK variable=rxBth2rxMeth_meta
+	#pragma HLS DATA_PACK variable=rxBth2rxReqParse_meta
+	#pragma HLS DATA_PACK variable=rxRoute2rxLength_meta
+	#pragma HLS DATA_PACK variable=rxRoute2rxReqParse_meta
 #endif
 
-	static stream<txPacketInfo>	tx_packetInfoFifo("tx_packetInfoFifo");
-	static stream<ap_uint<16> > tx_lengthFifo("tx_lengthFifo");
-	#pragma HLS STREAM depth=2 variable=tx_packetInfoFifo
-	#pragma HLS STREAM depth=4 variable=tx_lengthFifo
-#if defined( __VITIS_HLS__)
-	#pragma HLS aggregate  variable=tx_packetInfoFifo compact=bit
-#else
-	#pragma HLS DATA_PACK variable=tx_packetInfoFifo
-#endif
-
-	static stream<bool> rx_ibhDropFifo("rx_ibhDropFifo");
-	static stream<fwdPolicy> rx_ibhDropMetaFifo("rx_ibhDropMetaFifo");
-	#pragma HLS STREAM depth=2 variable=rx_ibhDropFifo
-	#pragma HLS STREAM depth=2 variable=rx_ibhDropMetaFifo
-#if defined( __VITIS_HLS__)
-	#pragma HLS aggregate  variable=rx_ibhDropMetaFifo compact=bit
-#else
-	#pragma HLS DATA_PACK variable=rx_ibhDropMetaFifo
-#endif
-
-	//Connection Table
-	static stream<ap_uint<16> >	tx_ibhconnTable_req("tx_ibhconnTable_req");
-	//static stream<ifConnReq>		qpi2connTable_req("qpi2connTable_req");
-	static stream<connTableEntry>	tx_connTable2ibh_rsp("tx_connTable2ibh_rsp");
-	static stream<ap_uint<24> >	tx_tosFifo("tx_tosFifo"); // mrcTxIpInfo
-	//static stream<connTableEntry> connTable2qpi_rsp("connTable2qpi_rsp");
-	#pragma HLS STREAM depth=2 variable=tx_ibhconnTable_req
-	#pragma HLS STREAM depth=8 variable=tx_connTable2ibh_rsp
-	#pragma HLS STREAM depth=16 variable=tx_tosFifo
-#if defined( __VITIS_HLS__)
-	//#pragma HLS aggregate  variable=tx_connTable2qpi_rsp compact=bit
-#else
-	//#pragma HLS DATA_PACK variable=tx_connTable2qpi_rsp
-#endif
-
-	//State Table Fifos
-	static stream<rxStateReq> rxIbh2stateTable_upd_req("rxIbh2stateTable_upd_req");
-	static stream<txStateReq> txIbh2stateTable_upd_req("txIbh2stateTable_upd_req");
-	static stream<ifStateReq> qpi2stateTable_upd_req("qpi2stateTable_upd_req");
-	static stream<rxStateRsp> stateTable2rxIbh_rsp("stateTable2rxIbh_rsp");
-	static stream<stateTableEntry> stateTable2txIbh_rsp("stateTable2txIbh_rsp");
-	static stream<stateTableEntry> stateTable2qpi_rsp("stateTable2qpi_rsp");
-	static stream<reqStateReq> rxCtrl2stateTable_upd_req("rxCtrl2stateTable_upd_req");
-	static stream<reqStateRsp> stateTable2rxCtrl_rsp("stateTable2rxCtrl_rsp");
-	//static stream<ap_uint<16> > stateTable2rxIbh_inv("stateTable2rxIbh_inv");
-	//#pragma HLS STREAM depth=4 variable=stateTable2rxIbh_inv
-	#pragma HLS STREAM depth=2 variable=rxCtrl2stateTable_upd_req
-	#pragma HLS STREAM depth=2 variable=stateTable2rxCtrl_rsp
-#if defined( __VITIS_HLS__)
-	#pragma HLS aggregate  variable=rxCtrl2stateTable_upd_req compact=bit
-	#pragma HLS aggregate  variable=stateTable2rxCtrl_rsp compact=bit
-#else
-	#pragma HLS DATA_PACK variable=rxCtrl2stateTable_upd_req
-	#pragma HLS DATA_PACK variable=stateTable2rxCtrl_rsp
-#endif
-	#pragma HLS STREAM depth=2 variable=rxIbh2stateTable_upd_req
-	#pragma HLS STREAM depth=2 variable=txIbh2stateTable_upd_req
-	#pragma HLS STREAM depth=2 variable=qpi2stateTable_upd_req
-	#pragma HLS STREAM depth=2 variable=stateTable2rxIbh_rsp
-	#pragma HLS STREAM depth=2 variable=stateTable2txIbh_rsp
-	#pragma HLS STREAM depth=2 variable=stateTable2qpi_rsp
-#if defined( __VITIS_HLS__)
-	#pragma HLS aggregate  variable=rxIbh2stateTable_upd_req compact=bit
-	#pragma HLS aggregate  variable=txIbh2stateTable_upd_req compact=bit
-	#pragma HLS aggregate  variable=qpi2stateTable_upd_req compact=bit
-	#pragma HLS aggregate  variable=stateTable2rxIbh_rsp compact=bit
-	#pragma HLS aggregate  variable=stateTable2txIbh_rsp compact=bit
-	#pragma HLS aggregate  variable=stateTable2qpi_rsp compact=bit
-#else
-	#pragma HLS DATA_PACK variable=rxIbh2stateTable_upd_req
-	#pragma HLS DATA_PACK variable=txIbh2stateTable_upd_req
-	#pragma HLS DATA_PACK variable=qpi2stateTable_upd_req
-	#pragma HLS DATA_PACK variable=stateTable2rxIbh_rsp
-	#pragma HLS DATA_PACK variable=stateTable2txIbh_rsp
-	#pragma HLS DATA_PACK variable=stateTable2qpi_rsp
-#endif
-
-	// MSN Table
-	static stream<rxMsnReq>		rxExh2msnTable_upd_req("rxExh2msnTable_upd_req");
-	static stream<ap_uint<16> >	txExh2msnTable_req("txExh2msnTable_req");
-	static stream<ifMsnReq>	if2msnTable_init("if2msnTable_init");
-	static stream<dmaState>	msnTable2rxExh_rsp("msnTable2rxExh_rsp");
-	static stream<txMsnRsp>	msnTable2txExh_rsp("msnTable2txExh_rsp");
-	#pragma HLS STREAM depth=2 variable=rxExh2msnTable_upd_req
-	#pragma HLS STREAM depth=2 variable=txExh2msnTable_req
-	#pragma HLS STREAM depth=2 variable=if2msnTable_init
-	#pragma HLS STREAM depth=2 variable=msnTable2rxExh_rsp
-	#pragma HLS STREAM depth=2 variable=msnTable2txExh_rsp
-#if defined( __VITIS_HLS__)
-	#pragma HLS aggregate  variable=rxExh2msnTable_upd_req compact=bit
-	#pragma HLS aggregate  variable=if2msnTable_init compact=bit
-	#pragma HLS aggregate  variable=msnTable2rxExh_rsp compact=bit
-	#pragma HLS aggregate  variable=msnTable2txExh_rsp compact=bit
-#else
-	#pragma HLS DATA_PACK variable=rxExh2msnTable_upd_req
-	#pragma HLS DATA_PACK variable=if2msnTable_init
-	#pragma HLS DATA_PACK variable=msnTable2rxExh_rsp
-	#pragma HLS DATA_PACK variable=msnTable2txExh_rsp
-#endif
-
-	// WriteIMM completions
-	static stream<rxImmReq> rxExh2immTable_req("rxExh2immTable_req");
-	#pragma HLS STREAM depth=8 variable=rxExh2immTable_req
-#if defined( __VITIS_HLS__)
-	#pragma HLS aggregate  variable=rxExh2immTable_req compact=bit
-#else
-	#pragma HLS DATA_PACK variable=rxExh2immTable_req
-#endif
-
-	static stream<ap_uint<16> > exh_lengthFifo("exh_lengthFifo");
-	static stream<ackEvent>		rx_ackEventFifo("rx_ackEventFifo");
-	#pragma HLS STREAM depth=4 variable=exh_lengthFifo
-	#pragma HLS STREAM depth=32 variable=rx_ackEventFifo
-#if defined( __VITIS_HLS__)
-	#pragma HLS aggregate  variable=rx_ackEventFifo compact=bit
-	#pragma HLS bind_storage variable=rx_ackEventFifo type=FIFO impl=LUTRAM
-#else
-	#pragma HLS DATA_PACK variable=rx_ackEventFifo
-#endif
-
-	// Read Req Table
-    /*
-	static stream<txReadReqUpdate>	tx_readReqTable_upd("tx_readReqTable_upd");
-	static stream<rxReadReqUpdate>	rx_readReqTable_upd_req("rx_readReqTable_upd_req");
-	static stream<rxReadReqRsp>		rx_readReqTable_upd_rsp("rx_readReqTable_upd_rsp");
-	#pragma HLS STREAM depth=2 variable=tx_readReqTable_upd
-	#pragma HLS STREAM depth=2 variable=rx_readReqTable_upd_req
-	#pragma HLS STREAM depth=2 variable=rx_readReqTable_upd_rsp
-#if defined( __VITIS_HLS__)
-	#pragma HLS aggregate  variable=tx_readReqTable_upd compact=bit
-	#pragma HLS aggregate  variable=rx_readReqTable_upd_req compact=bit
-	#pragma HLS aggregate  variable=rx_readReqTable_upd_rsp compact=bit
-#else
-	#pragma HLS DATA_PACK variable=tx_readReqTable_upd
-	#pragma HLS DATA_PACK variable=rx_readReqTable_upd_req
-	#pragma HLS DATA_PACK variable=rx_readReqTable_upd_rsp
-#endif
-    */
-
-	// Outstanding Read Req Table
-	//TODO merge these two
-    /*
-	static stream<mqInsertReq<ap_uint<64> > >	tx_readReqAddr_push("tx_readReqAddr_push");
-	static stream<mqPopReq> rx_readReqAddr_pop_req("rx_readReqAddr_pop_req");
-	static stream<ap_uint<64> > rx_readReqAddr_pop_rsp("rx_readReqAddr_pop_rsp");
-	#pragma HLS STREAM depth=2 variable=tx_readReqAddr_push
-	#pragma HLS STREAM depth=2 variable=rx_readReqAddr_pop_req
-	#pragma HLS STREAM depth=2 variable=rx_readReqAddr_pop_rsp
-#if defined( __VITIS_HLS__)
-	#pragma HLS aggregate  variable=rx_readReqAddr_pop_req compact=bit
-	#pragma HLS aggregate  variable=rx_readReqAddr_pop_rsp compact=bit
-#else
-	#pragma HLS DATA_PACK variable=rx_readReqAddr_pop_req
-	#pragma HLS DATA_PACK variable=rx_readReqAddr_pop_rsp
-#endif
-    */
-
-	/*
-	 * TIMER & RETRANSMITTER
-	 */
-#ifdef RETRANS_EN
-	static stream<rxTimerUpdate> rxClearTimer_req("rxClearTimer_req");
-	static stream<ap_uint<24> > txSetTimer_req("txSetTimer_req");
-	static stream<retransUpdate> rx2retrans_upd("rx2retrans_upd");
-    static stream<retransRdInit> retrans2rx_init("retrans2rx_init");
-	static stream<retransmission> rx2retrans_req("rx2retrans_req");
-	static stream<retransmission> timer2retrans_req("timer2retrans_req");
-	static stream<ap_uint<16> > timer2rxReq_err("timer2rxReq_err");
-	static stream<retransMeta> tx2retrans_insertMeta("tx2retrans_insertMeta");
-	static stream<retransAddrLen> tx2retrans_insertAddrLen("tx2retrans_insertAddrLen");
-	static stream<retransEntry>	tx2retrans_insertRequest("tx2retrans_insertRequest");
-	static stream<retransEvent> retransmitter2exh_eventFifo("retransmitter2exh_eventFifo");
-	static stream<qpStateEvent> lrh2retrans_evt("lrh2retrans_evt");
-	#pragma HLS STREAM depth=4 variable=lrh2retrans_evt
-	#pragma HLS STREAM depth=2 variable=rxClearTimer_req
-	#pragma HLS STREAM depth=2 variable=txSetTimer_req
-	#pragma HLS STREAM depth=2 variable=rx2retrans_upd
-    #pragma HLS STREAM depth=16 variable=retrans2rx_init
-	#pragma HLS STREAM depth=2 variable=rx2retrans_req
-	#pragma HLS STREAM depth=2 variable=timer2retrans_req
-	#pragma HLS STREAM depth=2 variable=timer2rxReq_err
-	#pragma HLS STREAM depth=2 variable=tx2retrans_insertMeta
-	#pragma HLS STREAM depth=8 variable=tx2retrans_insertAddrLen
-	#pragma HLS STREAM depth=2 variable=tx2retrans_insertRequest
-	#pragma HLS STREAM depth=8 variable=retransmitter2exh_eventFifo
-#endif
-
-	//TODO this is a hack
-	static stream<ap_uint<24> > tx_dstQpFifo("tx_dstQpFifo");
-	#pragma HLS STREAM depth=2 variable=tx_dstQpFifo
-
-	// Interface
-	static stream<ifMrReq>     if2mrTable_upd("if2mrTable_upd");
-	static stream<ap_uint<16> > rxExh2mrTable_req("rxExh2mrTable_req");
-	static stream<mrEntry>     mrTable2rxExh_rsp("mrTable2rxExh_rsp");
-	#pragma HLS STREAM depth=2 variable=if2mrTable_upd
-	#pragma HLS STREAM depth=2 variable=rxExh2mrTable_req
-	#pragma HLS STREAM depth=2 variable=mrTable2rxExh_rsp
-	static stream<ifMrReq>     if2lmrTable_upd("if2lmrTable_upd");
-	static stream<ap_uint<16> > txLocal2lmrTable_req("txLocal2lmrTable_req");
-	static stream<mrEntry>     lmrTable2txLocal_rsp("lmrTable2txLocal_rsp");
-	#pragma HLS STREAM depth=2 variable=if2lmrTable_upd
-	#pragma HLS STREAM depth=2 variable=txLocal2lmrTable_req
-	#pragma HLS STREAM depth=2 variable=lmrTable2txLocal_rsp
-	#if defined( __VITIS_HLS__)
-		#pragma HLS aggregate variable=if2mrTable_upd compact=bit
-		#pragma HLS aggregate variable=mrTable2rxExh_rsp compact=bit
-		#pragma HLS aggregate variable=if2lmrTable_upd compact=bit
-		#pragma HLS aggregate variable=lmrTable2txLocal_rsp compact=bit
-	#else
-		#pragma HLS DATA_PACK variable=if2mrTable_upd
-		#pragma HLS DATA_PACK variable=mrTable2rxExh_rsp
-		#pragma HLS DATA_PACK variable=if2lmrTable_upd
-		#pragma HLS DATA_PACK variable=lmrTable2txLocal_rsp
-	#endif
-
-	qp_interface<INSTID>(s_axis_qp_interface, stateTable2qpi_rsp, qpi2stateTable_upd_req, if2msnTable_init, if2mrTable_upd, if2lmrTable_upd);
-	mr_table<INSTID, 0>(rxExh2mrTable_req, mrTable2rxExh_rsp, if2mrTable_upd);
-	mr_table<INSTID, 1>(txLocal2lmrTable_req, lmrTable2txLocal_rsp, if2lmrTable_upd);
-
-
-	// ------------------------------------------------------------------------------------------------
-	// RX path
-	// ------------------------------------------------------------------------------------------------
-	// MRC control path
-	static stream<mrcCtrlBthMeta>      	rx_ibh2ctrl_MetaFifo("rx_ibh2ctrl_MetaFifo");
-	static stream<bool>                	rx_ibh2split_Fifo("rx_ibh2split_Fifo");
-	static stream<bool>                	rx_ibh2udpSplit_Fifo("rx_ibh2udpSplit_Fifo");
-	static stream<net_axis<WIDTH> >    	rx_split2dataFifo("rx_split2dataFifo");
-	static stream<net_axis<WIDTH> >    	rx_split2ctrlFifo("rx_split2ctrlFifo");
-	static stream<ipUdpMeta>           	rx_udpSplit2data_MetaFifo("rx_udpSplit2data_MetaFifo");
-	static stream<ipUdpMeta>           	rx_udpSplit2ctrl_MetaFifo("rx_udpSplit2ctrl_MetaFifo");
-	static stream<mrcCtrlMeta<WIDTH> > 	rx_ctrl2fsm_MetaFifo("rx_ctrl2fsm_MetaFifo");
-	static stream<mrcCtrlMeta<WIDTH> > 	rx_ctrl2req_MetaFifo("rx_ctrl2req_MetaFifo");
-	static stream<reqErrEvent> 			rx_req2err_Fifo("rx_req2err_Fifo");
-	static stream<wqeErr> 				tx_wqe2rxReq_err("tx_wqe2rxReq_err");
-	static stream<qpStateEvent>			stateTable2lrh_evt("stateTable2lrh_evt");	// QP entered ERROR / full setup
-	static stream<retransRdInit>		lrh2cpl_err("lrh2cpl_err");					// work requests completed in error, not sent
-	#pragma HLS STREAM depth=4 variable=stateTable2lrh_evt
-	#pragma HLS STREAM depth=4 variable=lrh2cpl_err
-	#pragma HLS STREAM depth=2 variable=tx_wqe2rxReq_err
-	static stream<rxUdpInfo> 			rx_udpSplit2ibh_InfoFifo("rx_udpSplit2ibh_InfoFifo");
-	#pragma HLS STREAM depth=4 variable=rx_req2err_Fifo
-	#pragma HLS STREAM depth=8 variable=rx_udpSplit2ibh_InfoFifo
-	#if defined( __VITIS_HLS__)
-		#pragma HLS aggregate variable=rx_req2err_Fifo compact=bit
-	#else
-		#pragma HLS DATA_PACK variable=rx_req2err_Fifo
-	#endif
-	#pragma HLS STREAM depth=4 variable=rx_ibh2ctrl_MetaFifo
-	#pragma HLS STREAM depth=4 variable=rx_ibh2split_Fifo
-	#pragma HLS STREAM depth=4 variable=rx_ibh2udpSplit_Fifo
-	#pragma HLS STREAM depth=2 variable=rx_split2dataFifo
-	#pragma HLS STREAM depth=8 variable=rx_split2ctrlFifo
-	#pragma HLS STREAM depth=8 variable=rx_udpSplit2data_MetaFifo
-	#pragma HLS STREAM depth=4 variable=rx_udpSplit2ctrl_MetaFifo
-	#pragma HLS STREAM depth=2 variable=rx_ctrl2fsm_MetaFifo
-	#pragma HLS STREAM depth=8  variable=rx_ctrl2req_MetaFifo
-#if defined( __VITIS_HLS__)
-	#pragma HLS aggregate variable=rx_ibh2ctrl_MetaFifo compact=bit
-	#pragma HLS aggregate variable=rx_udpSplit2data_MetaFifo compact=bit
-	#pragma HLS aggregate variable=rx_udpSplit2ctrl_MetaFifo compact=bit
-	#pragma HLS aggregate variable=rx_ctrl2fsm_MetaFifo compact=bit
-#else
-	#pragma HLS DATA_PACK variable=rx_ibh2ctrl_MetaFifo
-	#pragma HLS DATA_PACK variable=rx_udpSplit2data_MetaFifo
-	#pragma HLS DATA_PACK variable=rx_udpSplit2ctrl_MetaFifo
-	#pragma HLS DATA_PACK variable=rx_ctrl2fsm_MetaFifo
-#endif
-
-	// SACK (7.5.2): probes rx_ctrl_fsm -> rx_ibh_fsm, SACK events rx_ibh_fsm -> meta_merger -> generate_exh, remote QPN conn_table -> generate_exh
-	static stream<probeEvent>   rx_ctrl2ibh_ProbeFifo("rx_ctrl2ibh_ProbeFifo");
-	static stream<sackEvent>    rx_ibhSackFifo("rx_ibhSackFifo");
-	static stream<sackEvent>    tx_sackMetaFifo("tx_sackMetaFifo");
-	static stream<nackEvent>    rx_ibhNackFifo("rx_ibhNackFifo");
-	static stream<nackEvent>    tx_nackMetaFifo("tx_nackMetaFifo");
-	static stream<ap_uint<16> > tx_exhConnTable_req("tx_exhConnTable_req");
-	static stream<ap_uint<24> > tx_connTable2exh_rsp("tx_connTable2exh_rsp");
-	#pragma HLS STREAM depth=4  variable=rx_ctrl2ibh_ProbeFifo
-	#pragma HLS STREAM depth=8  variable=rx_ibhSackFifo
-	#pragma HLS STREAM depth=4  variable=tx_sackMetaFifo
-	#pragma HLS STREAM depth=8  variable=rx_ibhNackFifo
-	#pragma HLS STREAM depth=4  variable=tx_nackMetaFifo
-	#pragma HLS STREAM depth=2  variable=tx_exhConnTable_req
-	#pragma HLS STREAM depth=2  variable=tx_connTable2exh_rsp
-#if defined( __VITIS_HLS__)
-	#pragma HLS aggregate variable=rx_ctrl2ibh_ProbeFifo compact=bit
-	#pragma HLS aggregate variable=rx_ibhSackFifo compact=bit
-	#pragma HLS aggregate variable=tx_sackMetaFifo compact=bit
-	#pragma HLS aggregate variable=rx_ibhNackFifo compact=bit
-	#pragma HLS aggregate variable=tx_nackMetaFifo compact=bit
-#else
-	#pragma HLS DATA_PACK variable=rx_ctrl2ibh_ProbeFifo
-	#pragma HLS DATA_PACK variable=rx_ibhSackFifo
-	#pragma HLS DATA_PACK variable=tx_sackMetaFifo
-	#pragma HLS DATA_PACK variable=rx_ibhNackFifo
-	#pragma HLS DATA_PACK variable=tx_nackMetaFifo
-#endif
-
-	// Write-with-Immediate payload alignment
-	static stream<net_axis<WIDTH> > rx_exh2rethImmShiftFifo("rx_exh2rethImmShiftFifo");
-	static stream<net_axis<WIDTH> > rx_rethImmShift2mergerFifo("rx_rethImmShift2mergerFifo");
-	#pragma HLS STREAM depth=4 variable=rx_exh2rethImmShiftFifo
-	#pragma HLS STREAM depth=4 variable=rx_rethImmShift2mergerFifo
-
-	static stream<mrcEthMeta> rx_ibh2exh_MetaFifo("rx_ibh2exh_MetaFifo");
-	static stream<exhOpMeta>        rx_mrc2exh_MetaFifo("rx_mrc2exh_MetaFifo");
-	static stream<net_axis<WIDTH> > rx_mrc2exhFifo("rx_mrc2exhFifo");
-	static stream<ExHeader<WIDTH> > rx_exh2drop_MetaFifo("rx_exh2drop_MetaFifo");
-	static stream<ExHeader<WIDTH> > rx_drop2exhFsm_MetaFifo("rx_drop2exhFsm_MetaFifo");
-	static stream<exhMeta>	rx_exhMetaFifo("rx_exhMetaFifo");
-	#pragma HLS STREAM depth=2 variable=rx_ibh2exh_MetaFifo
-	#pragma HLS STREAM depth=4 variable=rx_mrc2exh_MetaFifo
-	#pragma HLS STREAM depth=4 variable=rx_mrc2exhFifo
-	#pragma HLS STREAM depth=8 variable=rx_exh2drop_MetaFifo
-	#pragma HLS STREAM depth=2 variable=rx_drop2exhFsm_MetaFifo
-	#pragma HLS STREAM depth=2 variable=rx_exhMetaFifo
-#if defined( __VITIS_HLS__)
-	#pragma HLS aggregate  variable=rx_ibh2exh_MetaFifo compact=bit
-	#pragma HLS aggregate  variable=rx_exh2drop_MetaFifo compact=bit
-	#pragma HLS aggregate  variable=rx_drop2exhFsm_MetaFifo compact=bit
-	#pragma HLS aggregate  variable=rx_exhMetaFifo compact=bit
-#else
-	#pragma HLS DATA_PACK variable=rx_ibh2exh_MetaFifo
-	#pragma HLS DATA_PACK variable=rx_exh2drop_MetaFifo
-	#pragma HLS DATA_PACK variable=rx_drop2exhFsm_MetaFifo
-	#pragma HLS DATA_PACK variable=rx_exhMetaFifo
-#endif
-
-	rx_process_ibh<WIDTH, INSTID>(
+	rx_parse_bth<WIDTH, INSTID>(
 #ifdef DBG_IBV
 		m_axis_dbg_0,
-#endif 
-		s_axis_rx_data, 
-		rx_ibh2fsm_MetaFifo,
-		rx_ibh2exh_MetaFifo,
-		rx_ibh2ctrl_MetaFifo,  // NEW
-		rx_ibh2split_Fifo,     // NEW
-		rx_ibh2udpSplit_Fifo,  // NEW
-		rx_ibh2shiftFifo,
+#endif
+		s_axis_rx_data,
+		rxBth2rxCheck_meta,
+		rxBth2rxMeth_meta,
+		rxBth2rxReqParse_meta,
+		rxBth2routeData_isCtrl,
+		rxBth2routeMeta_isCtrl,
+		rxBth2shift_data,
 		regIbvCountRx
 	);
 
-	rshiftWordByOffset<net_axis<WIDTH>, WIDTH, 11, ((BTH_SIZE%WIDTH)/8), INSTID>(rx_ibh2shiftFifo, rx_shift2exhFifo);
+	// remove the 12 byte BTH from the payload
+	rshiftWordByOffset<net_axis<WIDTH>, WIDTH, 11, ((BTH_SIZE%WIDTH)/8), INSTID>(rxBth2shift_data, rxShift2route_data);
 
-	// data / control split
-	rx_split_ctrl<WIDTH, INSTID>(rx_shift2exhFifo, rx_ibh2split_Fifo, rx_split2dataFifo, rx_split2ctrlFifo);
-	rx_split_udp_meta<INSTID>(s_axis_rx_meta, rx_ibh2udpSplit_Fifo, rx_udpSplit2data_MetaFifo, rx_udpSplit2ibh_InfoFifo, rx_udpSplit2ctrl_MetaFifo);
+	rx_route_data<WIDTH, INSTID>(rxShift2route_data, rxBth2routeData_isCtrl, rxRoute2rsp_data, rxRoute2req_data);
+	rx_route_meta<INSTID>(s_axis_rx_meta, rxBth2routeMeta_isCtrl, rxRoute2rxLength_meta, rxRoute2rxCheck_udp, rxRoute2rxReqParse_meta);
 
-	// control path
-	rx_process_ctrl<WIDTH, INSTID>(rx_split2ctrlFifo, rx_ibh2ctrl_MetaFifo, rx_udpSplit2ctrl_MetaFifo, rx_ctrl2fsm_MetaFifo);
-	rx_ctrl_fsm<WIDTH, INSTID>(rx_ctrl2fsm_MetaFifo, rx_ctrl2req_MetaFifo, rx_ctrl2ibh_ProbeFifo);
+	// RX requestor: ACK, SACK, NACK, PROBE and EP packets for the WRITEs this node sent
 
-	// Requestor side of the control path (rx/rx_req_fsm.hpp)
-	rx_req_fsm<WIDTH, INSTID>(
-		rx_ctrl2req_MetaFifo,
-		stateTable2rxCtrl_rsp,
-		rxCtrl2stateTable_upd_req,
-#ifdef RETRANS_EN
-		rxClearTimer_req,
-		rx2retrans_upd,
-		rx2retrans_req,
-		timer2rxReq_err,
+	static stream<mrcCtrlMeta<WIDTH> > rxReqParse2rxDispatch_meta("rxReqParse2rxDispatch_meta");
+	static stream<mrcCtrlMeta<WIDTH> > rxDispatch2rxReqFsm_meta("rxDispatch2rxReqFsm_meta");
+	static stream<probeEvent>          rxDispatch2rxCheck_probe("rxDispatch2rxCheck_probe");
+	static stream<reqStateReq>         rxReqFsm2stateTable_req("rxReqFsm2stateTable_req");
+	static stream<reqStateRsp>         stateTable2rxReqFsm_rsp("stateTable2rxReqFsm_rsp");
+	static stream<reqErrEvent>         rxReqFsm2rxReqOut_evt("rxReqFsm2rxReqOut_evt");
+	static stream<wqeErr>              txWqe2rxReqFsm_err("txWqe2rxReqFsm_err");
+	static stream<retransRdInit>       txWqe2rxReqOut_err("txWqe2rxReqOut_err");
+	static stream<qpStateEvent>        stateTable2txWqe_evt("stateTable2txWqe_evt");
+	#pragma HLS STREAM depth=2 variable=rxReqParse2rxDispatch_meta
+	#pragma HLS STREAM depth=8 variable=rxDispatch2rxReqFsm_meta
+	#pragma HLS STREAM depth=4 variable=rxDispatch2rxCheck_probe
+	#pragma HLS STREAM depth=2 variable=rxReqFsm2stateTable_req
+	#pragma HLS STREAM depth=2 variable=stateTable2rxReqFsm_rsp
+	#pragma HLS STREAM depth=4 variable=rxReqFsm2rxReqOut_evt
+	#pragma HLS STREAM depth=2 variable=txWqe2rxReqFsm_err
+	#pragma HLS STREAM depth=4 variable=txWqe2rxReqOut_err
+	#pragma HLS STREAM depth=4 variable=stateTable2txWqe_evt
+#if defined( __VITIS_HLS__)
+	#pragma HLS aggregate variable=rxReqParse2rxDispatch_meta compact=bit
+	#pragma HLS aggregate variable=rxDispatch2rxCheck_probe compact=bit
+	#pragma HLS aggregate variable=rxReqFsm2stateTable_req compact=bit
+	#pragma HLS aggregate variable=stateTable2rxReqFsm_rsp compact=bit
+	#pragma HLS aggregate variable=rxReqFsm2rxReqOut_evt compact=bit
+#else
+	#pragma HLS DATA_PACK variable=rxReqParse2rxDispatch_meta
+	#pragma HLS DATA_PACK variable=rxDispatch2rxCheck_probe
+	#pragma HLS DATA_PACK variable=rxReqFsm2stateTable_req
+	#pragma HLS DATA_PACK variable=stateTable2rxReqFsm_rsp
+	#pragma HLS DATA_PACK variable=rxReqFsm2rxReqOut_evt
 #endif
-		tx_wqe2rxReq_err,
-		rx_req2err_Fifo
+
+#ifdef RETRANS_EN
+	static stream<rxTimerUpdate>  rxReqFsm2timer_clear("rxReqFsm2timer_clear");
+	static stream<ap_uint<24> >   txExt2timer_set("txExt2timer_set");
+	static stream<ap_uint<16> >   timer2rxReqFsm_err("timer2rxReqFsm_err");
+	static stream<retransmission> timer2retrans_req("timer2retrans_req");
+	static stream<retransUpdate>  rxReqFsm2retrans_upd("rxReqFsm2retrans_upd");
+	static stream<retransmission> rxReqFsm2retrans_req("rxReqFsm2retrans_req");
+	static stream<retransRdInit>  retrans2rxReqOut_init("retrans2rxReqOut_init");
+	static stream<retransEvent>   retrans2txWqe_evt("retrans2txWqe_evt");
+	static stream<qpStateEvent>   txWqe2retrans_evt("txWqe2retrans_evt");
+	static stream<retransAddrLen> txWqe2retrans_addrLen("txWqe2retrans_addrLen");
+	static stream<retransMeta>    txBth2retrans_meta("txBth2retrans_meta");
+	static stream<retransEntry>   retransInsert2retrans_req("retransInsert2retrans_req");
+	#pragma HLS STREAM depth=2 variable=rxReqFsm2timer_clear
+	#pragma HLS STREAM depth=2 variable=txExt2timer_set
+	#pragma HLS STREAM depth=2 variable=timer2rxReqFsm_err
+	#pragma HLS STREAM depth=2 variable=timer2retrans_req
+	#pragma HLS STREAM depth=2 variable=rxReqFsm2retrans_upd
+	#pragma HLS STREAM depth=2 variable=rxReqFsm2retrans_req
+	#pragma HLS STREAM depth=16 variable=retrans2rxReqOut_init
+	#pragma HLS STREAM depth=8 variable=retrans2txWqe_evt
+	#pragma HLS STREAM depth=4 variable=txWqe2retrans_evt
+	#pragma HLS STREAM depth=8 variable=txWqe2retrans_addrLen
+	#pragma HLS STREAM depth=2 variable=txBth2retrans_meta
+	#pragma HLS STREAM depth=2 variable=retransInsert2retrans_req
+#endif
+
+	rx_req_parse<WIDTH, INSTID>(rxRoute2req_data, rxBth2rxReqParse_meta, rxRoute2rxReqParse_meta, rxReqParse2rxDispatch_meta);
+	rx_req_dispatch<WIDTH, INSTID>(rxReqParse2rxDispatch_meta, rxDispatch2rxReqFsm_meta, rxDispatch2rxCheck_probe);
+
+	rx_req_fsm<WIDTH, INSTID>(
+		rxDispatch2rxReqFsm_meta,
+		stateTable2rxReqFsm_rsp,
+		rxReqFsm2stateTable_req,
+#ifdef RETRANS_EN
+		rxReqFsm2timer_clear,
+		rxReqFsm2retrans_upd,
+		rxReqFsm2retrans_req,
+		timer2rxReqFsm_err,
+#endif
+		txWqe2rxReqFsm_err,
+		rxReqFsm2rxReqOut_evt
 	);
 
-	rx_ack_cpl<INSTID>(
+	rx_req_out<INSTID>(
 #ifdef RETRANS_EN
-		retrans2rx_init,
+		retrans2rxReqOut_init,
 #endif
-		lrh2cpl_err,
-		rx_req2err_Fifo,
+		txWqe2rxReqOut_err,
+		rxReqFsm2rxReqOut_evt,
 		m_axis_rx_ack_meta
 	);
 
-	// data path 
+	// RX responder: WRITE packets, written to memory
 
-	rx_strip_mrc_eth<WIDTH, INSTID>(
-		rx_split2dataFifo,     
-		rx_ibh2exh_MetaFifo,
-		rx_mrc2exh_MetaFifo,
-		rx_mrc2exhFifo
+	static stream<exhOpMeta>        rxMeth2rxReth_meta("rxMeth2rxReth_meta");
+	static stream<net_axis<WIDTH> > rxMeth2rxReth_data("rxMeth2rxReth_data");
+	static stream<exhMeta>          rxReth2rxCheck_meta("rxReth2rxCheck_meta");
+	static stream<ExHeader<WIDTH> > rxReth2rxLength_hdr("rxReth2rxLength_hdr");
+	static stream<net_axis<WIDTH> > rxReth2rxDrop_data("rxReth2rxDrop_data");
+	static stream<rxStateReq>       rxCheck2stateTable_req("rxCheck2stateTable_req");
+	static stream<rxStateRsp>       stateTable2rxCheck_rsp("stateTable2rxCheck_rsp");
+	static stream<ibhMeta>          rxCheck2rxRspFsm_meta("rxCheck2rxRspFsm_meta");
+	static stream<ackEvent>         rxCheck2ackMerge_ack("rxCheck2ackMerge_ack");
+	static stream<sackEvent>        rxCheck2txSched_sack("rxCheck2txSched_sack");
+	static stream<nackEvent>        rxCheck2txSched_nack("rxCheck2txSched_nack");
+	static stream<bool>             rxCheck2rxDrop_drop("rxCheck2rxDrop_drop");
+	static stream<fwdPolicy>        rxCheck2rxLength_policy("rxCheck2rxLength_policy");
+	static stream<net_axis<WIDTH> > rxDrop2rxSplit_data("rxDrop2rxSplit_data");
+	static stream<ap_uint<16> >     rxLength2rxRspFsm_len("rxLength2rxRspFsm_len");
+	static stream<ExHeader<WIDTH> > rxLength2rxRspFsm_hdr("rxLength2rxRspFsm_hdr");
+	static stream<dmaState>         msnTable2rxRspFsm_rsp("msnTable2rxRspFsm_rsp");
+	static stream<rxMsnReq>         rxRspFsm2msnTable_req("rxRspFsm2msnTable_req");
+	static stream<rxImmReq>         rxRspFsm2immTable_req("rxRspFsm2immTable_req");
+	static stream<ackEvent>         rxRspFsm2ackMerge_ack("rxRspFsm2ackMerge_ack");
+	static stream<ackEvent>         ackMerge2txSched_ack("ackMerge2txSched_ack");
+	static stream<pkgSplit>         rxRspFsm2rxSplit_meta("rxRspFsm2rxSplit_meta");
+	static stream<pkgShift>         rxRspFsm2rxMerge_meta("rxRspFsm2rxMerge_meta");
+	static stream<net_axis<WIDTH> > rxSplit2rethShift_data("rxSplit2rethShift_data");
+	static stream<net_axis<WIDTH> > rxSplit2rethImmShift_data("rxSplit2rethImmShift_data");
+	static stream<net_axis<WIDTH> > rxSplit2rxMerge_data("rxSplit2rxMerge_data");
+	static stream<net_axis<WIDTH> > rethShift2rxMerge_data("rethShift2rxMerge_data");
+	static stream<net_axis<WIDTH> > rethImmShift2rxMerge_data("rethImmShift2rxMerge_data");
+	#pragma HLS STREAM depth=4 variable=rxMeth2rxReth_meta
+	#pragma HLS STREAM depth=4 variable=rxMeth2rxReth_data
+	#pragma HLS STREAM depth=2 variable=rxReth2rxCheck_meta
+	#pragma HLS STREAM depth=8 variable=rxReth2rxLength_hdr
+	#pragma HLS STREAM depth=32 variable=rxReth2rxDrop_data
+	#pragma HLS STREAM depth=2 variable=rxCheck2stateTable_req
+	#pragma HLS STREAM depth=2 variable=stateTable2rxCheck_rsp
+	#pragma HLS STREAM depth=2 variable=rxCheck2rxRspFsm_meta
+	#pragma HLS STREAM depth=2 variable=rxCheck2ackMerge_ack
+	#pragma HLS STREAM depth=8 variable=rxCheck2txSched_sack
+	#pragma HLS STREAM depth=8 variable=rxCheck2txSched_nack
+	#pragma HLS STREAM depth=2 variable=rxCheck2rxDrop_drop
+	#pragma HLS STREAM depth=2 variable=rxCheck2rxLength_policy
+	#pragma HLS STREAM depth=32 variable=rxDrop2rxSplit_data
+	#pragma HLS STREAM depth=4 variable=rxLength2rxRspFsm_len
+	#pragma HLS STREAM depth=2 variable=rxLength2rxRspFsm_hdr
+	#pragma HLS STREAM depth=2 variable=msnTable2rxRspFsm_rsp
+	#pragma HLS STREAM depth=2 variable=rxRspFsm2msnTable_req
+	#pragma HLS STREAM depth=8 variable=rxRspFsm2immTable_req
+	#pragma HLS STREAM depth=2 variable=rxRspFsm2ackMerge_ack
+	#pragma HLS STREAM depth=32 variable=ackMerge2txSched_ack
+	#pragma HLS STREAM depth=2 variable=rxRspFsm2rxSplit_meta
+	#pragma HLS STREAM depth=2 variable=rxRspFsm2rxMerge_meta
+	#pragma HLS STREAM depth=4 variable=rxSplit2rethShift_data
+	#pragma HLS STREAM depth=4 variable=rxSplit2rethImmShift_data
+	#pragma HLS STREAM depth=4 variable=rxSplit2rxMerge_data
+	#pragma HLS STREAM depth=4 variable=rethShift2rxMerge_data
+	#pragma HLS STREAM depth=4 variable=rethImmShift2rxMerge_data
+#if defined( __VITIS_HLS__)
+	#pragma HLS aggregate variable=rxReth2rxCheck_meta compact=bit
+	#pragma HLS aggregate variable=rxReth2rxLength_hdr compact=bit
+	#pragma HLS aggregate variable=rxCheck2stateTable_req compact=bit
+	#pragma HLS aggregate variable=stateTable2rxCheck_rsp compact=bit
+	#pragma HLS aggregate variable=rxCheck2rxRspFsm_meta compact=bit
+	#pragma HLS aggregate variable=rxCheck2ackMerge_ack compact=bit
+	#pragma HLS aggregate variable=rxCheck2txSched_sack compact=bit
+	#pragma HLS aggregate variable=rxCheck2txSched_nack compact=bit
+	#pragma HLS aggregate variable=rxCheck2rxLength_policy compact=bit
+	#pragma HLS aggregate variable=rxLength2rxRspFsm_hdr compact=bit
+	#pragma HLS aggregate variable=msnTable2rxRspFsm_rsp compact=bit
+	#pragma HLS aggregate variable=rxRspFsm2msnTable_req compact=bit
+	#pragma HLS aggregate variable=rxRspFsm2immTable_req compact=bit
+	#pragma HLS aggregate variable=rxRspFsm2ackMerge_ack compact=bit
+	#pragma HLS aggregate variable=ackMerge2txSched_ack compact=bit
+	#pragma HLS bind_storage variable=ackMerge2txSched_ack type=FIFO impl=LUTRAM
+	#pragma HLS aggregate variable=rxRspFsm2rxSplit_meta compact=bit
+	#pragma HLS aggregate variable=rxRspFsm2rxMerge_meta compact=bit
+#else
+	#pragma HLS DATA_PACK variable=rxReth2rxCheck_meta
+	#pragma HLS DATA_PACK variable=rxReth2rxLength_hdr
+	#pragma HLS DATA_PACK variable=rxCheck2stateTable_req
+	#pragma HLS DATA_PACK variable=stateTable2rxCheck_rsp
+	#pragma HLS DATA_PACK variable=rxCheck2rxRspFsm_meta
+	#pragma HLS DATA_PACK variable=rxCheck2ackMerge_ack
+	#pragma HLS DATA_PACK variable=rxCheck2txSched_sack
+	#pragma HLS DATA_PACK variable=rxCheck2txSched_nack
+	#pragma HLS DATA_PACK variable=rxCheck2rxLength_policy
+	#pragma HLS DATA_PACK variable=rxLength2rxRspFsm_hdr
+	#pragma HLS DATA_PACK variable=msnTable2rxRspFsm_rsp
+	#pragma HLS DATA_PACK variable=rxRspFsm2msnTable_req
+	#pragma HLS DATA_PACK variable=rxRspFsm2immTable_req
+	#pragma HLS DATA_PACK variable=rxRspFsm2ackMerge_ack
+	#pragma HLS DATA_PACK variable=ackMerge2txSched_ack
+	#pragma HLS DATA_PACK variable=rxRspFsm2rxSplit_meta
+	#pragma HLS DATA_PACK variable=rxRspFsm2rxMerge_meta
+#endif
+
+	rx_rsp_parse_meth<WIDTH, INSTID>(
+		rxRoute2rsp_data,
+		rxBth2rxMeth_meta,
+		rxMeth2rxReth_meta,
+		rxMeth2rxReth_data
 	);
 
-	rx_process_exh<WIDTH, INSTID>(
-		rx_mrc2exhFifo,         
-		rx_mrc2exh_MetaFifo,     
-		rx_exhMetaFifo,
-		rx_exh2drop_MetaFifo,
-		rx_exh2dropFifo,
-		rxExh2mrTable_req,
-		mrTable2rxExh_rsp
+	rx_rsp_parse_reth<WIDTH, INSTID>(
+		rxMeth2rxReth_data,
+		rxMeth2rxReth_meta,
+		rxReth2rxCheck_meta,
+		rxReth2rxLength_hdr,
+		rxReth2rxDrop_data,
+		rxReth2mrTable_req,
+		mrTable2rxReth_rsp
 	);
 
-	rx_ibh_fsm<INSTID>(	
-    #ifdef DBG_IBV
+	rx_rsp_check<INSTID>(
+#ifdef DBG_IBV
 		m_axis_dbg_1,
-#endif 
-		rx_ibh2fsm_MetaFifo, 
-		rx_udpSplit2ibh_InfoFifo, 
-		rx_exhMetaFifo, 
-		rx_ctrl2ibh_ProbeFifo,
-		stateTable2rxIbh_rsp, 
-		rxIbh2stateTable_upd_req, 
-		rx_fsm2exh_MetaFifo, 
-		rx_ibhEventFifo, 
-		rx_ibhSackFifo,
-		rx_ibhNackFifo,
-		rx_ibhDropFifo, 
-		rx_ibhDropMetaFifo, 
-		regInvalidPsnDropCount);
+#endif
+		rxBth2rxCheck_meta,
+		rxRoute2rxCheck_udp,
+		rxReth2rxCheck_meta,
+		rxDispatch2rxCheck_probe,
+		stateTable2rxCheck_rsp,
+		rxCheck2stateTable_req,
+		rxCheck2rxRspFsm_meta,
+		rxCheck2ackMerge_ack,
+		rxCheck2txSched_sack,
+		rxCheck2txSched_nack,
+		rxCheck2rxDrop_drop,
+		rxCheck2rxLength_policy,
+		regInvalidPsnDropCount
+	);
 
-	drop_ooo_ibh<WIDTH, INSTID>(
-        rx_exh2dropFifo, rx_ibhDropFifo, rx_ibhDrop2exhFifo);
+	rx_rsp_drop<WIDTH, INSTID>(rxReth2rxDrop_data, rxCheck2rxDrop_drop, rxDrop2rxSplit_data);
 
-	//some hack TODO, make this nicer.. not sure what this is still for
-	ipUdpMetaHandler<WIDTH, INSTID>(rx_udpSplit2data_MetaFifo, rx_exh2drop_MetaFifo, rx_ibhDropMetaFifo, exh_lengthFifo, rx_drop2exhFsm_MetaFifo);
+	rx_rsp_length<WIDTH, INSTID>(rxRoute2rxLength_meta, rxReth2rxLength_hdr, rxCheck2rxLength_policy, rxLength2rxRspFsm_len, rxLength2rxRspFsm_hdr);
 
-	rx_exh_fsm<WIDTH, INSTID>(	
-    #ifdef DBG_IBV
+	rx_rsp_fsm<WIDTH, INSTID>(
+#ifdef DBG_IBV
 		m_axis_dbg_2,
-#endif 
-		rx_fsm2exh_MetaFifo,
-		exh_lengthFifo,
-		msnTable2rxExh_rsp,
-		//rx_readReqAddr_pop_rsp,
-		rx_drop2exhFsm_MetaFifo,
-		//rx_ibhDrop2exhFifo,
+#endif
+		rxCheck2rxRspFsm_meta,
+		rxLength2rxRspFsm_len,
+		msnTable2rxRspFsm_rsp,
+		rxLength2rxRspFsm_hdr,
 		m_axis_mem_write_cmd,
-		rxExh2msnTable_upd_req,
-		rxExh2immTable_req,
-		//rx_readReqAddr_pop_req,
-		rx_exhEventMetaFifo,
-		//rx_rethSift2mergerFifo,
-		//rx_exhNoShiftFifo,
-		rx_pkgSplitTypeFifo,
-		rx_pkgShiftTypeFifo
+		rxRspFsm2msnTable_req,
+		rxRspFsm2immTable_req,
+		rxRspFsm2ackMerge_ack,
+		rxRspFsm2rxSplit_meta,
+		rxRspFsm2rxMerge_meta
 	);
 
-	rx_exh_payload<WIDTH, INSTID>(	
-		rx_pkgSplitTypeFifo,
-		rx_ibhDrop2exhFifo,
-		rx_exh2rethShiftFifo,
-		rx_exh2rethImmShiftFifo,
-		rx_exhNoShiftFifo
+	rx_rsp_payload_split<WIDTH, INSTID>(
+		rxRspFsm2rxSplit_meta,
+		rxDrop2rxSplit_data,
+		rxSplit2rethShift_data,
+		rxSplit2rethImmShift_data,
+		rxSplit2rxMerge_data
 	);
 
-	//TODO is order important??
-	stream_merger<ackEvent>(rx_exhEventMetaFifo, rx_ibhEventFifo, rx_ackEventFifo);
+	// ACKs from rx_rsp_fsm and from rx_rsp_check go to the same TX queue
+	stream_merger<ackEvent>(rxRspFsm2ackMerge_ack, rxCheck2ackMerge_ack, ackMerge2txSched_ack);
 
-	// RETH: 16 bytes
-	//TODO not required for AXI_WIDTH == 64, also this seems to have a bug, this goes together with the hack in process_exh where we don't write the first word out
-//#if AXI_WIDTH != 64
-	rshiftWordByOffset<net_axis<WIDTH>, WIDTH, 12, ((RETH_SIZE%WIDTH)/8), INSTID>(rx_exh2rethShiftFifo, rx_rethSift2mergerFifo);
-//#endif
-	// RETH + ImmDt: 20 bytes (4 on 64/128-bit buses, where rx_process_exh already drops the full RETH words)
-	rshiftWordByOffset<net_axis<WIDTH>, WIDTH, 14, (((RETH_SIZE + IMMDT_SIZE)%WIDTH)/8), INSTID>(rx_exh2rethImmShiftFifo, rx_rethImmShift2mergerFifo);
+	// remove the 16 byte RETH, or the 20 byte RETH + ImmDt, from the payload
+	rshiftWordByOffset<net_axis<WIDTH>, WIDTH, 12, ((RETH_SIZE%WIDTH)/8), INSTID>(rxSplit2rethShift_data, rethShift2rxMerge_data);
+	rshiftWordByOffset<net_axis<WIDTH>, WIDTH, 14, (((RETH_SIZE + IMMDT_SIZE)%WIDTH)/8), INSTID>(rxSplit2rethImmShift_data, rethImmShift2rxMerge_data);
 
-	merge_rx_pkgs<WIDTH, INSTID>(rx_pkgShiftTypeFifo, rx_rethSift2mergerFifo,
-	                             rx_rethImmShift2mergerFifo, rx_exhNoShiftFifo, m_axis_mem_write_data);
+	rx_rsp_payload_merge<WIDTH, INSTID>(rxRspFsm2rxMerge_meta, rethShift2rxMerge_data, rethImmShift2rxMerge_data, rxSplit2rxMerge_data, m_axis_mem_write_data);
 
-	// ------------------------------------------------------------------------------------------------
-	// TX path
-	// ------------------------------------------------------------------------------------------------
+	// TX: build WRITE, ACK, SACK and NACK packets
 
-	//application request handler
-	static stream<pkgInfo> tx_pkgInfoFifo("tx_pkgInfoFifo");
-	//static stream<net_axis<WIDTH> > tx_readDataFifo("tx_readDataFifo");
-	static stream<net_axis<WIDTH> > tx_split2aethShift("tx_split2aethShift");
-	static stream<net_axis<WIDTH> > tx_split2rethMerge("tx_split2rethMerge");
-	static stream<net_axis<WIDTH> > tx_rethMerge2rethShift("tx_rethMerge2rethShift");
-	#pragma HLS STREAM depth=128 variable=tx_pkgInfoFifo
-	//#pragma HLS STREAM depth=4 variable=tx_readDataFifo
-	#pragma HLS STREAM depth=4 variable=tx_split2aethShift
-	#pragma HLS STREAM depth=4 variable=tx_split2rethMerge
-	#pragma HLS STREAM depth=4 variable=tx_rethMerge2rethShift
+	static stream<event>            txWqe2txSched_meta("txWqe2txSched_meta");
+	static stream<memCmdInternal>   txWqe2memRead_cmd("txWqe2memRead_cmd");
+	static stream<pkgInfo>          memRead2txSplit_info("memRead2txSplit_info");
+	static stream<net_axis<WIDTH> > txSplit2aethShift_data("txSplit2aethShift_data");
+	static stream<net_axis<WIDTH> > txSplit2rethShift_data("txSplit2rethShift_data");
+	static stream<net_axis<WIDTH> > txSplit2txAppend_raw("txSplit2txAppend_raw");
+	static stream<net_axis<WIDTH> > aethShift2txAppend_data("aethShift2txAppend_data");
+	static stream<net_axis<WIDTH> > rethShift2txAppend_data("rethShift2txAppend_data");
+	static stream<ibhMeta>          txSched2txBth_meta("txSched2txBth_meta");
+	static stream<event>            txSched2txExt_meta("txSched2txExt_meta");
+	static stream<sackEvent>        txSched2txExt_sack("txSched2txExt_sack");
+	static stream<nackEvent>        txSched2txExt_nack("txSched2txExt_nack");
+	static stream<ap_uint<16> >     txSched2connTable_req("txSched2connTable_req");
+	static stream<ap_uint<24> >     txSched2txOutMeta_ip("txSched2txOutMeta_ip"); // mrcTxIpInfo
+	static stream<ap_uint<16> >     txExt2msnTable_req("txExt2msnTable_req");
+	static stream<txMsnRsp>         msnTable2txExt_rsp("msnTable2txExt_rsp");
+	static stream<ap_uint<16> >     txExt2connTable_req("txExt2connTable_req");
+	static stream<ap_uint<24> >     connTable2txExt_rsp("connTable2txExt_rsp");
+	static stream<ap_uint<16> >     txExt2txOutMeta_len("txExt2txOutMeta_len");
+	static stream<txPacketInfo>     txExt2txAppend_info("txExt2txAppend_info");
+	static stream<net_axis<WIDTH> > txExt2txAppend_data("txExt2txAppend_data");
+	static stream<net_axis<WIDTH> > txAppend2bthShift_data("txAppend2bthShift_data");
+	static stream<net_axis<WIDTH> > bthShift2txOut_data("bthShift2txOut_data");
+	static stream<txStateReq>       txBth2stateTable_req("txBth2stateTable_req");
+	static stream<stateTableEntry>  stateTable2txBth_rsp("stateTable2txBth_rsp");
+	static stream<BaseTransportHeader<WIDTH> > txBth2txOut_hdr("txBth2txOut_hdr");
+	static stream<connTableEntry>   connTable2txOutMeta_rsp("connTable2txOutMeta_rsp");
+	static stream<ap_uint<24> >     txOutMeta2txBth_dstQp("txOutMeta2txBth_dstQp");
+	#pragma HLS STREAM depth=32 variable=txWqe2txSched_meta
+	#pragma HLS STREAM depth=2 variable=txWqe2memRead_cmd
+	#pragma HLS STREAM depth=128 variable=memRead2txSplit_info
+	#pragma HLS STREAM depth=4 variable=txSplit2aethShift_data
+	#pragma HLS STREAM depth=4 variable=txSplit2rethShift_data
+	#pragma HLS STREAM depth=4 variable=txSplit2txAppend_raw
+	#pragma HLS STREAM depth=2 variable=aethShift2txAppend_data
+	#pragma HLS STREAM depth=2 variable=rethShift2txAppend_data
+	#pragma HLS STREAM depth=8 variable=txSched2txBth_meta
+	#pragma HLS STREAM depth=4 variable=txSched2txExt_meta
+	#pragma HLS STREAM depth=4 variable=txSched2txExt_sack
+	#pragma HLS STREAM depth=4 variable=txSched2txExt_nack
+	#pragma HLS STREAM depth=2 variable=txSched2connTable_req
+	#pragma HLS STREAM depth=16 variable=txSched2txOutMeta_ip
+	#pragma HLS STREAM depth=2 variable=txExt2msnTable_req
+	#pragma HLS STREAM depth=2 variable=msnTable2txExt_rsp
+	#pragma HLS STREAM depth=2 variable=txExt2connTable_req
+	#pragma HLS STREAM depth=2 variable=connTable2txExt_rsp
+	#pragma HLS STREAM depth=4 variable=txExt2txOutMeta_len
+	#pragma HLS STREAM depth=2 variable=txExt2txAppend_info
+	#pragma HLS STREAM depth=4 variable=txExt2txAppend_data
+	#pragma HLS STREAM depth=2 variable=txAppend2bthShift_data
+	#pragma HLS STREAM depth=8 variable=bthShift2txOut_data
+	#pragma HLS STREAM depth=2 variable=txBth2stateTable_req
+	#pragma HLS STREAM depth=2 variable=stateTable2txBth_rsp
+	#pragma HLS STREAM depth=2 variable=txBth2txOut_hdr
+	#pragma HLS STREAM depth=8 variable=connTable2txOutMeta_rsp
+	#pragma HLS STREAM depth=2 variable=txOutMeta2txBth_dstQp
+#if defined( __VITIS_HLS__)
+	#pragma HLS aggregate variable=txWqe2memRead_cmd compact=bit
+	#pragma HLS aggregate variable=txSched2txExt_meta compact=bit
+	#pragma HLS aggregate variable=txSched2txExt_sack compact=bit
+	#pragma HLS aggregate variable=txSched2txExt_nack compact=bit
+	#pragma HLS aggregate variable=msnTable2txExt_rsp compact=bit
+	#pragma HLS aggregate variable=txExt2txAppend_info compact=bit
+	#pragma HLS aggregate variable=txBth2stateTable_req compact=bit
+	#pragma HLS aggregate variable=stateTable2txBth_rsp compact=bit
+	#pragma HLS aggregate variable=txBth2txOut_hdr compact=bit
+#else
+	#pragma HLS DATA_PACK variable=txWqe2memRead_cmd
+	#pragma HLS DATA_PACK variable=txSched2txExt_meta
+	#pragma HLS DATA_PACK variable=txSched2txExt_sack
+	#pragma HLS DATA_PACK variable=txSched2txExt_nack
+	#pragma HLS DATA_PACK variable=msnTable2txExt_rsp
+	#pragma HLS DATA_PACK variable=txExt2txAppend_info
+	#pragma HLS DATA_PACK variable=txBth2stateTable_req
+	#pragma HLS DATA_PACK variable=stateTable2txBth_rsp
+	#pragma HLS DATA_PACK variable=txBth2txOut_hdr
+#endif
 
-	local_req_handler<INSTID>(
+	tx_req_wqe<INSTID>(
 		s_axis_sq_meta,
 #ifdef RETRANS_EN
-		retransmitter2exh_eventFifo,
-		tx2retrans_insertAddrLen,
+		retrans2txWqe_evt,
+		txWqe2retrans_addrLen,
 #endif
-		tx_localMemCmdFifo,
-		//tx_readReqAddr_push,
-		tx_appMetaFifo,
-		tx_wqe2rxReq_err,
-		txLocal2lmrTable_req,
-		lmrTable2txLocal_rsp,
-		stateTable2lrh_evt,
+		txWqe2memRead_cmd,
+		txWqe2txSched_meta,
+		txWqe2rxReqFsm_err,
+		txWqe2lmrTable_req,
+		lmrTable2txWqe_rsp,
+		stateTable2txWqe_evt,
 #ifdef RETRANS_EN
-		lrh2retrans_evt,
+		txWqe2retrans_evt,
 #endif
-		lrh2cpl_err,
-        regRetransCount
+		txWqe2rxReqOut_err,
+		regRetransCount
 	);
 
-	tx_pkg_arbiter<WIDTH, INSTID>(	
-		tx_pkgInfoFifo,
+	tx_payload_split<WIDTH, INSTID>(
+		memRead2txSplit_info,
 		s_axis_mem_read_data,
-		tx_split2aethShift,
-		tx_rethMerge2rethShift,
-		tx_rawPayFifo
+		txSplit2aethShift_data,
+		txSplit2rethShift_data,
+		txSplit2txAppend_raw
 	);
 
-#ifdef FPGA_STANDALONE
-	stream_merger(tx_split2rethMerge, tx_appDataFifo, tx_rethMerge2rethShift);
-#endif
-	//merges and orders event going to TX path
-   	meta_merger<INSTID>(rx_ackEventFifo, rx_ibhSackFifo, rx_ibhNackFifo, tx_appMetaFifo, tx_ibhconnTable_req, tx_tosFifo, tx_ibhMetaFifo, tx_exhMetaFifo, tx_sackMetaFifo, tx_nackMetaFifo);
-	
-	//Shift playload by 4 bytes for AETH (data from memory)
-	lshiftWordByOctet<WIDTH, 12, ((AETH_SIZE%WIDTH)/8), INSTID>(tx_split2aethShift, tx_aethShift2payFifo);
-	//Shift payload another 12 bytes for RETH (data from application)
-	lshiftWordByOctet<WIDTH, 13, ((RETH_SIZE%WIDTH)/8), INSTID>(tx_rethMerge2rethShift, tx_rethShift2payFifo);
+	// picks the next packet to send: ACK, then NACK, then SACK, then WRITE
+	tx_sched<INSTID>(
+		ackMerge2txSched_ack,
+		rxCheck2txSched_sack,
+		rxCheck2txSched_nack,
+		txWqe2txSched_meta,
+		txSched2connTable_req,
+		txSched2txOutMeta_ip,
+		txSched2txBth_meta,
+		txSched2txExt_meta,
+		txSched2txExt_sack,
+		txSched2txExt_nack
+	);
 
-	//Generate EXH
-	generate_exh<WIDTH, INSTID>(	
-		tx_exhMetaFifo, 
-		tx_sackMetaFifo, 
-		tx_nackMetaFifo, 
-		msnTable2txExh_rsp, 
-		txExh2msnTable_req, 
-		tx_exhConnTable_req, 
-		tx_connTable2exh_rsp, 
-		tx_lengthFifo, 
-		tx_packetInfoFifo, 
+	// make room for the 4 byte AETH, or the 16 byte RETH, in front of the payload
+	lshiftWordByOctet<WIDTH, 12, ((AETH_SIZE%WIDTH)/8), INSTID>(txSplit2aethShift_data, aethShift2txAppend_data);
+	lshiftWordByOctet<WIDTH, 13, ((RETH_SIZE%WIDTH)/8), INSTID>(txSplit2rethShift_data, rethShift2txAppend_data);
+
+	tx_hdr_ext<WIDTH, INSTID>(
+		txSched2txExt_meta,
+		txSched2txExt_sack,
+		txSched2txExt_nack,
+		msnTable2txExt_rsp,
+		txExt2msnTable_req,
+		txExt2connTable_req,
+		connTable2txExt_rsp,
+		txExt2txOutMeta_len,
+		txExt2txAppend_info,
 #ifdef RETRANS_EN
-		txSetTimer_req,
+		txExt2timer_set,
 #endif
-		tx_exh2payFifo
+		txExt2txAppend_data
 	);
 
-	// Append payload to AETH or RETH
-	append_payload<WIDTH, INSTID>(tx_packetInfoFifo, tx_exh2payFifo, tx_aethShift2payFifo, tx_rethShift2payFifo, tx_rawPayFifo, tx_exh2shiftFifo);
+	tx_payload_append<WIDTH, INSTID>(txExt2txAppend_info, txExt2txAppend_data, aethShift2txAppend_data, rethShift2txAppend_data, txSplit2txAppend_raw, txAppend2bthShift_data);
 
-	// BTH: 12 bytes
-	lshiftWordByOctet<WIDTH, 11, ((BTH_SIZE%WIDTH)/8), INSTID>(tx_exh2shiftFifo, tx_shift2ibhFifo);
-	generate_ibh<WIDTH, INSTID>(	
-		tx_ibhMetaFifo,
-		tx_dstQpFifo,
-		stateTable2txIbh_rsp,
-		txIbh2stateTable_upd_req,
+	// make room for the 12 byte BTH
+	lshiftWordByOctet<WIDTH, 11, ((BTH_SIZE%WIDTH)/8), INSTID>(txAppend2bthShift_data, bthShift2txOut_data);
+
+	tx_hdr_bth<WIDTH, INSTID>(
+		txSched2txBth_meta,
+		txOutMeta2txBth_dstQp,
+		stateTable2txBth_rsp,
+		txBth2stateTable_req,
 #ifdef RETRANS_EN
-		tx2retrans_insertMeta,
+		txBth2retrans_meta,
 #endif
-		tx_ibhHeaderFifo
+		txBth2txOut_hdr
 	);
 
-	//prependt ib header
-	prepend_ibh_header<WIDTH, INSTID>(tx_ibhHeaderFifo, tx_shift2ibhFifo, m_axis_tx_data, regIbvCountTx);
+	tx_out_data<WIDTH, INSTID>(txBth2txOut_hdr, bthShift2txOut_data, m_axis_tx_data, regIbvCountTx);
 
-	//Get Meta data for UDP & IP layer
-	tx_ipUdpMetaMerger(tx_connTable2ibh_rsp, tx_lengthFifo, tx_tosFifo, m_axis_tx_meta, tx_dstQpFifo);
-	
-	//merge read requests
-   	mem_cmd_merger<WIDTH>(tx_localMemCmdFifo, m_axis_mem_read_cmd, tx_pkgInfoFifo);
+	tx_out_meta(connTable2txOutMeta_rsp, txExt2txOutMeta_len, txSched2txOutMeta_ip, m_axis_tx_meta, txOutMeta2txBth_dstQp);
 
-	// ------------------------------------------------------------------------------------------------
-	// Data structures
-	// ------------------------------------------------------------------------------------------------
+	tx_req_mem_read<WIDTH>(txWqe2memRead_cmd, m_axis_mem_read_cmd, memRead2txSplit_info);
 
-	conn_table<INSTID>(	
-		tx_ibhconnTable_req, 
-		s_axis_qp_conn_interface, 
-		tx_connTable2ibh_rsp, 
-		tx_exhConnTable_req, 
-		tx_connTable2exh_rsp
+	// per QP state
+
+	conn_table<INSTID>(
+		txSched2connTable_req,
+		s_axis_qp_conn_interface,
+		connTable2txOutMeta_rsp,
+		txExt2connTable_req,
+		connTable2txExt_rsp
 	);
 
- 	state_table<INSTID>(rxIbh2stateTable_upd_req,
-	                    rxCtrl2stateTable_upd_req,
- 	                    txIbh2stateTable_upd_req,
- 	                    qpi2stateTable_upd_req,
- 	                    stateTable2rxIbh_rsp,
-	                    stateTable2rxCtrl_rsp,
- 	                    stateTable2txIbh_rsp,
- 	                    stateTable2qpi_rsp,
-	                    stateTable2lrh_evt,
-	                    m_axis_qp_state
-	                   // stateTable2rxIbh_inv
-					);
+	state_table<INSTID>(
+		rxCheck2stateTable_req,
+		rxReqFsm2stateTable_req,
+		txBth2stateTable_req,
+		qpCtrl2stateTable_req,
+		stateTable2rxCheck_rsp,
+		stateTable2rxReqFsm_rsp,
+		stateTable2txBth_rsp,
+		stateTable2qpCtrl_rsp,
+		stateTable2txWqe_evt,
+		m_axis_qp_state
+	);
 
 	msn_table<INSTID>(
-		rxExh2msnTable_upd_req,
-		txExh2msnTable_req,
-		if2msnTable_init,
-		msnTable2rxExh_rsp,
-		msnTable2txExh_rsp
+		rxRspFsm2msnTable_req,
+		txExt2msnTable_req,
+		qpCtrl2msnTable_init,
+		msnTable2rxRspFsm_rsp,
+		msnTable2txExt_rsp
 	);
 
-	imm_table<INSTID>(rxExh2immTable_req, m_axis_rx_imm_meta);
-	
-    /*
-	read_req_table<INSTID>(	
-		tx_readReqTable_upd,
-#ifndef RETRANS_EN
-		rx_readReqTable_upd_req
-	);
-#else
-		rx_readReqTable_upd_req,
-		rx_readReqTable_upd_rsp
-	);
-#endif
-    */
+	imm_table<INSTID>(rxRspFsm2immTable_req, m_axis_rx_imm_meta);
 
-    /*
-	multi_queue<ap_uint<64>,MAX_QPS, 2048, INSTID>(	
-		tx_readReqAddr_push,
-		rx_readReqAddr_pop_req,
-		rx_readReqAddr_pop_rsp
-	);
-    */
+	// retransmission of WRITEs that are not acknowledged
 
 #ifdef RETRANS_EN
-	merge_retrans_request(tx2retrans_insertMeta, tx2retrans_insertAddrLen, tx2retrans_insertRequest);
+	retrans_insert_merge(txBth2retrans_meta, txWqe2retrans_addrLen, retransInsert2retrans_req);
 
 	transport_timer<INSTID>(
-		rxClearTimer_req,
-		txSetTimer_req,
+		rxReqFsm2timer_clear,
+		txExt2timer_set,
 		timer2retrans_req,
-		timer2rxReq_err
+		timer2rxReqFsm_err
 	);
 
-	retransmitter<INSTID>(	
-		rx2retrans_upd,
-        retrans2rx_init,
-		rx2retrans_req,
+	retransmitter<INSTID>(
+		rxReqFsm2retrans_upd,
+		retrans2rxReqOut_init,
+		rxReqFsm2retrans_req,
 		timer2retrans_req,
-		tx2retrans_insertRequest,
-		retransmitter2exh_eventFifo,
-		lrh2retrans_evt
+		retransInsert2retrans_req,
+		retrans2txWqe_evt,
+		txWqe2retrans_evt
 	);
 #endif
-
 }
 
 #ifdef DBG_IBV
 #define mrc_transport_protocol_spec_decla(ninst)                \
-template void mrc_transport_protocol<DATA_WIDTH, ninst>(		\
-	stream<ipUdpMeta>& s_axis_rx_meta,		                    \
-	stream<net_axis<DATA_WIDTH> >& s_axis_rx_data,		        \
-	stream<ipUdpMeta>& m_axis_tx_meta,		                    \
-	stream<net_axis<DATA_WIDTH> >& m_axis_tx_data,		        \
-	stream<txMeta>& s_axis_sq_meta,		                       	\
-	stream<ackMeta>& m_axis_rx_ack_meta,		                \
-	stream<immMeta>& m_axis_rx_imm_meta,						\
-	stream<qpStateEvent>& m_axis_qp_state,						\
-	stream<memCmd>& m_axis_mem_write_cmd,		                \
-	stream<memCmd>& m_axis_mem_read_cmd,		                \
-	stream<net_axis<DATA_WIDTH> >& m_axis_mem_write_data,		\
-	stream<net_axis<DATA_WIDTH> >& s_axis_mem_read_data,		\
-	stream<qpContext>& s_axis_qp_interface,		               	\
-	stream<ifConnReq>& s_axis_qp_conn_interface,		        \
-	stream<psnPkg>& m_axis_dbg_0,		                        \
-    stream<psnPkg>& m_axis_dbg_1,		                        \
-    stream<psnPkg>& m_axis_dbg_2,		                        \
-	ap_uint<32>& regInvalidPsnDropCount,		                \
-    ap_uint<32>& regRetransCount,		                        \
-	ap_uint<32>& regIbvCountRx,		                       	    \
-    ap_uint<32>& regIbvCountTx		                       	    \
+template void mrc_transport_protocol<DATA_WIDTH, ninst>(        \
+	stream<ipUdpMeta>& s_axis_rx_meta,                          \
+	stream<net_axis<DATA_WIDTH> >& s_axis_rx_data,              \
+	stream<ipUdpMeta>& m_axis_tx_meta,                          \
+	stream<net_axis<DATA_WIDTH> >& m_axis_tx_data,              \
+	stream<txMeta>& s_axis_sq_meta,                             \
+	stream<ackMeta>& m_axis_rx_ack_meta,                        \
+	stream<immMeta>& m_axis_rx_imm_meta,                        \
+	stream<qpStateEvent>& m_axis_qp_state,                      \
+	stream<memCmd>& m_axis_mem_write_cmd,                       \
+	stream<memCmd>& m_axis_mem_read_cmd,                        \
+	stream<net_axis<DATA_WIDTH> >& m_axis_mem_write_data,       \
+	stream<net_axis<DATA_WIDTH> >& s_axis_mem_read_data,        \
+	stream<qpContext>& s_axis_qp_interface,                     \
+	stream<ifConnReq>& s_axis_qp_conn_interface,                \
+	stream<psnPkg>& m_axis_dbg_0,                               \
+	stream<psnPkg>& m_axis_dbg_1,                               \
+	stream<psnPkg>& m_axis_dbg_2,                               \
+	ap_uint<32>& regInvalidPsnDropCount,                        \
+	ap_uint<32>& regRetransCount,                               \
+	ap_uint<32>& regIbvCountRx,                                 \
+	ap_uint<32>& regIbvCountTx                                  \
 );
 #else
-#define mrc_transport_protocol_spec_decla(ninst)                 \
-template void mrc_transport_protocol<DATA_WIDTH, ninst>(		   	\
-	stream<ipUdpMeta>& s_axis_rx_meta,		                    \
-	stream<net_axis<DATA_WIDTH> >& s_axis_rx_data,		        \
-	stream<ipUdpMeta>& m_axis_tx_meta,		                    \
-	stream<net_axis<DATA_WIDTH> >& m_axis_tx_data,		        \
-	stream<txMeta>& s_axis_sq_meta,		                       	\
-	stream<ackMeta>& m_axis_rx_ack_meta,		                \
-	stream<immMeta>& m_axis_rx_imm_meta,		                \
-	stream<qpStateEvent>& m_axis_qp_state,		                \
-	stream<memCmd>& m_axis_mem_write_cmd,		                \
-	stream<memCmd>& m_axis_mem_read_cmd,		                \
-	stream<net_axis<DATA_WIDTH> >& m_axis_mem_write_data,		\
-	stream<net_axis<DATA_WIDTH> >& s_axis_mem_read_data,		\
-	stream<qpContext>& s_axis_qp_interface,		               	\
-	stream<ifConnReq>& s_axis_qp_conn_interface,		        \
-	ap_uint<32>& regInvalidPsnDropCount,		                \
-    ap_uint<32>& regRetransCount,		                        \
-	ap_uint<32>& regIbvCountRx,		                       	    \
-    ap_uint<32>& regIbvCountTx		                       	    \
+#define mrc_transport_protocol_spec_decla(ninst)                \
+template void mrc_transport_protocol<DATA_WIDTH, ninst>(        \
+	stream<ipUdpMeta>& s_axis_rx_meta,                          \
+	stream<net_axis<DATA_WIDTH> >& s_axis_rx_data,              \
+	stream<ipUdpMeta>& m_axis_tx_meta,                          \
+	stream<net_axis<DATA_WIDTH> >& m_axis_tx_data,              \
+	stream<txMeta>& s_axis_sq_meta,                             \
+	stream<ackMeta>& m_axis_rx_ack_meta,                        \
+	stream<immMeta>& m_axis_rx_imm_meta,                        \
+	stream<qpStateEvent>& m_axis_qp_state,                      \
+	stream<memCmd>& m_axis_mem_write_cmd,                       \
+	stream<memCmd>& m_axis_mem_read_cmd,                        \
+	stream<net_axis<DATA_WIDTH> >& m_axis_mem_write_data,       \
+	stream<net_axis<DATA_WIDTH> >& s_axis_mem_read_data,        \
+	stream<qpContext>& s_axis_qp_interface,                     \
+	stream<ifConnReq>& s_axis_qp_conn_interface,                \
+	ap_uint<32>& regInvalidPsnDropCount,                        \
+	ap_uint<32>& regRetransCount,                               \
+	ap_uint<32>& regIbvCountRx,                                 \
+	ap_uint<32>& regIbvCountTx                                  \
 );
 #endif
 

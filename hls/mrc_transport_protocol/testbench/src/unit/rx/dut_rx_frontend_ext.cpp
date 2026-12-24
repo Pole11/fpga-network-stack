@@ -13,33 +13,33 @@
 #include "tests.hpp"
 
 #include "axi_utils.hpp"
-#include "mrc_transport_protocol/rx/rx_process_ibh.hpp"
-#include "mrc_transport_protocol/rx/rx_split_ctrl.hpp"
-#include "mrc_transport_protocol/rx/rx_split_udp_meta.hpp"
-#include "mrc_transport_protocol/rx/rx_process_ctrl.hpp"
-#include "mrc_transport_protocol/rx/rx_strip_mrc_eth.hpp"
-#include "mrc_transport_protocol/rx/rx_process_exh.hpp"
-#include "mrc_transport_protocol/rx/drop_ooo_ibh.hpp"
-#include "mrc_transport_protocol/rx/ipUdpMetaHandler.hpp"
-#include "mrc_transport_protocol/rx/rx_exh_payload.hpp"
-#include "mrc_transport_protocol/rx/merge_rx_pkgs.hpp"
+#include "mrc_transport_protocol/rx/rx_parse_bth.hpp"
+#include "mrc_transport_protocol/rx/rx_route_data.hpp"
+#include "mrc_transport_protocol/rx/rx_route_meta.hpp"
+#include "mrc_transport_protocol/rx/req/rx_req_parse.hpp"
+#include "mrc_transport_protocol/rx/rsp/rx_rsp_parse_meth.hpp"
+#include "mrc_transport_protocol/rx/rsp/rx_rsp_parse_reth.hpp"
+#include "mrc_transport_protocol/rx/rsp/rx_rsp_drop.hpp"
+#include "mrc_transport_protocol/rx/rsp/rx_rsp_length.hpp"
+#include "mrc_transport_protocol/rx/rsp/rx_rsp_payload_split.hpp"
+#include "mrc_transport_protocol/rx/rsp/rx_rsp_payload_merge.hpp"
 
 // Extension of the RX unit tests (front end and payload path), what the per-module tests do not exercise:
 // 1. concurrency: back-to-back packets of different kinds / QPs with no idle call, all inputs of a module non-empty
 //    in the same call, input streams arriving skewed (data long before its meta and the other way around)
 // 2. isolation: the routing / drop decision of one packet never leaks into the next one
 // 3. corner cases: sizes around the 64-byte word, zero-length bodies, single-word packets, TSETH / ImmDt / pad
-// 4. chains: rx_exh_payload -> shifters -> merge_rx_pkgs, and the whole RX path from rx_process_ibh to
-//    m_axis_mem_write_data, with rx_ibh_fsm / rx_exh_fsm / mr_table replaced by the bench, checked byte by byte
+// 4. chains: rx_rsp_payload_split -> shifters -> rx_rsp_payload_merge, and the whole RX path from rx_parse_bth to
+//    m_axis_mem_write_data, with rx_rsp_check / rx_rsp_fsm / mr_table replaced by the bench, checked byte by byte
 //
 // Every module is a template with its own static state per INSTID: this file only uses INSTIDs 50-59.
 
 namespace
 {
     #define EXT_ID_UNIT   50  // one instance of each module for the unit cases
-    #define EXT_ID_CHAIN  52  // rx_exh_payload -> rshiftWordByOffset -> merge_rx_pkgs
-    #define EXT_ID_N128   53  // rx_process_exh on a 128-bit bus
-    #define EXT_ID_N64    54  // rx_process_exh on a 64-bit bus
+    #define EXT_ID_CHAIN  52  // rx_rsp_payload_split -> rshiftWordByOffset -> rx_rsp_payload_merge
+    #define EXT_ID_N128   53  // rx_rsp_parse_reth on a 128-bit bus
+    #define EXT_ID_N64    54  // rx_rsp_parse_reth on a 64-bit bus
     #define EXT_ID_E2E_A  55  // whole RX path, three skews, one instance each
     #define EXT_ID_E2E_B  56
     #define EXT_ID_E2E_C  57
@@ -47,9 +47,7 @@ namespace
     typedef net_axis<DATA_WIDTH> Word;
     const size_t BPW = DATA_WIDTH / 8;
 
-    // ---------------------------------------------------------------------------------------------
     // generic helpers
-    // ---------------------------------------------------------------------------------------------
 
     struct Result
     {
@@ -194,9 +192,7 @@ namespace
             }
     }
 
-    // ---------------------------------------------------------------------------------------------
     // packets
-    // ---------------------------------------------------------------------------------------------
 
     // one RX packet. Data: [BTH][METH][TSETH if ts][RETH][ImmDt if *_IMM] payload [pad]. Control: [BTH] payload (the xETH)
     struct RxPkt
@@ -212,7 +208,7 @@ namespace
         uint64_t va;
         uint32_t rkey, dmalen, imm;
         std::vector<uint8_t> payload;  // data: bytes after RETH [+ ImmDt]; control: the extension header
-        int policy;                     // data: rx_ibh_fsm decision 0 accept, 1 drop, 2 duplicate (ack only)
+        int policy;                     // data: rx_rsp_check decision 0 accept, 1 drop, 2 duplicate (ack only)
         ap_uint<128> addr;
         uint16_t port;
         uint8_t tos;
@@ -291,7 +287,7 @@ namespace
         }
     }
 
-    // what rx_strip_mrc_eth sends to rx_process_exh for a packet
+    // what rx_rsp_parse_meth sends to rx_rsp_parse_reth for a packet
     exhOpMeta stripMetaOf(const RxPkt& p)
     {
         exhOpMeta m;
@@ -310,7 +306,7 @@ namespace
         return m;
     }
 
-    // R_Key check against the QP's region, as described in rx_process_exh (no region: keyOk, room all ones)
+    // R_Key check against the QP's region, as described in rx_rsp_parse_reth (no region: keyOk, room all ones)
     void expectedMr(const std::map<uint16_t, mrEntry>& regions, const RxPkt& p, bool& keyOk, uint32_t& room)
     {
         keyOk = true;
@@ -323,7 +319,7 @@ namespace
         room  = (p.va >= base && p.va < end) ? (uint32_t) (end - p.va) : 0;
     }
 
-    // exhMeta + ExHeader that rx_process_exh must give for packet p
+    // exhMeta + ExHeader that rx_rsp_parse_reth must give for packet p
     template <int W>
     void checkExhMetas(Result& r, const std::string& tag, const exhMeta& e, ExHeader<W> h, const RxPkt& p, const std::map<uint16_t, mrEntry>& regions)
     {
@@ -407,9 +403,7 @@ namespace
         return p;
     }
 
-    // ---------------------------------------------------------------------------------------------
-    // rx_process_ibh
-    // ---------------------------------------------------------------------------------------------
+    // rx_parse_bth
 
     struct IbhBench
     {
@@ -427,7 +421,7 @@ namespace
         IbhBench() : reg(0) {}
         void tick()
         {
-            rx_process_ibh<DATA_WIDTH, EXT_ID_UNIT>(
+            rx_parse_bth<DATA_WIDTH, EXT_ID_UNIT>(
 #ifdef DBG_IBV
                 dbg,
 #endif
@@ -469,7 +463,7 @@ namespace
         return v;
     }
 
-    // the packet counter of rx_process_ibh is static (per INSTID) and cumulative: packets given to instance EXT_ID_UNIT so far
+    // the packet counter of rx_parse_bth is static (per INSTID) and cumulative: packets given to instance EXT_ID_UNIT so far
     size_t ibhPacketsSoFar = 0;
 
     // one call per word; gap = idle calls (empty input) after every word
@@ -544,9 +538,7 @@ namespace
         return r.ok;
     }
 
-    // ---------------------------------------------------------------------------------------------
-    // rx_split_ctrl
-    // ---------------------------------------------------------------------------------------------
+    // rx_route_data
 
     struct SplitCtrlBench
     {
@@ -554,7 +546,7 @@ namespace
         hls::stream<bool> splitIn;
         hls::stream<Word> dataOut;
         hls::stream<Word> ctrlOut;
-        void tick() { rx_split_ctrl<DATA_WIDTH, EXT_ID_UNIT>(input, splitIn, dataOut, ctrlOut); }
+        void tick() { rx_route_data<DATA_WIDTH, EXT_ID_UNIT>(input, splitIn, dataOut, ctrlOut); }
     };
 
     // skew 0: everything queued, 1: words queued, one flag every 5 calls, 2: flags queued, words with random gaps
@@ -588,9 +580,7 @@ namespace
         return r.ok;
     }
 
-    // ---------------------------------------------------------------------------------------------
-    // rx_split_udp_meta
-    // ---------------------------------------------------------------------------------------------
+    // rx_route_meta
 
     struct SplitUdpBench
     {
@@ -599,7 +589,7 @@ namespace
         hls::stream<ipUdpMeta> dataOut;
         hls::stream<rxUdpInfo> dataInfoOut;
         hls::stream<ipUdpMeta> ctrlOut;
-        void tick() { rx_split_udp_meta<EXT_ID_UNIT>(input, splitIn, dataOut, dataInfoOut, ctrlOut); }
+        void tick() { rx_route_meta<EXT_ID_UNIT>(input, splitIn, dataOut, dataInfoOut, ctrlOut); }
     };
 
     // skew 0: metas queued, flags one every 4 calls, 1: flags queued, metas one every 4 calls, 2: both random
@@ -656,9 +646,7 @@ namespace
         return r.ok;
     }
 
-    // ---------------------------------------------------------------------------------------------
-    // rx_process_ctrl
-    // ---------------------------------------------------------------------------------------------
+    // rx_req_parse
 
     struct ProcCtrlBench
     {
@@ -666,7 +654,7 @@ namespace
         hls::stream<mrcCtrlBthMeta> bthIn;
         hls::stream<ipUdpMeta> udpIn;
         hls::stream<mrcCtrlMeta<DATA_WIDTH> > metaOut;
-        void tick() { rx_process_ctrl<DATA_WIDTH, EXT_ID_UNIT>(input, bthIn, udpIn, metaOut); }
+        void tick() { rx_req_parse<DATA_WIDTH, EXT_ID_UNIT>(input, bthIn, udpIn, metaOut); }
     };
 
     struct CtrlIn
@@ -774,7 +762,7 @@ namespace
     }
 
     // skew: words and BTH metas queued, the UDP metas arrive much later (the control UDP meta can be late,
-    // rx_split_udp_meta needs the flag of rx_process_ibh). Nothing may be consumed or emitted without both metas
+    // rx_route_meta needs the flag of rx_parse_bth). Nothing may be consumed or emitted without both metas
     bool procCtrlSkewCase()
     {
         Result r("CTRL EXT 03 UDP meta late / BTH meta late");
@@ -823,9 +811,7 @@ namespace
         return r.ok;
     }
 
-    // ---------------------------------------------------------------------------------------------
-    // rx_strip_mrc_eth
-    // ---------------------------------------------------------------------------------------------
+    // rx_rsp_parse_meth
 
     struct StripBench
     {
@@ -833,7 +819,7 @@ namespace
         hls::stream<mrcEthMeta> metaIn;
         hls::stream<exhOpMeta> metaOut;
         hls::stream<Word> output;
-        void tick() { rx_strip_mrc_eth<DATA_WIDTH, EXT_ID_UNIT>(input, metaIn, metaOut, output); }
+        void tick() { rx_rsp_parse_meth<DATA_WIDTH, EXT_ID_UNIT>(input, metaIn, metaOut, output); }
     };
 
     std::vector<RxPkt> stripPackets()
@@ -861,7 +847,7 @@ namespace
         return v;
     }
 
-    // bytes after the BTH, without RETH: what rx_strip_mrc_eth gets for these packets
+    // bytes after the BTH, without RETH: what rx_rsp_parse_meth gets for these packets
     std::vector<uint8_t> stripInput(const RxPkt& p) { return concat(ethBytes(p), p.payload); }
 
     // skew 0: metas and words queued, 1: words queued, a meta every 9 calls, 2: metas queued, words with random gaps
@@ -914,9 +900,7 @@ namespace
         return r.ok;
     }
 
-    // ---------------------------------------------------------------------------------------------
-    // rx_process_exh
-    // ---------------------------------------------------------------------------------------------
+    // rx_rsp_parse_reth
 
     template <int W, int ID>
     struct ExhBench
@@ -936,7 +920,7 @@ namespace
         ExhBench() : delay(0), now(0) {}
         void tick()
         {
-            rx_process_exh<W, ID>(input, metaIn, exhMetaOut, metaOut, output, mrReq, mrRsp);
+            rx_rsp_parse_reth<W, ID>(input, metaIn, exhMetaOut, metaOut, output, mrReq, mrRsp);
             while (!mrReq.empty()) {
                 const uint16_t q = mrReq.read();
                 lookups.push_back(q);
@@ -1044,8 +1028,8 @@ namespace
         return r.ok;
     }
 
-    // narrow buses: the RETH takes 1 (128 bit) or 2 (64 bit) words, rx_process_exh does not forward them.
-    // A packet that ends before its RETH is complete (trimmed) still needs one meta and one last word (rx_process_exh.hpp:112)
+    // narrow buses: the RETH takes 1 (128 bit) or 2 (64 bit) words, rx_rsp_parse_reth does not forward them.
+    // A packet that ends before its RETH is complete (trimmed) still needs one meta and one last word (rx_rsp_parse_reth.hpp:112)
     template <int W, int ID>
     bool exhNarrowCase(const std::string& name, const RxPkt& p, const std::vector<uint8_t>& bytes, bool trimmed)
     {
@@ -1074,12 +1058,12 @@ namespace
         const std::vector<net_axis<W> > out = drainWords(tb.output);
         const size_t rethWords = RETH_SIZE / W;
         if (trimmed) {
-            // the words of a trimmed packet go on as they are, so drop_ooo_ibh sees its last
+            // the words of a trimmed packet go on as they are, so rx_rsp_drop sees its last
             checkSameWords(r, "output", out, in);
         } else if (in.size() > rethWords) {
             checkSameWords(r, "output", out, std::vector<net_axis<W> >(in.begin() + rethWords, in.end()));
         } else {
-            // DUT BUG?: a request that ends with its RETH (zero-length write) forwards no word on a <= 128-bit bus, drop_ooo_ibh / rx_exh_payload never see its last
+            // DUT BUG?: a request that ends with its RETH (zero-length write) forwards no word on a <= 128-bit bus, rx_rsp_drop / rx_rsp_payload_split never see its last
             size_t lasts = 0;
             for (size_t i = 0; i < out.size(); ++i) lasts += out[i].last;
             if (out.empty() || lasts != 1 || !out.back().last)
@@ -1096,45 +1080,43 @@ namespace
         // 64-bit bus
         p = makeReq(700, MRC_RDMA_WRITE_ONLY, 0, true);
         std::vector<uint8_t> reth = rethBytes(p);
-        failures += !exhNarrowCase<64, EXT_ID_N64>("EXH EXT N64 01 trimmed, 8 bytes of RETH", p, std::vector<uint8_t>(reth.begin(), reth.begin() + 8), true);
+        failures += !exhNarrowCase<64, EXT_ID_N64>("RETH EXT N64 01 trimmed, 8 bytes of RETH", p, std::vector<uint8_t>(reth.begin(), reth.begin() + 8), true);
         p = makeReq(701, MRC_RDMA_WRITE_ONLY, 100, false);
-        failures += !exhNarrowCase<64, EXT_ID_N64>("EXH EXT N64 02 WRITE ONLY 100", p, afterStrip(p), false);
+        failures += !exhNarrowCase<64, EXT_ID_N64>("RETH EXT N64 02 WRITE ONLY 100", p, afterStrip(p), false);
         p = makeReq(702, MRC_RDMA_WRITE_ONLY_IMM, 30, true);
-        failures += !exhNarrowCase<64, EXT_ID_N64>("EXH EXT N64 03 WRITE ONLY IMM 30", p, afterStrip(p), false);
+        failures += !exhNarrowCase<64, EXT_ID_N64>("RETH EXT N64 03 WRITE ONLY IMM 30", p, afterStrip(p), false);
         p = makeReq(703, MRC_RDMA_WRITE_LAST_IMM, 0, false);
-        failures += !exhNarrowCase<64, EXT_ID_N64>("EXH EXT N64 04 RETH + ImmDt only", p, afterStrip(p), false);
+        failures += !exhNarrowCase<64, EXT_ID_N64>("RETH EXT N64 04 RETH + ImmDt only", p, afterStrip(p), false);
         p = makeReq(704, MRC_RDMA_WRITE_LAST, 8, false);
-        failures += !exhNarrowCase<64, EXT_ID_N64>("EXH EXT N64 05 WRITE LAST 8", p, afterStrip(p), false);
+        failures += !exhNarrowCase<64, EXT_ID_N64>("RETH EXT N64 05 WRITE LAST 8", p, afterStrip(p), false);
         p = makeReq(705, MRC_RDMA_WRITE_ONLY, 0, false);
-        failures += !exhNarrowCase<64, EXT_ID_N64>("EXH EXT N64 06 RETH only (zero-length write)", p, afterStrip(p), false);
+        failures += !exhNarrowCase<64, EXT_ID_N64>("RETH EXT N64 06 RETH only (zero-length write)", p, afterStrip(p), false);
         p = makeReq(706, MRC_RDMA_WRITE_MIDDLE, 64, true);
-        failures += !exhNarrowCase<64, EXT_ID_N64>("EXH EXT N64 07 WRITE MIDDLE 64 after RETH only", p, afterStrip(p), false);
+        failures += !exhNarrowCase<64, EXT_ID_N64>("RETH EXT N64 07 WRITE MIDDLE 64 after RETH only", p, afterStrip(p), false);
         // 128-bit bus
         p = makeReq(710, MRC_RDMA_WRITE_ONLY, 100, true);
-        failures += !exhNarrowCase<128, EXT_ID_N128>("EXH EXT N128 01 WRITE ONLY 100", p, afterStrip(p), false);
+        failures += !exhNarrowCase<128, EXT_ID_N128>("RETH EXT N128 01 WRITE ONLY 100", p, afterStrip(p), false);
         p = makeReq(711, MRC_RDMA_WRITE_ONLY_IMM, 12, false);
-        failures += !exhNarrowCase<128, EXT_ID_N128>("EXH EXT N128 02 WRITE ONLY IMM 12", p, afterStrip(p), false);
+        failures += !exhNarrowCase<128, EXT_ID_N128>("RETH EXT N128 02 WRITE ONLY IMM 12", p, afterStrip(p), false);
         p = makeReq(712, MRC_RDMA_WRITE_LAST_IMM, 0, false);
-        failures += !exhNarrowCase<128, EXT_ID_N128>("EXH EXT N128 03 RETH + ImmDt only", p, afterStrip(p), false);
+        failures += !exhNarrowCase<128, EXT_ID_N128>("RETH EXT N128 03 RETH + ImmDt only", p, afterStrip(p), false);
         p = makeReq(713, MRC_RDMA_WRITE_ONLY, 0, false);
-        failures += !exhNarrowCase<128, EXT_ID_N128>("EXH EXT N128 04 RETH only (zero-length write)", p, afterStrip(p), false);
+        failures += !exhNarrowCase<128, EXT_ID_N128>("RETH EXT N128 04 RETH only (zero-length write)", p, afterStrip(p), false);
         p = makeReq(714, MRC_RDMA_WRITE_FIRST, 0, true);
         // DUT BUG?: on a 128-bit bus the 8 bytes are parsed as a whole RETH (keep is not looked at) and the only word is not forwarded
         reth = rethBytes(p);
-        failures += !exhNarrowCase<128, EXT_ID_N128>("EXH EXT N128 05 trimmed, 8 bytes of RETH", p, std::vector<uint8_t>(reth.begin(), reth.begin() + 8), true);
+        failures += !exhNarrowCase<128, EXT_ID_N128>("RETH EXT N128 05 trimmed, 8 bytes of RETH", p, std::vector<uint8_t>(reth.begin(), reth.begin() + 8), true);
         return failures;
     }
 
-    // ---------------------------------------------------------------------------------------------
-    // drop_ooo_ibh
-    // ---------------------------------------------------------------------------------------------
+    // rx_rsp_drop
 
     struct DropBench
     {
         hls::stream<Word> input;
         hls::stream<bool> metaIn;
         hls::stream<Word> output;
-        void tick() { drop_ooo_ibh<DATA_WIDTH, EXT_ID_UNIT>(input, metaIn, output); }
+        void tick() { rx_rsp_drop<DATA_WIDTH, EXT_ID_UNIT>(input, metaIn, output); }
     };
 
     // 200 packets, keep / drop in runs; skew 0: all queued, 1: words queued, flags one every 3 calls, 2: random arrival of both
@@ -1171,9 +1153,7 @@ namespace
         return r.ok;
     }
 
-    // ---------------------------------------------------------------------------------------------
-    // ipUdpMetaHandler
-    // ---------------------------------------------------------------------------------------------
+    // rx_rsp_length
 
     struct UdpHandlerBench
     {
@@ -1182,7 +1162,7 @@ namespace
         hls::stream<fwdPolicy> policyIn;
         hls::stream<ap_uint<16> > lenOut;
         hls::stream<ExHeader<DATA_WIDTH> > exOut;
-        void tick() { ipUdpMetaHandler<DATA_WIDTH, EXT_ID_UNIT>(input, exIn, policyIn, lenOut, exOut); }
+        void tick() { rx_rsp_length<DATA_WIDTH, EXT_ID_UNIT>(input, exIn, policyIn, lenOut, exOut); }
     };
 
     // 300 packets, the four policies at random, the three inputs arrive with independent random skews (one may run
@@ -1238,16 +1218,14 @@ namespace
         return r.ok;
     }
 
-    // ---------------------------------------------------------------------------------------------
-    // rx_exh_payload
-    // ---------------------------------------------------------------------------------------------
+    // rx_rsp_payload_split
 
     struct ExhPayloadBench
     {
         hls::stream<pkgSplit> metaIn;
         hls::stream<Word> input;
         hls::stream<Word> reth, rethImm, none;
-        void tick() { rx_exh_payload<DATA_WIDTH, EXT_ID_UNIT>(metaIn, input, reth, rethImm, none); }
+        void tick() { rx_rsp_payload_split<DATA_WIDTH, EXT_ID_UNIT>(metaIn, input, reth, rethImm, none); }
     };
 
     // zero-length writes (pkgSplit.drop) mixed with normal packets of every kind: a dropped packet leaves nothing on
@@ -1264,7 +1242,7 @@ namespace
         std::vector<Word> words, expReth, expImm, expNone;
         for (size_t i = 0; i < 120; ++i) {
             const mrcOpCode op = ops[rng.next(8)];
-            // only writes can be zero length (rx_exh_fsm), their words are just the RETH [+ ImmDt]
+            // only writes can be zero length (rx_rsp_fsm), their words are just the RETH [+ ImmDt]
             const bool drop = checkIfWrite(op) && rng.next(3) == 0;
             const size_t len = drop ? (checkIfImmDt(op) ? 20 : 16) : sizes[rng.next(8)];
             const std::vector<Word> w = toWords<DATA_WIDTH>(pat(len, seed * 1000 + (uint32_t) i), true);
@@ -1293,16 +1271,14 @@ namespace
         return r.ok;
     }
 
-    // ---------------------------------------------------------------------------------------------
-    // merge_rx_pkgs
-    // ---------------------------------------------------------------------------------------------
+    // rx_rsp_payload_merge
 
     struct MergeBench
     {
         hls::stream<pkgShift> shiftIn;
         hls::stream<Word> reth, rethImm, none;
         hls::stream<Word> out;
-        void tick() { merge_rx_pkgs<DATA_WIDTH, EXT_ID_UNIT>(shiftIn, reth, rethImm, none, out); }
+        void tick() { rx_rsp_payload_merge<DATA_WIDTH, EXT_ID_UNIT>(shiftIn, reth, rethImm, none, out); }
     };
 
     // PadCnt 0..3 on every input: the pad bytes at the end of the last word are removed, nothing else changes.
@@ -1340,9 +1316,7 @@ namespace
         return r.ok;
     }
 
-    // ---------------------------------------------------------------------------------------------
-    // chain: rx_exh_payload -> rshiftWordByOffset (RETH 16 / RETH + ImmDt 20) -> merge_rx_pkgs
-    // ---------------------------------------------------------------------------------------------
+    // chain: rx_rsp_payload_split -> rshiftWordByOffset (RETH 16 / RETH + ImmDt 20) -> rx_rsp_payload_merge
 
     struct PayloadChainBench
     {
@@ -1353,16 +1327,16 @@ namespace
         hls::stream<Word> mem;
         void tick()
         {
-            rx_exh_payload<DATA_WIDTH, EXT_ID_CHAIN>(splitIn, input, reth, rethImm, none);
+            rx_rsp_payload_split<DATA_WIDTH, EXT_ID_CHAIN>(splitIn, input, reth, rethImm, none);
             rshiftWordByOffset<Word, DATA_WIDTH, 12, ((RETH_SIZE % DATA_WIDTH) / 8), EXT_ID_CHAIN>(reth, rethShifted);
             rshiftWordByOffset<Word, DATA_WIDTH, 14, (((RETH_SIZE + IMMDT_SIZE) % DATA_WIDTH) / 8), EXT_ID_CHAIN>(rethImm, rethImmShifted);
-            merge_rx_pkgs<DATA_WIDTH, EXT_ID_CHAIN>(shiftIn, rethShifted, rethImmShifted, none, mem);
+            rx_rsp_payload_merge<DATA_WIDTH, EXT_ID_CHAIN>(shiftIn, rethShifted, rethImmShifted, none, mem);
         }
     };
 
-    // the words drop_ooo_ibh gives for every edge size, with and without ImmDt, pad from BTH.PadCnt, zero-length writes
+    // the words rx_rsp_drop gives for every edge size, with and without ImmDt, pad from BTH.PadCnt, zero-length writes
     // (no pkgShift) in between. m_axis_mem_write_data must carry exactly the payloads, byte by byte.
-    // skew 0: all queued, 1: pkgShift one every 25 calls (rx_exh_fsm late), 2: words with random gaps
+    // skew 0: all queued, 1: pkgShift one every 25 calls (rx_rsp_fsm late), 2: words with random gaps
     bool payloadChainCase(const std::string& name, int skew)
     {
         Result r(name);
@@ -1407,11 +1381,9 @@ namespace
         return r.ok;
     }
 
-    // ---------------------------------------------------------------------------------------------
-    // whole RX path: rx_process_ibh .. merge_rx_pkgs, wired as in mrc_transport_protocol.cpp.
-    // rx_ibh_fsm, rx_exh_fsm and mr_table are replaced by the bench: they take the metadata the DUT gives, check it
+    // whole RX path: rx_parse_bth .. rx_rsp_payload_merge, wired as in mrc_transport_protocol.cpp.
+    // rx_rsp_check, rx_rsp_fsm and mr_table are replaced by the bench: they take the metadata the DUT gives, check it
     // against the packet that was sent and answer with the bench's decision (accept / drop / duplicate)
-    // ---------------------------------------------------------------------------------------------
 
     template <int ID>
     struct RxPathBench
@@ -1471,16 +1443,16 @@ namespace
             }
         }
 
-        // rx_ibh_fsm: one ibhMeta, rxUdpInfo and exhMeta per data packet, then the drop flag and the policy
+        // rx_rsp_check: one ibhMeta, rxUdpInfo and exhMeta per data packet, then the drop flag and the policy
         void ibhFsm()
         {
             if (ibh2fsm.empty() || udpInfo.empty() || exhMetaFifo.empty()) return;
             const ibhMeta m = ibh2fsm.read();
             const rxUdpInfo u = udpInfo.read();
             const exhMeta e = exhMetaFifo.read();
-            if (fsmIdx >= dataPkts.size()) { errors.push_back("rx_ibh_fsm: more data packets than sent"); return; }
+            if (fsmIdx >= dataPkts.size()) { errors.push_back("rx_rsp_check: more data packets than sent"); return; }
             const RxPkt& p = dataPkts[fsmIdx];
-            const std::string tag = "rx_ibh_fsm data packet " + std::to_string(fsmIdx);
+            const std::string tag = "rx_rsp_check data packet " + std::to_string(fsmIdx);
             err(tag, "ibhMeta.op_code", m.op_code, p.op);
             err(tag, "ibhMeta.dest_qp", m.dest_qp, p.dqp);
             err(tag, "ibhMeta.psn", m.psn, p.psn);
@@ -1506,7 +1478,7 @@ namespace
             ++fsmIdx;
         }
 
-        // rx_exh_fsm: length and ExHeader of every accepted packet, payload length as rx_exh_fsm computes it
+        // rx_rsp_fsm: length and ExHeader of every accepted packet, payload length as rx_rsp_fsm computes it
         void exhFsm()
         {
             if (accepted.empty() || exhLen.empty() || drop2exhFsm.empty()) return;
@@ -1516,7 +1488,7 @@ namespace
             const ap_uint<16> len = exhLen.read();
             ExHeader<DATA_WIDTH> h = drop2exhFsm.read();
             const RxPkt& p = dataPkts[idx];
-            const std::string tag = "rx_exh_fsm data packet " + std::to_string(idx);
+            const std::string tag = "rx_rsp_fsm data packet " + std::to_string(idx);
             RdmaExHeader<DATA_WIDTH> reth = h.getRdmaHeader();
             err(tag, "length", len, udpLength(p));
             err(tag, "RETH.va", reth.getVirtualAddress(), p.va);
@@ -1538,7 +1510,7 @@ namespace
 
         void tick()
         {
-            rx_process_ibh<DATA_WIDTH, ID>(
+            rx_parse_bth<DATA_WIDTH, ID>(
 #ifdef DBG_IBV
                 dbg,
 #endif
@@ -1547,20 +1519,20 @@ namespace
             while (!dbg.empty()) dbg.read();
 #endif
             rshiftWordByOffset<Word, DATA_WIDTH, 11, ((BTH_SIZE % DATA_WIDTH) / 8), ID>(ibh2shift, shift2split);
-            rx_split_ctrl<DATA_WIDTH, ID>(shift2split, ibh2split, split2data, split2ctrl);
-            rx_split_udp_meta<ID>(rxMeta, ibh2udpSplit, udp2data, udpInfo, udp2ctrl);
-            rx_process_ctrl<DATA_WIDTH, ID>(split2ctrl, ibh2ctrl, udp2ctrl, ctrlMeta);
-            rx_strip_mrc_eth<DATA_WIDTH, ID>(split2data, ibh2exh, mrc2exhMeta, mrc2exh);
-            rx_process_exh<DATA_WIDTH, ID>(mrc2exh, mrc2exhMeta, exhMetaFifo, exh2dropMeta, exh2drop, mrReq, mrRsp);
+            rx_route_data<DATA_WIDTH, ID>(shift2split, ibh2split, split2data, split2ctrl);
+            rx_route_meta<ID>(rxMeta, ibh2udpSplit, udp2data, udpInfo, udp2ctrl);
+            rx_req_parse<DATA_WIDTH, ID>(split2ctrl, ibh2ctrl, udp2ctrl, ctrlMeta);
+            rx_rsp_parse_meth<DATA_WIDTH, ID>(split2data, ibh2exh, mrc2exhMeta, mrc2exh);
+            rx_rsp_parse_reth<DATA_WIDTH, ID>(mrc2exh, mrc2exhMeta, exhMetaFifo, exh2dropMeta, exh2drop, mrReq, mrRsp);
             mrTable();
             ibhFsm();
-            drop_ooo_ibh<DATA_WIDTH, ID>(exh2drop, dropFifo, drop2payload);
-            ipUdpMetaHandler<DATA_WIDTH, ID>(udp2data, exh2dropMeta, dropMeta, exhLen, drop2exhFsm);
+            rx_rsp_drop<DATA_WIDTH, ID>(exh2drop, dropFifo, drop2payload);
+            rx_rsp_length<DATA_WIDTH, ID>(udp2data, exh2dropMeta, dropMeta, exhLen, drop2exhFsm);
             exhFsm();
-            rx_exh_payload<DATA_WIDTH, ID>(splitFifo, drop2payload, rethShift, rethImmShift, noShift);
+            rx_rsp_payload_split<DATA_WIDTH, ID>(splitFifo, drop2payload, rethShift, rethImmShift, noShift);
             rshiftWordByOffset<Word, DATA_WIDTH, 12, ((RETH_SIZE % DATA_WIDTH) / 8), ID>(rethShift, rethShifted);
             rshiftWordByOffset<Word, DATA_WIDTH, 14, (((RETH_SIZE + IMMDT_SIZE) % DATA_WIDTH) / 8), ID>(rethImmShift, rethImmShifted);
-            merge_rx_pkgs<DATA_WIDTH, ID>(shiftFifo, rethShifted, rethImmShifted, noShift, memData);
+            rx_rsp_payload_merge<DATA_WIDTH, ID>(shiftFifo, rethShifted, rethImmShifted, noShift, memData);
         }
 
         // name and size of every stream between the modules: all must be empty when the traffic is over
@@ -1672,8 +1644,8 @@ namespace
 
         for (size_t i = 0; i < tb.errors.size() && i < 40; ++i) r.fail(tb.errors[i]);
         if (tb.errors.size() > 40) r.fail(std::to_string(tb.errors.size() - 40) + " more metadata errors");
-        r.expect("data packets seen by rx_ibh_fsm", tb.fsmIdx, tb.dataPkts.size());
-        r.expect("accepted packets not seen by rx_exh_fsm", tb.accepted.size(), 0);
+        r.expect("data packets seen by rx_rsp_check", tb.fsmIdx, tb.dataPkts.size());
+        r.expect("accepted packets not seen by rx_rsp_fsm", tb.accepted.size(), 0);
 
         // control path
         for (size_t i = 0; i < ctrlPkts.size(); ++i) {
@@ -1708,47 +1680,47 @@ int runRxFrontendExtTest()
 {
     int failures = 0;
 
-    // rx_process_ibh
-    failures += !ibhCase("IBH EXT 01 mixed kinds, QPs and PadCnt back to back", 0);
-    failures += !ibhCase("IBH EXT 02 mixed packets, idle calls between words", 2);
+    // rx_parse_bth
+    failures += !ibhCase("BTH EXT 01 mixed kinds, QPs and PadCnt back to back", 0);
+    failures += !ibhCase("BTH EXT 02 mixed packets, idle calls between words", 2);
 
-    // rx_split_ctrl / rx_split_udp_meta
-    failures += !splitCtrlCase("SPLIT CTRL EXT 01 60 packets back to back, flags queued", 0, 11);
-    failures += !splitCtrlCase("SPLIT CTRL EXT 02 words first, flags late", 1, 12);
-    failures += !splitCtrlCase("SPLIT CTRL EXT 03 flags first, words late", 2, 13);
-    failures += !splitUdpCase("SPLIT UDP EXT 01 metas first, flags late", 0, 21);
-    failures += !splitUdpCase("SPLIT UDP EXT 02 flags first, metas late", 1, 22);
-    failures += !splitUdpCase("SPLIT UDP EXT 03 random arrival", 2, 23);
+    // rx_route_data / rx_route_meta
+    failures += !splitCtrlCase("ROUTE DATA EXT 01 60 packets back to back, flags queued", 0, 11);
+    failures += !splitCtrlCase("ROUTE DATA EXT 02 words first, flags late", 1, 12);
+    failures += !splitCtrlCase("ROUTE DATA EXT 03 flags first, words late", 2, 13);
+    failures += !splitUdpCase("ROUTE META EXT 01 metas first, flags late", 0, 21);
+    failures += !splitUdpCase("ROUTE META EXT 02 flags first, metas late", 1, 22);
+    failures += !splitUdpCase("ROUTE META EXT 03 random arrival", 2, 23);
 
-    // rx_process_ctrl
+    // rx_req_parse
     failures += !procCtrlLengthCase();
     failures += !procCtrlShapesCase();
     failures += !procCtrlSkewCase();
 
-    // rx_strip_mrc_eth
-    failures += !stripCase("STRIP EXT 01 edge sizes, METH / TSETH / passthrough back to back", 0);
-    failures += !stripCase("STRIP EXT 02 words first, metas late", 1);
-    failures += !stripCase("STRIP EXT 03 metas first, words with gaps", 2);
+    // rx_rsp_parse_meth
+    failures += !stripCase("METH EXT 01 edge sizes, METH / TSETH / passthrough back to back", 0);
+    failures += !stripCase("METH EXT 02 words first, metas late", 1);
+    failures += !stripCase("METH EXT 03 metas first, words with gaps", 2);
 
-    // rx_process_exh
-    failures += !exhCase("EXH EXT 01 edge sizes, regions, non-requests back to back", 0, 0);
-    failures += !exhCase("EXH EXT 02 memory region 12 calls late", 12, 0);
-    failures += !exhCase("EXH EXT 03 words first, metas late", 3, 1);
-    failures += !exhCase("EXH EXT 04 metas first, words with gaps", 1, 2);
+    // rx_rsp_parse_reth
+    failures += !exhCase("RETH EXT 01 edge sizes, regions, non-requests back to back", 0, 0);
+    failures += !exhCase("RETH EXT 02 memory region 12 calls late", 12, 0);
+    failures += !exhCase("RETH EXT 03 words first, metas late", 3, 1);
+    failures += !exhCase("RETH EXT 04 metas first, words with gaps", 1, 2);
     failures += exhNarrowCases();
 
-    // drop_ooo_ibh / ipUdpMetaHandler
+    // rx_rsp_drop / rx_rsp_length
     failures += !dropCase("DROP EXT 01 200 packets, flags queued", 0, 31);
     failures += !dropCase("DROP EXT 02 words first, flags late", 1, 32);
     failures += !dropCase("DROP EXT 03 random arrival", 2, 33);
-    failures += !udpHandlerCase("UDPMETA EXT 01 300 policies, ipUdpMeta early", 41, 0);
-    failures += !udpHandlerCase("UDPMETA EXT 02 300 policies, ExHeader early", 42, 1);
-    failures += !udpHandlerCase("UDPMETA EXT 03 300 policies, fwdPolicy early", 43, 2);
+    failures += !udpHandlerCase("LENGTH EXT 01 300 policies, ipUdpMeta early", 41, 0);
+    failures += !udpHandlerCase("LENGTH EXT 02 300 policies, ExHeader early", 42, 1);
+    failures += !udpHandlerCase("LENGTH EXT 03 300 policies, fwdPolicy early", 43, 2);
 
-    // rx_exh_payload / merge_rx_pkgs
-    failures += !exhPayloadCase("EXH PAYLOAD EXT 01 zero-length writes between packets", 0, 51);
-    failures += !exhPayloadCase("EXH PAYLOAD EXT 02 words first, pkgSplit late", 1, 52);
-    failures += !exhPayloadCase("EXH PAYLOAD EXT 03 random arrival", 2, 53);
+    // rx_rsp_payload_split / rx_rsp_payload_merge
+    failures += !exhPayloadCase("PAYLOAD SPLIT EXT 01 zero-length writes between packets", 0, 51);
+    failures += !exhPayloadCase("PAYLOAD SPLIT EXT 02 words first, pkgSplit late", 1, 52);
+    failures += !exhPayloadCase("PAYLOAD SPLIT EXT 03 random arrival", 2, 53);
     failures += !mergePadCase();
 
     // chains

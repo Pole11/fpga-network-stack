@@ -12,10 +12,10 @@ set PART     xcu55c-fsvh2892-2L-e
 set DATA_WIDTH 512
 
 set DUT_SRCS [list $NETSTACK/mrc_transport_protocol/mrc_transport_protocol.cpp \
-                   $NETSTACK/mrc_transport_protocol/ib_utils.cpp \
+                   $NETSTACK/mrc_transport_protocol/mrc_headers.cpp \
                    $NETSTACK/axi_utils.cpp \
                    {*}[glob $TB_DIR/src/top/*.cpp]]
-set TB_SRCS  [glob $TB_DIR/src/*.cpp $TB_DIR/src/integration/*.cpp $TB_DIR/src/unit/*/*.cpp]
+set TB_SRCS  [glob $TB_DIR/src/*.cpp $TB_DIR/src/integration/*.cpp $TB_DIR/src/unit/*/*.cpp $TB_DIR/src/unit/*/*/*.cpp]
 
 open_project -reset ${STEP}_prj
 set_top mrc_transport_protocol_top

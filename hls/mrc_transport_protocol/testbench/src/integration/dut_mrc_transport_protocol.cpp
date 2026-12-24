@@ -16,7 +16,6 @@
 
 #include "axi_utils.hpp"
 #include "mrc_transport_protocol/mrc_transport_protocol.hpp"
-#include "mrc_transport_protocol/mrc_headers.hpp"
 // todo: also add send queues and receive queues
 
 namespace
@@ -37,7 +36,7 @@ namespace
         hls::stream<memCmd> mem_read_cmd;
         hls::stream<net_axis<DATA_WIDTH> > mem_write_data;
         hls::stream<net_axis<DATA_WIDTH> > mem_read_data;
-        hls::stream<qpContext> qp_interface;
+        hls::stream<qpContext> qp_ctrl;
         hls::stream<ifConnReq> qp_connection_interface;
 #ifdef DBG_IBV
         hls::stream<psnPkg> debug_0;
@@ -76,7 +75,7 @@ namespace
             qp_state,
             mem_write_cmd, mem_read_cmd,
             mem_write_data, mem_read_data,
-            qp_interface, qp_connection_interface,
+            qp_ctrl, qp_connection_interface,
 #ifdef DBG_IBV
             debug_0, debug_1, debug_2,
 #endif
@@ -701,17 +700,17 @@ int runMrcTransportProtocolTest()
     };
     const uint16_t req[] = { REQ_QP_0, REQ_QP_1, REQ_QP_2, REQ_QP_3, REQ_QP_4, REQ_QP_5, REQ_QP_6 };
     const size_t reqCount = sizeof(req) / sizeof(req[0]);
-    // every QP gets RECVS receive WQEs after its setup, through qp_interface (virtual_address 0xCAFEBEEF, r_key = how many)
+    // every QP gets RECVS receive WQEs after its setup, through qp_ctrl (virtual_address 0xCAFEBEEF, r_key = how many)
     for (const qpContext& c : rsp) {
-        tb.qp_interface.write(c);
-        tb.qp_interface.write(qpContext(READY_RECV, c.qp_num, 0, 0, RECVS, 0xCAFEBEEF));
+        tb.qp_ctrl.write(c);
+        tb.qp_ctrl.write(qpContext(READY_RECV, c.qp_num, 0, 0, RECVS, 0xCAFEBEEF));
         tb.qp_connection_interface.write(ifConnReq(c.qp_num, REMOTE_QPN + c.qp_num - RSP_QP_0, REMOTE_IP, REMOTE_UDP_PORT));
         trace << "{\"qp\": " << c.qp_num.to_uint() << ", \"epsn\": " << c.local_psn.to_uint() << "}\n";
     }
 
     for (uint16_t qpn : req) { // remote_psn = first PSN this QP sends
-        tb.qp_interface.write(qpContext(READY_RECV, qpn, qpn == REQ_QP_4 ? REQ_PSN_F : REQ_PSN, 0, RKEY, 0));
-        tb.qp_interface.write(qpContext(READY_RECV, qpn, 0, 0, RECVS, 0xCAFEBEEF));
+        tb.qp_ctrl.write(qpContext(READY_RECV, qpn, qpn == REQ_QP_4 ? REQ_PSN_F : REQ_PSN, 0, RKEY, 0));
+        tb.qp_ctrl.write(qpContext(READY_RECV, qpn, 0, 0, RECVS, 0xCAFEBEEF));
         tb.qp_connection_interface.write(ifConnReq(qpn, REMOTE_QPN + qpn - RSP_QP_0, REMOTE_IP, REMOTE_UDP_PORT));
     }
 
@@ -766,12 +765,12 @@ int runMrcTransportProtocolTest()
                         c.r_key = RKEY + 1;
                         c.virtual_address = 0xDEADBEEF;
                     }
-                    tb.qp_interface.write(c);
+                    tb.qp_ctrl.write(c);
                     if (tc.write.reconnect) // a full setup clears the receives: post them again
-                        tb.qp_interface.write(qpContext(READY_RECV, c.qp_num, 0, 0, tc.write.recvs ? tc.write.recvs : RECVS, 0xCAFEBEEF));
+                        tb.qp_ctrl.write(qpContext(READY_RECV, c.qp_num, 0, 0, tc.write.recvs ? tc.write.recvs : RECVS, 0xCAFEBEEF));
                     if (tc.write.mr) { // key, then region = {remote_psn, local_psn}, len = r_key
-                        tb.qp_interface.write(qpContext(READY_RECV, c.qp_num, 0, 0, MR_KEY, QPI_MR_SET_KEY));
-                        tb.qp_interface.write(qpContext(READY_RECV, c.qp_num, (MR_BASE >> 24) & 0xFFFFFF, MR_BASE & 0xFFFFFF, MR_LEN, QPI_MR_SET_REGION));
+                        tb.qp_ctrl.write(qpContext(READY_RECV, c.qp_num, 0, 0, MR_KEY, QP_CMD_MR_SET_KEY));
+                        tb.qp_ctrl.write(qpContext(READY_RECV, c.qp_num, (MR_BASE >> 24) & 0xFFFFFF, MR_BASE & 0xFFFFFF, MR_LEN, QP_CMD_MR_SET_REGION));
                     }
                 }
             for (int i = 0; i < 20; ++i) tb.tickOneCycle();
@@ -869,9 +868,9 @@ int runMrcTransportProtocolTest()
     }
 
     // Local Memory Protection Error (Table 6-11): local source buffer [LMR_BASE, LMR_BASE + LMR_LEN) registered on RSP_QP_3 through
-    // qp_interface (QPI_LMR_SET_REGION). RSP_QP_3 has sent nothing so far: no retransmission can mix in. A Write from inside the buffer
+    // qp_ctrl (QP_CMD_LMR_SET_REGION). RSP_QP_3 has sent nothing so far: no retransmission can mix in. A Write from inside the buffer
     // goes out, one that crosses its end is neither read nor sent (the QP goes to ERROR, checked in the rx_req_fsm unit test).
-    // Both complete in error: the rejected one at once (local_req_handler), the one already sent when the QP enters ERROR (retransmitter
+    // Both complete in error: the rejected one at once (tx_req_wqe), the one already sent when the QP enters ERROR (retransmitter
     // flush). A work request posted afterwards is not sent either, it completes in error at once ("flushed in error", 10.7.2)
     {
         const uint64_t LMR_BASE = 0x300000, LMR_LEN = 0x1000;
@@ -897,7 +896,7 @@ int runMrcTransportProtocolTest()
             }
             if (got != n) { std::cerr << "[FAIL " << name << "] " << got << " completion(s) in error, expected " << n << std::endl; ++failures; }
         };
-        tb.qp_interface.write(qpContext(READY_RECV, RSP_QP_3, (LMR_BASE >> 24) & 0xFFFFFF, LMR_BASE & 0xFFFFFF, LMR_LEN, QPI_LMR_SET_REGION));
+        tb.qp_ctrl.write(qpContext(READY_RECV, RSP_QP_3, (LMR_BASE >> 24) & 0xFFFFFF, LMR_BASE & 0xFFFFFF, LMR_LEN, QP_CMD_LMR_SET_REGION));
         for (int i = 0; i < 20; ++i) tb.tickOneCycle();
 
         tb.sq_meta.write(txMeta(MRC_RDMA_WRITE_ONLY, RSP_QP_3, 1, 1, 0, LMR_BASE + LMR_LEN - 64, 0xA00000, 64, 0));

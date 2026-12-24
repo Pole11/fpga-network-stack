@@ -25,7 +25,6 @@
 
 #include "axi_utils.hpp"
 #include "mrc_transport_protocol/mrc_transport_protocol.hpp"
-#include "mrc_transport_protocol/mrc_headers.hpp"
 
 namespace
 {
@@ -43,9 +42,7 @@ namespace
     uint32_t remoteOf(uint32_t qpn) { return (SC_REMOTE_BASE + qpn) & 0xFFFFFF; }
     uint32_t P24(int64_t v) { return (uint32_t) (v & 0xFFFFFF); }
 
-    // ------------------------------------------------------------------------------------------------
     // packets
-    // ------------------------------------------------------------------------------------------------
     struct Wr
     {
         uint8_t  op;
@@ -175,9 +172,7 @@ namespace
 
     std::vector<uint8_t> truncateTo(std::vector<uint8_t> p, size_t bytes) { p.resize(bytes); return p; }
 
-    // ------------------------------------------------------------------------------------------------
     // test bench: DUT instance 1, every output collected each cycle
-    // ------------------------------------------------------------------------------------------------
     struct Collected
     {
         std::vector<std::vector<uint8_t> > txBytes;
@@ -203,7 +198,7 @@ namespace
         hls::stream<memCmd> mem_read_cmd;
         hls::stream<net_axis<DATA_WIDTH> > mem_write_data;
         hls::stream<net_axis<DATA_WIDTH> > mem_read_data;
-        hls::stream<qpContext> qp_interface;
+        hls::stream<qpContext> qp_ctrl;
         hls::stream<ifConnReq> qp_conn;
 #ifdef DBG_IBV
         hls::stream<psnPkg> dbg0, dbg1, dbg2;
@@ -230,7 +225,7 @@ namespace
 
             mrc_transport_protocol<DATA_WIDTH, 1>(
                 rx_meta, rx_data, tx_meta, tx_data, sq_meta, rx_ack_meta, rx_imm_meta, qp_state,
-                mem_write_cmd, mem_read_cmd, mem_write_data, mem_read_data, qp_interface, qp_conn,
+                mem_write_cmd, mem_read_cmd, mem_write_data, mem_read_data, qp_ctrl, qp_conn,
 #ifdef DBG_IBV
                 dbg0, dbg1, dbg2,
 #endif
@@ -290,9 +285,7 @@ namespace
         }
     };
 
-    // ------------------------------------------------------------------------------------------------
     // expectations
-    // ------------------------------------------------------------------------------------------------
     struct ExpTx { std::string key; std::string desc; int64_t msn; std::vector<uint32_t> cacks; uint32_t local; };
     struct ExpMem { uint16_t qpn; uint8_t op; uint64_t addr; uint32_t len; bool lst; std::vector<uint8_t> payload; uint32_t psn; };
     struct ExpCpl { uint16_t qpn; uint8_t tag; bool err; };
@@ -389,7 +382,7 @@ namespace
         if (!tb.curTx.empty())  fail("a tx packet without its last word");
         if (!tb.curMem.empty()) fail("memory payload without its last word");
 
-        // ---- tx packets ----
+        // tx packets
         std::vector<ActTx> act;
         for (size_t i = 0; i < c.txBytes.size(); ++i) {
             ActTx a = parseTx(c.txBytes[i]);
@@ -437,7 +430,7 @@ namespace
             }
         }
 
-        // ---- memory writes: command i owns payload i (one packet each, global order), compared per QP in order ----
+        // memory writes: command i owns payload i (one packet each, global order), compared per QP in order
         if (c.cmds.size() != c.payloads.size())
             fail(std::to_string(c.cmds.size()) + " memCmd(s) but " + std::to_string(c.payloads.size()) + " payload(s) on mem_write_data");
         {
@@ -468,7 +461,7 @@ namespace
             }
         }
 
-        // ---- requestor completions, per QP in order ----
+        // requestor completions, per QP in order
         {
             std::map<uint16_t, std::vector<const ackMeta*> > actBy;
             std::map<uint16_t, std::vector<const ExpCpl*> > expBy;
@@ -495,7 +488,7 @@ namespace
             }
         }
 
-        // ---- WriteIMM completions, per QP in order ----
+        // WriteIMM completions, per QP in order
         {
             std::map<uint16_t, std::vector<const immMeta*> > actBy;
             std::map<uint16_t, std::vector<const ExpImm*> > expBy;
@@ -521,7 +514,7 @@ namespace
             }
         }
 
-        // ---- qp_state (host view): multiset ----
+        // qp_state (host view): multiset
         {
             std::vector<bool> used(c.qps.size(), false);
             for (const auto& x : e.qps) {
@@ -543,21 +536,19 @@ namespace
     // full setup: responder epsn, requestor first PSN, receives, remote QPN. Also expects its qp_state event
     void setupQp(Tb& tb, Expect& e, uint32_t qpn, uint32_t epsn, uint32_t reqPsn, uint16_t recvs = SC_RECVS)
     {
-        tb.qp_interface.write(qpContext(READY_RECV, qpn, reqPsn, epsn, SC_RKEY, 0));
-        if (recvs) tb.qp_interface.write(qpContext(READY_RECV, qpn, 0, 0, recvs, 0xCAFEBEEF));
+        tb.qp_ctrl.write(qpContext(READY_RECV, qpn, reqPsn, epsn, SC_RKEY, 0));
+        if (recvs) tb.qp_ctrl.write(qpContext(READY_RECV, qpn, 0, 0, recvs, 0xCAFEBEEF));
         tb.qp_conn.write(ifConnReq(qpn, remoteOf(qpn), SC_REMOTE_IP, SC_REMOTE_PORT));
         if (qpn < MAX_QPS) e.qpState(qpn, false);
     }
     void setMr(Tb& tb, uint32_t qpn, uint32_t key, uint64_t base, uint32_t len)
     {
-        tb.qp_interface.write(qpContext(READY_RECV, qpn, 0, 0, key, QPI_MR_SET_KEY));
-        tb.qp_interface.write(qpContext(READY_RECV, qpn, (base >> 24) & 0xFFFFFF, base & 0xFFFFFF, len, QPI_MR_SET_REGION));
+        tb.qp_ctrl.write(qpContext(READY_RECV, qpn, 0, 0, key, QP_CMD_MR_SET_KEY));
+        tb.qp_ctrl.write(qpContext(READY_RECV, qpn, (base >> 24) & 0xFFFFFF, base & 0xFFFFFF, len, QP_CMD_MR_SET_REGION));
     }
 
-    // ================================================================================================
     // 1. one QP is requestor and responder at the same time. Its epsn and its first requestor PSN are the same number,
     //    so any mix-up between the responder state and the requestor state shows
-    // ================================================================================================
     int scenarioReqRspSameQp(Tb& tb)
     {
         const char* sc = "S1 requestor+responder on one QP";
@@ -601,9 +592,7 @@ namespace
         return check(sc, tb, e);
     }
 
-    // ================================================================================================
     // 2. ACK / SACK / NACK of two requestor QPs interleaved with Writes and a probe of two responder QPs, no drain
-    // ================================================================================================
     int scenarioCtrlDataInterleave(Tb& tb)
     {
         const char* sc = "S2 control/data interleave";
@@ -648,10 +637,8 @@ namespace
         return check(sc, tb, e);
     }
 
-    // ================================================================================================
     // 3. QP 0 and QP 255 work as responder and requestor; packets to dqp 0x100, 0x1FF, 0x10000, 0x100FF (which alias QP 0 / 255
     //    in 8 or 16 bits) are dropped silently and change nothing on QP 0 / 255
-    // ================================================================================================
     int scenarioBoundaryQpns(Tb& tb)
     {
         const char* sc = "S3 boundary QPNs";
@@ -706,10 +693,8 @@ namespace
         return check(sc, tb, e);
     }
 
-    // ================================================================================================
     // 4. host configuration of qp_num 0x105 (>= MAX_QPS): full setup, receives, conn, memory region. QP 5 must not change:
     //    same MSN, same memory region (key 0x5555), same receive count (2: the third WriteIMM finds no receive)
-    // ================================================================================================
     int scenarioConfigBeyondMaxQps(Tb& tb)
     {
         const char* sc = "S4 host config of qpn >= MAX_QPS";
@@ -726,8 +711,8 @@ namespace
         tb.run(300);
 
         // the configuration of 0x105: it aliases QP 5 if the tables keep only 8 bits of the QPN
-        tb.qp_interface.write(qpContext(READY_RECV, BAD, 0x0, E + 1, 0x9999, 0));       // full setup, epsn = QP 5's next PSN
-        tb.qp_interface.write(qpContext(READY_RECV, BAD, 0, 0, 8, 0xCAFEBEEF));          // 8 receives
+        tb.qp_ctrl.write(qpContext(READY_RECV, BAD, 0x0, E + 1, 0x9999, 0));       // full setup, epsn = QP 5's next PSN
+        tb.qp_ctrl.write(qpContext(READY_RECV, BAD, 0, 0, 8, 0xCAFEBEEF));          // 8 receives
         tb.qp_conn.write(ifConnReq(BAD, 0x2222, SC_REMOTE_IP, SC_REMOTE_PORT));
         setMr(tb, BAD, 0xBAD0, 0x900000, 0x100);
         tb.run(200);
@@ -746,9 +731,7 @@ namespace
         return check(sc, tb, e);
     }
 
-    // ================================================================================================
     // 5. full setup of QP X while a multi-packet message and ACKs of QP Y are in flight back to back: Y unaffected
-    // ================================================================================================
     int scenarioResetupWhileInFlight(Tb& tb)
     {
         const char* sc = "S5 re-setup of X while Y in flight";
@@ -800,9 +783,7 @@ namespace
         return check(sc, tb, e);
     }
 
-    // ================================================================================================
     // 6. R_Key violation on X and length error on Z while Y is in the middle of a multi-packet message
-    // ================================================================================================
     int scenarioErrorIsolation(Tb& tb)
     {
         const char* sc = "S6 error on X/Z during Y's message";
@@ -855,10 +836,8 @@ namespace
         return check(sc, tb, e);
     }
 
-    // ================================================================================================
     // 7. control packets shorter than their extension header (UDP length and bytes both short): dropped, nothing changes,
     //    the next packets of the same QPs are processed normally
-    // ================================================================================================
     int scenarioMalformedCtrl(Tb& tb)
     {
         const char* sc = "S7 malformed control packets";
@@ -894,10 +873,8 @@ namespace
         return check(sc, tb, e);
     }
 
-    // ================================================================================================
     // 8. 16 QPs, single-packet Writes round robin back to back with mixed BTH.a, holes on 5 QPs filled later, and a duplicate
     //    immediately followed by a new Write on the same QP (its ACK must carry the MSN of its cack, not a later one)
-    // ================================================================================================
     int scenarioManyQps(Tb& tb)
     {
         const char* sc = "S8 16 QPs round robin";
@@ -946,7 +923,7 @@ namespace
                 e.write(w[i][2], false); e.ack(q, E + 2, 3); e.sack(q, E + 2, E + 2);
             }
         }
-        // DUT BUG?: a duplicate's ACK (rx_ibh_fsm, ackEvent without validMsn) takes its MSN from msn_table when generate_exh sends it,
+        // DUT BUG?: a duplicate's ACK (rx_rsp_check, ackEvent without validMsn) takes its MSN from msn_table when tx_hdr_ext sends it,
         // not the MSN of its cack: right behind the Write it duplicates it reads a stale MSN (2 for cack +2), and with a new Write
         // right behind it reads a later one (4 for cack +2). Expected: the MSN of the cack_psn it carries, 3 in both cases
         e.ack(qp(2), ep(2) + 2, 3); e.sack(qp(2), ep(2) + 2, ep(2) + 2);   // the duplicate of +2
@@ -955,9 +932,7 @@ namespace
         return check(sc, tb, e);
     }
 
-    // ================================================================================================
     // 9. WriteIMMs of 4 QPs (same epsn) interleaved, held behind holes and released by the hole-filling packets
-    // ================================================================================================
     int scenarioWriteImmInterleaved(Tb& tb)
     {
         const char* sc = "S9 WriteIMM interleaved";

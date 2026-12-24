@@ -6,7 +6,7 @@ NETSTACK      ?= ../..
 COYOTE        ?= ../../../../../..
 
 DUT_SRCS := $(NETSTACK)/mrc_transport_protocol/mrc_transport_protocol.cpp \
-            $(NETSTACK)/mrc_transport_protocol/ib_utils.cpp \
+            $(NETSTACK)/mrc_transport_protocol/mrc_headers.cpp \
             $(NETSTACK)/axi_utils.cpp \
             $(NETSTACK)/rocev2/rocev2.cpp \
             $(NETSTACK)/ipv4/ipv4.cpp \
@@ -29,7 +29,7 @@ HLS        = mkdir -p $(HLS_DIR) && cd $(HLS_DIR) && \
              TB_DIR=$(CURDIR) NETSTACK=$(abspath $(NETSTACK)) TARGETS="$(TARGETS)" STEP=$(1) \
              $(VITIS_HLS) -f $(CURDIR)/hls.tcl -l $(1).log
 
-main: $(SRCS) $(wildcard include/*.hpp) $(wildcard $(NETSTACK)/mrc_transport_protocol/*.hpp $(NETSTACK)/mrc_transport_protocol/*/*.hpp)
+main: $(SRCS) $(wildcard include/*.hpp) $(wildcard $(NETSTACK)/mrc_transport_protocol/*.hpp $(NETSTACK)/mrc_transport_protocol/*/*.hpp $(NETSTACK)/mrc_transport_protocol/*/*/*.hpp)
 	g++ -std=c++14 -O1 -w $(INCS) $(SRCS) -o $@
 
 run: main

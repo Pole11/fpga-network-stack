@@ -2,7 +2,7 @@
 
 #include <vector>
 #include "util.hpp"
-#include "mrc_transport_protocol/mrc_headers.hpp"
+#include "mrc_transport_protocol/mrc_transport_protocol.hpp"
 
 namespace 
 {
@@ -15,7 +15,7 @@ namespace
     #define FIRST_RX_PSN_0 0x0A0B00 // first rx psn for the first QP tested
     #define FIRST_RX_PSN_3 0x200000
 
-    // local memory region registered on RSP_QP_3 by the rows with mr (qp_interface QPI_MR_SET_KEY / QPI_MR_SET_REGION)
+    // local memory region registered on RSP_QP_3 by the rows with mr (qp_ctrl QP_CMD_MR_SET_KEY / QP_CMD_MR_SET_REGION)
     #define MR_KEY  0x5A5A
     #define MR_BASE 0x200000
     #define MR_LEN  0x2000
