@@ -10,7 +10,7 @@ void rx_route_meta(
 	stream<bool>&         rx_parse_bth_2_rx_route_meta,
 	stream<ipUdpMeta>&    rx_route_meta_2_rx_rsp_length,
 	stream<rxUdpInfo>&    rx_route_meta_2_rx_rsp_check,
-	stream<ipUdpMeta>&    rx_route_meta_2_rx_req_parse
+	stream<ipUdpMeta>&    rx_route_meta_2_rx_ctrl_parse
 ) {
 #pragma HLS inline off
 #pragma HLS pipeline II=1
@@ -23,7 +23,7 @@ void rx_route_meta(
 		s_axis_rx_meta.read(meta);
 		rx_parse_bth_2_rx_route_meta.read(toCtrl);
 		if (toCtrl)
-			rx_route_meta_2_rx_req_parse.write(meta);
+			rx_route_meta_2_rx_ctrl_parse.write(meta);
 		else
 		{
 			rx_route_meta_2_rx_rsp_length.write(meta);

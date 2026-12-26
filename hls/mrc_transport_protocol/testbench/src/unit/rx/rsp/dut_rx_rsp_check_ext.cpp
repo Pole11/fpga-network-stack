@@ -151,7 +151,7 @@ namespace
         hls::stream<ibhMeta>        rx_parse_bth_2_rx_rsp_check;
         hls::stream<rxUdpInfo>      rx_route_meta_2_rx_rsp_check;
         hls::stream<exhMeta>        rx_rsp_parse_reth_2_rx_rsp_check;
-        hls::stream<probeEvent>     rx_req_dispatch_2_rx_rsp_check;
+        hls::stream<probeEvent>     rx_ctrl_dispatch_2_rx_rsp_check;
         hls::stream<rxStateRsp>     state_table_2_rx_rsp_check;
         hls::stream<rxStateReq>     rx_rsp_check_2_state_table;
         hls::stream<ibhMeta>        rx_rsp_check_2_rx_rsp_fsm;
@@ -194,7 +194,7 @@ namespace
 #ifdef DBG_IBV
                 m_axis_dbg_1,
 #endif
-                rx_parse_bth_2_rx_rsp_check, rx_route_meta_2_rx_rsp_check, rx_rsp_parse_reth_2_rx_rsp_check, rx_req_dispatch_2_rx_rsp_check, state_table_2_rx_rsp_check,
+                rx_parse_bth_2_rx_rsp_check, rx_route_meta_2_rx_rsp_check, rx_rsp_parse_reth_2_rx_rsp_check, rx_ctrl_dispatch_2_rx_rsp_check, state_table_2_rx_rsp_check,
                 rx_rsp_check_2_state_table, rx_rsp_check_2_rx_rsp_fsm, rx_rsp_check_2_rx_ack_merge, rx_rsp_check_2_tx_sched_sack, rx_rsp_check_2_tx_sched_nack, rx_rsp_check_2_rx_rsp_drop, rx_rsp_check_2_rx_rsp_length,
                 regInvalidPsnDropCount);
             ++call;
@@ -599,7 +599,7 @@ namespace
         n("rx_parse_bth_2_rx_rsp_check",        tb.rx_parse_bth_2_rx_rsp_check.size());
         n("rx_rsp_parse_reth_2_rx_rsp_check",   tb.rx_rsp_parse_reth_2_rx_rsp_check.size());
         n("rx_route_meta_2_rx_rsp_check",     tb.rx_route_meta_2_rx_rsp_check.size());
-        n("rx_req_dispatch_2_rx_rsp_check",       tb.rx_req_dispatch_2_rx_rsp_check.size());
+        n("rx_ctrl_dispatch_2_rx_rsp_check",       tb.rx_ctrl_dispatch_2_rx_rsp_check.size());
         n("state rsp pending", tb.pending.size());
         n("state_table_2_rx_rsp_check", tb.state_table_2_rx_rsp_check.size());
         n("writes to qpn >= MAX_QPS", tb.ignoredWrites);
@@ -770,7 +770,7 @@ namespace
             std::vector<Pkt> v = { Only(7, 0x700) };
             tagAll(v, 0x30);
             const probeEvent pq(8, 0x0011, 0xAAAA0011, 0x1111), pp(7, 0x0012, 0xAAAA0012, 0x1212);
-            tb.push(v[0]); tb.rx_req_dispatch_2_rx_rsp_check.write(pq); tb.rx_req_dispatch_2_rx_rsp_check.write(pp);
+            tb.push(v[0]); tb.rx_ctrl_dispatch_2_rx_rsp_check.write(pq); tb.rx_ctrl_dispatch_2_rx_rsp_check.write(pp);
             tb.tick(10);
             checkPkt(ctx, tb, ref, v[0]);
             ctx.eq("probe on the wrapped QP: cack", checkProbe(ctx, tb, ref, pq), 0xFFFFFF);
@@ -784,7 +784,7 @@ namespace
             tagAll(v, 0x31);
             const probeEvent pp(7, 0x0021, 0xAAAA0021, 0x2121);
             const size_t r0 = tb.reads.size();
-            tb.push(v[0]); tb.rx_req_dispatch_2_rx_rsp_check.write(pp);
+            tb.push(v[0]); tb.rx_ctrl_dispatch_2_rx_rsp_check.write(pp);
             tb.tickUntilReads(r0 + 2, 20);  // the probe has been taken
             tb.push(v[1]);
             tb.tick(10);
@@ -801,7 +801,7 @@ namespace
             std::vector<Pkt> v = { Only(7, 0x703), Only(7, 0x704), Only(7, 0x705) };
             tagAll(v, 0x32);
             const probeEvent pp(7, 0x0031, 0xAAAA0031, 0x3131);
-            tb.rx_req_dispatch_2_rx_rsp_check.write(pp);
+            tb.rx_ctrl_dispatch_2_rx_rsp_check.write(pp);
             tb.pushAll(v);
             tb.tick(16);
             checkAll(ctx, tb, ref, v);
@@ -816,7 +816,7 @@ namespace
             const probeEvent big(256, 0x41, 1, 1), alias(0x010007, 0x42, 2, 2), unset(9, 0x43, 3, 3), err(10, 0x44, 4, 4);
             tb.push(v[0]);
             tb.tick(3);
-            tb.rx_req_dispatch_2_rx_rsp_check.write(big); tb.rx_req_dispatch_2_rx_rsp_check.write(alias); tb.rx_req_dispatch_2_rx_rsp_check.write(unset); tb.rx_req_dispatch_2_rx_rsp_check.write(err);
+            tb.rx_ctrl_dispatch_2_rx_rsp_check.write(big); tb.rx_ctrl_dispatch_2_rx_rsp_check.write(alias); tb.rx_ctrl_dispatch_2_rx_rsp_check.write(unset); tb.rx_ctrl_dispatch_2_rx_rsp_check.write(err);
             tb.tick(12);
             checkPkt(ctx, tb, ref, v[0]);
             for (const probeEvent& p : {big, alias, unset, err}) checkProbe(ctx, tb, ref, p);
@@ -830,7 +830,7 @@ namespace
             std::vector<Pkt> v = { Only(7, 0x706, 4096), Only(7, 0x707, 4096), Only(7, 0x708, 4096), Only(7, 0x709, 3072) };
             tagAll(v, 0x34);
             const probeEvent pp(7, 0x0051, 0xAAAA0051, 0x5151);
-            tb.pushAll(v); tb.rx_req_dispatch_2_rx_rsp_check.write(pp);
+            tb.pushAll(v); tb.rx_ctrl_dispatch_2_rx_rsp_check.write(pp);
             tb.tick(14);
             std::vector<Pkt> w = { Only(7, 0x70A, 1025) };
             tagAll(w, 0x35);
@@ -920,10 +920,10 @@ namespace
             std::vector<Pkt> v = { Only(12, 0x2000) };
             tagAll(v, 0x43);
             const probeEvent ps(11, 0x0061, 0xBBBB0061, 0x6161);
-            tb.pushMeta(v[0]); tb.pushExh(v[0]); tb.rx_req_dispatch_2_rx_rsp_check.write(ps);
+            tb.pushMeta(v[0]); tb.pushExh(v[0]); tb.rx_ctrl_dispatch_2_rx_rsp_check.write(ps);
             tb.tick(10);
             nothingYet(ctx, "no udpInfo", 1);
-            ctx.eq("probe still waiting", tb.rx_req_dispatch_2_rx_rsp_check.size(), 1);
+            ctx.eq("probe still waiting", tb.rx_ctrl_dispatch_2_rx_rsp_check.size(), 1);
             tb.pushUdp(v[0]);
             tb.tick(6);
             checkPkt(ctx, tb, ref, v[0]);
@@ -936,7 +936,7 @@ namespace
             std::vector<Pkt> v = { Only(12, 0x2001) };
             tagAll(v, 0x44);
             const probeEvent pt(12, 0x0071, 0xBBBB0071, 0x7171);
-            tb.pushMeta(v[0]); tb.rx_req_dispatch_2_rx_rsp_check.write(pt);
+            tb.pushMeta(v[0]); tb.rx_ctrl_dispatch_2_rx_rsp_check.write(pt);
             tb.tick(6);
             ctx.eq("probe answered", tb.sacks.size(), 1);
             ctx.eq("rx_parse_bth_2_rx_rsp_check still waiting", tb.rx_parse_bth_2_rx_rsp_check.size(), 1);

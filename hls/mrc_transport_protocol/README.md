@@ -20,7 +20,9 @@ mrc_types.hpp                types of the internal streams
 ctrl/                        qp_ctrl: QP commands of the host
 state/                       per QP tables: state, conn, msn, mr, imm
 rx/                          rx_parse_bth, rx_route_data, rx_route_meta: common RX entry
-rx/rsp/                      responder: WRITEs received from the peer
+rx/ctrl/                     control: parses every control packet (ACK, SACK, NACK, PROBE, EP) and sends it
+                             to the requestor (ACK, SACK, NACK) or to the responder (PROBE)
+rx/rsp/                      responder: WRITEs and PROBEs received from the peer
 rx/req/                      requestor: ACK, SACK, NACK received for the WRITEs this node sent
 tx/                          everything that builds and sends packets
 reliability/                 Local ACK timer and retransmitter
@@ -50,6 +52,7 @@ Instances that have no process name of their own:
 | Which WRITEs are accepted, PSN window, when an ACK, SACK or NACK is sent | `rx/rsp/rx_rsp_check.hpp` |
 | Memory write commands, MSN, WriteIMM completions | `rx/rsp/rx_rsp_fsm.hpp` |
 | METH, TSETH, RETH and ImmDt parsing, memory region check | `rx/rsp/rx_rsp_parse_meth.hpp`, `rx/rsp/rx_rsp_parse_reth.hpp` |
+| Control packet parsing, where each control packet goes | `rx/ctrl/rx_ctrl_parse.hpp`, `rx/ctrl/rx_ctrl_dispatch.hpp` |
 | ACK, SACK, NACK handling at the sender, retries, QP to ERROR | `rx/req/rx_req_fsm.hpp` |
 | Completions to the host | `rx/req/rx_req_out.hpp` |
 | Which packet is sent next (priority) | `tx/tx_sched.hpp` |
@@ -61,15 +64,17 @@ Instances that have no process name of their own:
 
 ## Data flow
 
-RX: every packet goes through `rx_parse_bth`, then WRITEs go to the responder and control packets to the requestor.
+RX: every packet goes through `rx_parse_bth`, then WRITEs go to the responder and control packets to RX control.
+RX control sends ACK, SACK and NACK to the requestor and PROBE to the responder.
 
 ```
 s_axis_rx_data -> rx_parse_bth -> remove BTH -> rx_route_data
   WRITE:   rx_rsp_parse_meth -> rx_rsp_parse_reth -> rx_rsp_drop -> rx_rsp_payload_split
            -> remove RETH -> rx_rsp_payload_merge -> m_axis_mem_write_data
            rx_rsp_check decides (accept, drop, ACK, SACK, NACK), rx_rsp_fsm issues m_axis_mem_write_cmd
-  control: rx_req_parse -> rx_req_dispatch -> rx_req_fsm -> rx_req_out -> m_axis_rx_ack_meta
-           (a PROBE goes from rx_req_dispatch to rx_rsp_check, which answers with a SACK)
+  control: rx_ctrl_parse -> rx_ctrl_dispatch
+           ACK, SACK, NACK: -> rx_req_fsm -> rx_req_out -> m_axis_rx_ack_meta     (requestor)
+           PROBE:           -> rx_rsp_check, which answers with a SACK            (responder)
 ```
 
 TX: one packet per cycle is picked by `tx_sched`, its headers are built and joined with the payload.
@@ -96,17 +101,19 @@ How to read them:
 - Thick arrows carry packet data (`net_axis`), thin arrows carry meta.
 - Colored arrow-shaped boxes are the ports of the engine: blue to the network (crc / udp),
   green to the host (Coyote), brown to memory (DMA).
-- Dashed boxes are processes of another diagram, drawn only to show where a stream goes.
-- The `shift` boxes are the shifters of the top file: on RX they remove a header,
-  on TX they make room for one.
+- Dashed boxes are processes of another diagram, in the color of their part, drawn only to show where a stream goes.
+- The `rx_shift_*` and `tx_shift_*` boxes are the shifters of the top file: on RX they remove a header,
+  on TX they make room for one. `rx_ack_merge` and `lmr_table` are instance names too (see the table above).
 - Registers and debug streams are not drawn, they are listed under [Registers and debug](#registers-and-debug).
 
-Overview: what goes between the parts of the engine and its ports. A dashed double arrow is a
-table lookup (request and response).
+Overview: what goes between the parts of the engine and its ports. Each arrow stands for all the streams between
+two parts, listed in small gray text under what they carry. A dashed arrow goes to or from the tables, with two heads
+when it is a lookup (request and response).
 
 ![Overview](imgs/overview.png)
 
-RX: common entry, responder (WRITEs received) and requestor (ACK, SACK, NACK, PROBE received).
+RX: common entry, control (every control packet), responder (WRITEs and PROBEs received) and
+requestor (ACK, SACK, NACK for the WRITEs this node sent).
 
 ![RX](imgs/rx.png)
 
@@ -118,9 +125,9 @@ QP control and per QP tables.
 
 ![QP control and tables](imgs/ctrl_tables.png)
 
-The pictures still show the stream names from before the `<producer>_2_<consumer>` renaming.
-The `.dot` file next to each picture is its source. After a change, render it again with
-`dot -Tpng diagrams/rx.dot -o diagrams/rx.png` (Graphviz).
+`imgs/gen_diagrams.py` reads the streams and process calls of `mrc_transport_protocol.cpp`, writes the `.dot` file next to each
+picture and renders it with Graphviz. After a change in the wiring, run `python3 imgs/gen_diagrams.py`.
+A process that is added must also be given a group and a description in the tables at the top of the script.
 
 ## Interface streams
 

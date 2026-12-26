@@ -9,7 +9,7 @@ void rx_route_data(
 	stream<net_axis<WIDTH> >& rx_shift_bth_2_rx_route_data,
 	stream<bool>&             rx_parse_bth_2_rx_route_data,
 	stream<net_axis<WIDTH> >& rx_route_data_2_rx_rsp_parse_meth,
-	stream<net_axis<WIDTH> >& rx_route_data_2_rx_req_parse
+	stream<net_axis<WIDTH> >& rx_route_data_2_rx_ctrl_parse
 ) {
 #pragma HLS inline off
 #pragma HLS pipeline II=1
@@ -34,7 +34,7 @@ void rx_route_data(
 		{
 			rx_shift_bth_2_rx_route_data.read(currWord);
 			if (toCtrl)
-				rx_route_data_2_rx_req_parse.write(currWord);
+				rx_route_data_2_rx_ctrl_parse.write(currWord);
 			else
 				rx_route_data_2_rx_rsp_parse_meth.write(currWord);
 			if (currWord.last)

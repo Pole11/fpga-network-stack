@@ -61,7 +61,7 @@ void rx_rsp_check(
 	stream<ibhMeta>& rx_parse_bth_2_rx_rsp_check,                // BTH of the WRITE
 	stream<rxUdpInfo>& rx_route_meta_2_rx_rsp_check,           // length, entropy and ECN of the WRITE
 	stream<exhMeta>& rx_rsp_parse_reth_2_rx_rsp_check,           // METH, TSETH and RETH checks of the WRITE
-	stream<probeEvent>& rx_req_dispatch_2_rx_rsp_check,            // PROBEs to answer with a SACK (7.4.6)
+	stream<probeEvent>& rx_ctrl_dispatch_2_rx_rsp_check,            // PROBEs to answer with a SACK (7.4.6)
 	stream<rxStateRsp>& state_table_2_rx_rsp_check,
 	stream<rxStateReq>& rx_rsp_check_2_state_table,
 	stream<ibhMeta>& rx_rsp_check_2_rx_rsp_fsm,
@@ -99,9 +99,9 @@ void rx_rsp_check(
 			isProbe = false;
 			fsmState = PROCESS;
 		}
-		else if (!rx_req_dispatch_2_rx_rsp_check.empty())
+		else if (!rx_ctrl_dispatch_2_rx_rsp_check.empty())
 		{
-			rx_req_dispatch_2_rx_rsp_check.read(probe);
+			rx_ctrl_dispatch_2_rx_rsp_check.read(probe);
 			rx_rsp_check_2_state_table.write(rxStateReq(probe.qpn, false));
 			isProbe = true;
 			fsmState = PROCESS;

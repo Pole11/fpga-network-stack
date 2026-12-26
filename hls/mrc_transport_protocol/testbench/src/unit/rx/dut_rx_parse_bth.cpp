@@ -60,7 +60,7 @@ namespace
     
         hls::stream<ibhMeta> rx_parse_bth_2_rx_rsp_check;           // data path only (requests), to rx_rsp_check, contains op_code, partition_key, dest_qp, psn, ...
         hls::stream<mrcEthMeta> rx_parse_bth_2_rx_rsp_parse_meth;     // data path only, you only need to know if it has METH and TSETH, to rx_rsp_parse_meth, contains op_code and ts (bool saying if it has tseth with timestamp or not)
-        hls::stream<mrcCtrlBthMeta> rx_parse_bth_2_rx_req_parse;  // control path only, you must have all the possible information of BTH needed for ctrl, to rx_req_parse, contains op_code, partition_key, dest_qp, psn, ackReq, rtx
+        hls::stream<mrcCtrlBthMeta> rx_parse_bth_2_rx_ctrl_parse;  // control path only, you must have all the possible information of BTH needed for ctrl, to rx_ctrl_parse, contains op_code, partition_key, dest_qp, psn, ackReq, rtx
         hls::stream<bool> rx_parse_bth_2_rx_route_data;                // every packet, true = control
         hls::stream<bool> rx_parse_bth_2_rx_route_meta;                 // every packet, true = control
         hls::stream<net_axis<DATA_WIDTH> > rx_parse_bth_2_rx_shift_bth;
@@ -73,7 +73,7 @@ namespace
                 m_axis_dbg_0,
 #endif
                 s_axis_rx_data,
-                rx_parse_bth_2_rx_rsp_check, rx_parse_bth_2_rx_rsp_parse_meth, rx_parse_bth_2_rx_req_parse,
+                rx_parse_bth_2_rx_rsp_check, rx_parse_bth_2_rx_rsp_parse_meth, rx_parse_bth_2_rx_ctrl_parse,
                 rx_parse_bth_2_rx_route_data, rx_parse_bth_2_rx_route_meta,
                 rx_parse_bth_2_rx_shift_bth,
                 regIbvCountRx
@@ -143,9 +143,9 @@ namespace
 
         // control path metadata: one mrcCtrlBthMeta for a control packet, none for a request
         const size_t expCtrlMetas = tc.exp_isCtrlDataOut ? 1 : 0;
-        if (tb.rx_parse_bth_2_rx_req_parse.size() != expCtrlMetas) fail("rx_parse_bth_2_rx_req_parse: expected " + std::to_string(expCtrlMetas) + " meta, got " + std::to_string(tb.rx_parse_bth_2_rx_req_parse.size()));
-        if (expCtrlMetas && !tb.rx_parse_bth_2_rx_req_parse.empty()) {
-            const mrcCtrlBthMeta m = tb.rx_parse_bth_2_rx_req_parse.read();
+        if (tb.rx_parse_bth_2_rx_ctrl_parse.size() != expCtrlMetas) fail("rx_parse_bth_2_rx_ctrl_parse: expected " + std::to_string(expCtrlMetas) + " meta, got " + std::to_string(tb.rx_parse_bth_2_rx_ctrl_parse.size()));
+        if (expCtrlMetas && !tb.rx_parse_bth_2_rx_ctrl_parse.empty()) {
+            const mrcCtrlBthMeta m = tb.rx_parse_bth_2_rx_ctrl_parse.read();
             const mrcCtrlBthMeta& e = tc.exp_metaToProcCtrlOut;
             expect("mrcCtrlBthMeta.op_code",       m.op_code,       e.op_code);
             expect("mrcCtrlBthMeta.partition_key", m.partition_key, e.partition_key);
@@ -173,7 +173,7 @@ namespace
         while (!tb.rx_parse_bth_2_rx_route_meta.empty())       tb.rx_parse_bth_2_rx_route_meta.read();
         while (!tb.rx_parse_bth_2_rx_rsp_check.empty())    tb.rx_parse_bth_2_rx_rsp_check.read();
         while (!tb.rx_parse_bth_2_rx_rsp_parse_meth.empty()) tb.rx_parse_bth_2_rx_rsp_parse_meth.read();
-        while (!tb.rx_parse_bth_2_rx_req_parse.empty())  tb.rx_parse_bth_2_rx_req_parse.read();
+        while (!tb.rx_parse_bth_2_rx_ctrl_parse.empty())  tb.rx_parse_bth_2_rx_ctrl_parse.read();
         while (!tb.rx_parse_bth_2_rx_shift_bth.empty())    tb.rx_parse_bth_2_rx_shift_bth.read();
 
         return returnValue;

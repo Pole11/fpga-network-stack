@@ -21,7 +21,7 @@ inline bool mrcNackRetriable(ap_uint<8> reason)
 // through the same FIFO as the write of the previous one, so back-to-back packets of a QP see the updated state
 template <int WIDTH, int INSTID = 0>
 void rx_req_fsm(
-	stream<mrcCtrlMeta<WIDTH> >& rx_req_dispatch_2_rx_req_fsm,
+	stream<mrcCtrlMeta<WIDTH> >& rx_ctrl_dispatch_2_rx_req_fsm,
 	stream<reqStateRsp>&         state_table_2_rx_req_fsm,
 	stream<reqStateReq>&         rx_req_fsm_2_state_table,
 #ifdef RETRANS_EN
@@ -48,9 +48,9 @@ void rx_req_fsm(
 	switch (state)
 	{
 	case LOAD:
-		if (!rx_req_dispatch_2_rx_req_fsm.empty())
+		if (!rx_ctrl_dispatch_2_rx_req_fsm.empty())
 		{
-			rx_req_dispatch_2_rx_req_fsm.read(m);
+			rx_ctrl_dispatch_2_rx_req_fsm.read(m);
 			rx_req_fsm_2_state_table.write(reqStateReq(m.dest_qp(15, 0)));
 			isTimeout = false;
 			isWqeErr = false;

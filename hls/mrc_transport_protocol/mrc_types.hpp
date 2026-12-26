@@ -302,7 +302,7 @@ struct nackEvent
 		: qpn(qpn), psn(psn), reason(reason), entropy(entropy), rtx(rtx), txTimestamp(ts), udpLen(udpLen) {}
 };
 
-// rx_req_dispatch -> rx_rsp_check: a PROBE request, answered with a SACK
+// rx_ctrl_dispatch -> rx_rsp_check: a PROBE request, answered with a SACK
 struct probeEvent
 {
 	ap_uint<24> qpn;
@@ -314,7 +314,7 @@ struct probeEvent
 		: qpn(qpn), probeId(id), entropy(entropy), txTimestamp(ts) {}
 };
 
-// rx_parse_bth -> rx_req_parse: BTH fields of a control packet
+// rx_parse_bth -> rx_ctrl_parse: BTH fields of a control packet
 //
 // Meaning of dest_qp / psn depends on the opcode (Table 7-6):
 //   ACK       dqp = requestor QP, psn = acked psn (RC, step B) / cack_psn (MRC, step C)
@@ -335,7 +335,7 @@ struct mrcCtrlBthMeta
 		: op_code(op), partition_key(key), dest_qp(qp), psn(psn), ackReq(a), rtx(rtx) {}
 };
 
-// rx_req_parse -> rx_req_dispatch: one fully parsed control packet
+// rx_ctrl_parse -> rx_ctrl_dispatch: one fully parsed control packet
 //
 // The header is kept raw (like ExHeader does for RETH/AETH) and typed views are built on demand,
 // so a single FIFO carries every control header type.

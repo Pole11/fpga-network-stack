@@ -23,9 +23,11 @@ int runRxCompletionPipelineTest();  // src/unit/rx/rsp/dut_rx_rsp_fsm.cpp: rx_rs
 int runRxRspPayloadSplitTest();     // src/unit/rx/rsp/dut_rx_rsp_payload_split.cpp
 int runRxRspPayloadMergeTest();     // src/unit/rx/rsp/dut_rx_rsp_payload_merge.cpp
 
+// unit: rx control
+int runRxCtrlParseTest();           // src/unit/rx/ctrl/dut_rx_ctrl_parse.cpp
+int runRxCtrlDispatchTest();        // src/unit/rx/ctrl/dut_rx_ctrl_dispatch.cpp
+
 // unit: rx requestor
-int runRxReqParseTest();            // src/unit/rx/req/dut_rx_req_parse.cpp
-int runRxReqDispatchTest();         // src/unit/rx/req/dut_rx_req_dispatch.cpp
 int runRxReqFsmTest();              // src/unit/rx/req/dut_rx_req_fsm.cpp
 int runRxReqFsmExtTest();           // src/unit/rx/req/dut_rx_req_fsm_ext.cpp: sequences with a stateful state table, interleaved QPs
 int runRxReqOutTest();              // src/unit/rx/req/dut_rx_req_out.cpp

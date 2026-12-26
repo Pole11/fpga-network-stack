@@ -18,7 +18,7 @@
 // 2. rx_route_meta_2_rx_rsp_check         (length, entropy, ecn, dscp of the request: DSCP 10 / 11 marks a packet trimmed by a switch, 7.5.3)
 // 3. rx_rsp_parse_reth_2_rx_rsp_check       (numPkg, rqmsn: METH RQMSN, checked against the head on WriteIMMs, txTimestamp: TSETH, reflected in the SACK,
 //                       dmaLen: RETH DMA length, checked against the payload, Table 6-14 length errors)
-// 4. rx_req_dispatch_2_rx_rsp_check           (qpn, probeId, entropy, txTimestamp): Reliability Probes, answered with a SACK pr = 1
+// 4. rx_ctrl_dispatch_2_rx_rsp_check           (qpn, probeId, entropy, txTimestamp): Reliability Probes, answered with a SACK pr = 1
 // 5. state_table_2_rx_rsp_check    (epsn, bitmap, lastmap, immmap, prevAr, maxRcvPsn, lowestUnsackedPsn, rcvdBytes, sackTriggerCnt, rqmsn = head, recvs)
 // it outputs:
 // 1. rx_rsp_check_2_state_table        (qpn, epsn, bitmap, lastmap, immmap, prevAr, maxRcvPsn, lowestUnsackedPsn, rcvdBytes, sackTriggerCnt, rqmsn = head + immInc, error)
@@ -122,7 +122,7 @@ namespace
         hls::stream<ibhMeta>        rx_parse_bth_2_rx_rsp_check;
         hls::stream<rxUdpInfo>      rx_route_meta_2_rx_rsp_check;
         hls::stream<exhMeta>        rx_rsp_parse_reth_2_rx_rsp_check;
-        hls::stream<probeEvent>     rx_req_dispatch_2_rx_rsp_check;
+        hls::stream<probeEvent>     rx_ctrl_dispatch_2_rx_rsp_check;
         hls::stream<rxStateRsp>     state_table_2_rx_rsp_check;
 
         hls::stream<rxStateReq>     rx_rsp_check_2_state_table;
@@ -149,7 +149,7 @@ namespace
                 rx_parse_bth_2_rx_rsp_check,
                 rx_route_meta_2_rx_rsp_check,
                 rx_rsp_parse_reth_2_rx_rsp_check,
-                rx_req_dispatch_2_rx_rsp_check,
+                rx_ctrl_dispatch_2_rx_rsp_check,
                 state_table_2_rx_rsp_check,
                 rx_rsp_check_2_state_table,
                 rx_rsp_check_2_rx_rsp_fsm,
@@ -935,7 +935,7 @@ static int runProbeChecks(RxIbhFsmTestBench& tb)
         expect("rx_rsp_check_2_tx_sched_nack count",         tb.rx_rsp_check_2_tx_sched_nack.size(),         0);
         expect("rx_rsp_check_2_rx_rsp_drop count",     tb.rx_rsp_check_2_rx_rsp_drop.size(),     0);
         expect("rx_rsp_check_2_rx_rsp_length count", tb.rx_rsp_check_2_rx_rsp_length.size(), 0);
-        if (!tb.rx_req_dispatch_2_rx_rsp_check.empty())        fail("rx_req_dispatch_2_rx_rsp_check not consumed");
+        if (!tb.rx_ctrl_dispatch_2_rx_rsp_check.empty())        fail("rx_ctrl_dispatch_2_rx_rsp_check not consumed");
         if (!tb.state_table_2_rx_rsp_check.empty()) fail("state_table_2_rx_rsp_check not consumed");
     };
     auto drain = [&]() {
@@ -945,7 +945,7 @@ static int runProbeChecks(RxIbhFsmTestBench& tb)
         while (!tb.rx_rsp_check_2_rx_rsp_length.empty()) tb.rx_rsp_check_2_rx_rsp_length.read();
         while (!tb.rx_rsp_check_2_tx_sched_sack.empty())         tb.rx_rsp_check_2_tx_sched_sack.read();
         while (!tb.rx_rsp_check_2_tx_sched_nack.empty())         tb.rx_rsp_check_2_tx_sched_nack.read();
-        while (!tb.rx_req_dispatch_2_rx_rsp_check.empty())         tb.rx_req_dispatch_2_rx_rsp_check.read();
+        while (!tb.rx_ctrl_dispatch_2_rx_rsp_check.empty())         tb.rx_ctrl_dispatch_2_rx_rsp_check.read();
         while (!tb.state_table_2_rx_rsp_check.empty())  tb.state_table_2_rx_rsp_check.read();
         tb.reads = 0;
         tb.writes.clear();
@@ -997,7 +997,7 @@ static int runProbeChecks(RxIbhFsmTestBench& tb)
 
     name = "RSP CHECK P1 probe";
     std::cout << "\n" << name << "\n" << std::endl;
-    tb.rx_req_dispatch_2_rx_rsp_check.write(probeEvent(20, 0xBEEF, 0x1234C0DE, 0x5555));
+    tb.rx_ctrl_dispatch_2_rx_rsp_check.write(probeEvent(20, 0xBEEF, 0x1234C0DE, 0x5555));
     for (int c = 0; c < 4; ++c) tb.tickOneCycle();
     expect("state table reads", tb.reads, 1);
     // max_rcv_psn - lowest = 71 > 64: no rotation, sack_base = cack. bit 0 = 0x1FFF, bit 3 = 0x2002, 0x2046 is bit 71 (outside)
@@ -1009,7 +1009,7 @@ static int runProbeChecks(RxIbhFsmTestBench& tb)
     name = "RSP CHECK P2 probe again, window rotated";
     std::cout << "\n" << name << "\n" << std::endl;
     rxStateRsp before = tb.stateTable[20];
-    tb.rx_req_dispatch_2_rx_rsp_check.write(probeEvent(20, 0x0001, 0xABCD0001, 0));
+    tb.rx_ctrl_dispatch_2_rx_rsp_check.write(probeEvent(20, 0x0001, 0xABCD0001, 0));
     for (int c = 0; c < 4; ++c) tb.tickOneCycle();
     expect("state table reads", tb.reads, 1);
     // max_rcv_psn - lowest (0x203F) = 7 <= 64: sack_base = max_rcv_psn - 64 = 0x2006, offset 7 from cack
@@ -1022,7 +1022,7 @@ static int runProbeChecks(RxIbhFsmTestBench& tb)
     std::cout << "\n" << name << "\n" << std::endl;
     rxStateRsp qp21(0x100, 0); qp21.valid = false;
     tb.stateTable[21] = qp21;
-    tb.rx_req_dispatch_2_rx_rsp_check.write(probeEvent(21, 0x0002, 0, 0));
+    tb.rx_ctrl_dispatch_2_rx_rsp_check.write(probeEvent(21, 0x0002, 0, 0));
     for (int c = 0; c < 4; ++c) tb.tickOneCycle();
     expect("state table reads", tb.reads, 1);
     expect("state table writes", tb.writes.size(), 0);
@@ -1036,7 +1036,7 @@ static int runProbeChecks(RxIbhFsmTestBench& tb)
     tb.rx_parse_bth_2_rx_rsp_check.write(ibhMeta(MRC_RDMA_WRITE_ONLY, 0xFFFF, 20, 0x2000, true, false, false, false));
     tb.rx_route_meta_2_rx_rsp_check.write(rxUdpInfo(1080, 0x11, false));
     tb.rx_rsp_parse_reth_2_rx_rsp_check.write(exhMeta(1, 0, 0, 1080 - 44));
-    tb.rx_req_dispatch_2_rx_rsp_check.write(probeEvent(20, 0x0003, 0x22, 0x33));
+    tb.rx_ctrl_dispatch_2_rx_rsp_check.write(probeEvent(20, 0x0003, 0x22, 0x33));
     for (int c = 0; c < 6; ++c) tb.tickOneCycle();
     expect("state table reads", tb.reads, 2);
     expect("state table writes", tb.writes.size(), 2);
@@ -1049,7 +1049,7 @@ static int runProbeChecks(RxIbhFsmTestBench& tb)
         expect("sack.ackPsnOffset", e.ackPsnOffset, 0x0003);
     }
     expect("rx_rsp_check_2_rx_rsp_drop count", tb.rx_rsp_check_2_rx_rsp_drop.size(), 1);
-    if (!tb.rx_req_dispatch_2_rx_rsp_check.empty()) fail("rx_req_dispatch_2_rx_rsp_check not consumed");
+    if (!tb.rx_ctrl_dispatch_2_rx_rsp_check.empty()) fail("rx_ctrl_dispatch_2_rx_rsp_check not consumed");
     drain();
 
     expect("regInvalidPsnDropCount", tb.regInvalidPsnDropCount, regBefore);

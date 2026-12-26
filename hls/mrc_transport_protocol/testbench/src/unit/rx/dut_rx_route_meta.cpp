@@ -14,7 +14,7 @@
 
 // this module must output the input ipUdpMeta (remote address, remote port, local port, length, tos)
 // 1. to rx_route_meta_2_rx_rsp_length if rx_parse_bth_2_rx_route_meta = False, with its rxUdpInfo (length, entropy = remote port, ecn = IP ECN is CE, dscp = IP DSCP) on rx_route_meta_2_rx_rsp_check
-// 2. to rx_route_meta_2_rx_req_parse if rx_parse_bth_2_rx_route_meta = True
+// 2. to rx_route_meta_2_rx_ctrl_parse if rx_parse_bth_2_rx_route_meta = True
 
 namespace 
 {
@@ -52,7 +52,7 @@ namespace
 
         hls::stream<ipUdpMeta> rx_route_meta_2_rx_rsp_length;
         hls::stream<rxUdpInfo> rx_route_meta_2_rx_rsp_check;
-        hls::stream<ipUdpMeta> rx_route_meta_2_rx_req_parse;
+        hls::stream<ipUdpMeta> rx_route_meta_2_rx_ctrl_parse;
 
         void tickOneCycle() 
         {
@@ -61,7 +61,7 @@ namespace
                 rx_parse_bth_2_rx_route_meta,
                 rx_route_meta_2_rx_rsp_length,
                 rx_route_meta_2_rx_rsp_check,
-                rx_route_meta_2_rx_req_parse
+                rx_route_meta_2_rx_ctrl_parse
             );
         }
     };
@@ -87,7 +87,7 @@ namespace
         const size_t expCtrl = tc.splitIn ? 1 : 0;
         if (tb.rx_route_meta_2_rx_rsp_length.size() != expData) fail("rx_route_meta_2_rx_rsp_length: expected " + std::to_string(expData) + " meta, got " + std::to_string(tb.rx_route_meta_2_rx_rsp_length.size()));
         if (tb.rx_route_meta_2_rx_rsp_check.size() != expData) fail("rx_route_meta_2_rx_rsp_check: expected " + std::to_string(expData) + " info, got " + std::to_string(tb.rx_route_meta_2_rx_rsp_check.size()));
-        if (tb.rx_route_meta_2_rx_req_parse.size() != expCtrl) fail("rx_route_meta_2_rx_req_parse: expected " + std::to_string(expCtrl) + " meta, got " + std::to_string(tb.rx_route_meta_2_rx_req_parse.size()));
+        if (tb.rx_route_meta_2_rx_ctrl_parse.size() != expCtrl) fail("rx_route_meta_2_rx_ctrl_parse: expected " + std::to_string(expCtrl) + " meta, got " + std::to_string(tb.rx_route_meta_2_rx_ctrl_parse.size()));
         
         // the meta is forwarded unchanged
         if (expData && !tb.rx_route_meta_2_rx_rsp_length.empty()) {
@@ -106,13 +106,13 @@ namespace
             expect("rx_route_meta_2_rx_rsp_check.ecn",       i.ecn,           tc.exp_ecn);
             expect("rx_route_meta_2_rx_rsp_check.dscp",      i.dscp,          tc.tos >> 2); // DSCP 10 / 11: trimmed by a switch (7.5.3)
         }
-        if (expCtrl && !tb.rx_route_meta_2_rx_req_parse.empty()) {
-            const ipUdpMeta m = tb.rx_route_meta_2_rx_req_parse.read();
-            expect("rx_route_meta_2_rx_req_parse.their_address", m.their_address, tc.exp_ctrl_their_address);
-            expect("rx_route_meta_2_rx_req_parse.their_port",    m.their_port,    tc.exp_ctrl_their_port);
-            expect("rx_route_meta_2_rx_req_parse.my_port",       m.my_port,       tc.exp_ctrl_my_port);
-            expect("rx_route_meta_2_rx_req_parse.length",        m.length,        tc.exp_ctrl_length);
-            expect("rx_route_meta_2_rx_req_parse.tos",           m.tos,           tc.tos);
+        if (expCtrl && !tb.rx_route_meta_2_rx_ctrl_parse.empty()) {
+            const ipUdpMeta m = tb.rx_route_meta_2_rx_ctrl_parse.read();
+            expect("rx_route_meta_2_rx_ctrl_parse.their_address", m.their_address, tc.exp_ctrl_their_address);
+            expect("rx_route_meta_2_rx_ctrl_parse.their_port",    m.their_port,    tc.exp_ctrl_their_port);
+            expect("rx_route_meta_2_rx_ctrl_parse.my_port",       m.my_port,       tc.exp_ctrl_my_port);
+            expect("rx_route_meta_2_rx_ctrl_parse.length",        m.length,        tc.exp_ctrl_length);
+            expect("rx_route_meta_2_rx_ctrl_parse.tos",           m.tos,           tc.tos);
         }
 
         // both inputs consumed
@@ -122,7 +122,7 @@ namespace
         // whatever is left (wrong counts above) must not leak into the next test case
         while (!tb.rx_route_meta_2_rx_rsp_length.empty())     tb.rx_route_meta_2_rx_rsp_length.read();
         while (!tb.rx_route_meta_2_rx_rsp_check.empty()) tb.rx_route_meta_2_rx_rsp_check.read();
-        while (!tb.rx_route_meta_2_rx_req_parse.empty())     tb.rx_route_meta_2_rx_req_parse.read();
+        while (!tb.rx_route_meta_2_rx_ctrl_parse.empty())     tb.rx_route_meta_2_rx_ctrl_parse.read();
         while (!tb.s_axis_rx_meta.empty())       tb.s_axis_rx_meta.read();
         while (!tb.rx_parse_bth_2_rx_route_meta.empty())     tb.rx_parse_bth_2_rx_route_meta.read();
 

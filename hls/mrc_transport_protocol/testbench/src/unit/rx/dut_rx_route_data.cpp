@@ -14,7 +14,7 @@
 
 // this module must output every word of the input packet (the bytes after the BTH), unchanged
 // 1. to rx_route_data_2_rx_rsp_parse_meth if rx_parse_bth_2_rx_route_data = False
-// 2. to rx_route_data_2_rx_req_parse if rx_parse_bth_2_rx_route_data = True
+// 2. to rx_route_data_2_rx_ctrl_parse if rx_parse_bth_2_rx_route_data = True
 // one rx_parse_bth_2_rx_route_data per packet, read before its first word
 
 namespace 
@@ -44,7 +44,7 @@ namespace
         hls::stream<bool>                  rx_parse_bth_2_rx_route_data;
 
         hls::stream<net_axis<DATA_WIDTH> > rx_route_data_2_rx_rsp_parse_meth;
-        hls::stream<net_axis<DATA_WIDTH> > rx_route_data_2_rx_req_parse;
+        hls::stream<net_axis<DATA_WIDTH> > rx_route_data_2_rx_ctrl_parse;
 
         void tickOneCycle() 
         {
@@ -52,7 +52,7 @@ namespace
                 rx_shift_bth_2_rx_route_data,
                 rx_parse_bth_2_rx_route_data,
                 rx_route_data_2_rx_rsp_parse_meth,
-                rx_route_data_2_rx_req_parse
+                rx_route_data_2_rx_ctrl_parse
             );
         }
     };
@@ -101,7 +101,7 @@ namespace
                 }
         };
         checkOutput(tb.rx_route_data_2_rx_rsp_parse_meth, "rx_route_data_2_rx_rsp_parse_meth", tc.exp_data_length, tc.exp_data_seed);
-        checkOutput(tb.rx_route_data_2_rx_req_parse, "rx_route_data_2_rx_req_parse", tc.exp_ctrl_length, tc.exp_ctrl_seed);
+        checkOutput(tb.rx_route_data_2_rx_ctrl_parse, "rx_route_data_2_rx_ctrl_parse", tc.exp_ctrl_length, tc.exp_ctrl_seed);
 
         // both inputs consumed
         if (!tb.rx_shift_bth_2_rx_route_data.empty())   fail("input words not consumed");
