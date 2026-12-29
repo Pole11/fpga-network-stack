@@ -16,8 +16,8 @@
 // 1. process BTH (extract opcode, partition key, destination QP, psn, and so on)
 // 2. opcode
 // 3. whole unchanged packet
-// 4. extract metadata of control packets
-// 5. say if packet is control or not
+// 4. extract metadata of control packets, or only the destination QP of a PROBE
+// 5. say which path the packet takes (rxRoute)
 // 6. count how many packets passed through it
 
 namespace 
@@ -46,8 +46,8 @@ namespace
         ibhMeta exp_metaToIbhFsmOut;
         mrcEthMeta exp_metaToStripCtrlOut;
         mrcCtrlBthMeta exp_metaToProcCtrlOut;
-        bool exp_isCtrlDataOut;
-	    bool exp_isCtrlUdpOut;
+        rxRoute exp_routeData;
+        rxRoute exp_routeMeta;
         ap_uint<32> exp_regIbvCountRx;
     };
 
@@ -60,9 +60,10 @@ namespace
     
         hls::stream<ibhMeta> rx_parse_bth_2_rx_rsp_check;           // data path only (requests), to rx_rsp_check, contains op_code, partition_key, dest_qp, psn, ...
         hls::stream<mrcEthMeta> rx_parse_bth_2_rx_rsp_parse_meth;     // data path only, you only need to know if it has METH and TSETH, to rx_rsp_parse_meth, contains op_code and ts (bool saying if it has tseth with timestamp or not)
-        hls::stream<mrcCtrlBthMeta> rx_parse_bth_2_rx_ctrl_parse;  // control path only, you must have all the possible information of BTH needed for ctrl, to rx_ctrl_parse, contains op_code, partition_key, dest_qp, psn, ackReq, rtx
-        hls::stream<bool> rx_parse_bth_2_rx_route_data;                // every packet, true = control
-        hls::stream<bool> rx_parse_bth_2_rx_route_meta;                 // every packet, true = control
+        hls::stream<mrcCtrlBthMeta> rx_parse_bth_2_rx_req_parse;  // control path only, you must have all the possible information of BTH needed for ctrl, to rx_req_parse, contains op_code, partition_key, dest_qp, psn, ackReq, rtx
+        hls::stream<ap_uint<24> > rx_parse_bth_2_rx_rsp_parse_probe; // PROBE only, dest_qp
+        hls::stream<rxRoute> rx_parse_bth_2_rx_route_data;             // every packet
+        hls::stream<rxRoute> rx_parse_bth_2_rx_route_meta;             // every packet
         hls::stream<net_axis<DATA_WIDTH> > rx_parse_bth_2_rx_shift_bth;
         ap_uint<32>		regIbvCountRx;
     
@@ -73,7 +74,7 @@ namespace
                 m_axis_dbg_0,
 #endif
                 s_axis_rx_data,
-                rx_parse_bth_2_rx_rsp_check, rx_parse_bth_2_rx_rsp_parse_meth, rx_parse_bth_2_rx_ctrl_parse,
+                rx_parse_bth_2_rx_rsp_check, rx_parse_bth_2_rx_rsp_parse_meth, rx_parse_bth_2_rx_rsp_parse_probe, rx_parse_bth_2_rx_req_parse,
                 rx_parse_bth_2_rx_route_data, rx_parse_bth_2_rx_route_meta,
                 rx_parse_bth_2_rx_shift_bth,
                 regIbvCountRx
@@ -110,14 +111,14 @@ namespace
             if (got != exp) fail(field + " 0x" + [&]{ std::ostringstream s; s << std::hex << got << " != 0x" << exp; return s.str(); }());
         };
 
-        // control flags: exactly one per packet on each stream, also for packets of many words
+        // routes: exactly one per packet on each stream, also for packets of many words
         if (tb.rx_parse_bth_2_rx_route_data.size() != 1) fail("rx_parse_bth_2_rx_route_data: expected 1 value, got " + std::to_string(tb.rx_parse_bth_2_rx_route_data.size()));
-        if (!tb.rx_parse_bth_2_rx_route_data.empty())    expect("rx_parse_bth_2_rx_route_data", tb.rx_parse_bth_2_rx_route_data.read(), tc.exp_isCtrlDataOut);
+        if (!tb.rx_parse_bth_2_rx_route_data.empty())    expect("rx_parse_bth_2_rx_route_data", tb.rx_parse_bth_2_rx_route_data.read(), tc.exp_routeData);
         if (tb.rx_parse_bth_2_rx_route_meta.size() != 1)  fail("rx_parse_bth_2_rx_route_meta: expected 1 value, got " + std::to_string(tb.rx_parse_bth_2_rx_route_meta.size()));
-        if (!tb.rx_parse_bth_2_rx_route_meta.empty())     expect("rx_parse_bth_2_rx_route_meta", tb.rx_parse_bth_2_rx_route_meta.read(), tc.exp_isCtrlUdpOut);
+        if (!tb.rx_parse_bth_2_rx_route_meta.empty())     expect("rx_parse_bth_2_rx_route_meta", tb.rx_parse_bth_2_rx_route_meta.read(), tc.exp_routeMeta);
 
         // data path metadata: one ibhMeta and one mrcEthMeta for a request, none for a control packet
-        const size_t expDataMetas = tc.exp_isCtrlDataOut ? 0 : 1;
+        const size_t expDataMetas = tc.exp_routeData == ROUTE_WRITE ? 1 : 0;
         if (tb.rx_parse_bth_2_rx_rsp_check.size() != expDataMetas)    fail("rx_parse_bth_2_rx_rsp_check: expected " + std::to_string(expDataMetas) + " meta, got " + std::to_string(tb.rx_parse_bth_2_rx_rsp_check.size()));
         if (tb.rx_parse_bth_2_rx_rsp_parse_meth.size() != expDataMetas) fail("rx_parse_bth_2_rx_rsp_parse_meth: expected " + std::to_string(expDataMetas) + " meta, got " + std::to_string(tb.rx_parse_bth_2_rx_rsp_parse_meth.size()));
         if (expDataMetas && !tb.rx_parse_bth_2_rx_rsp_check.empty()) {
@@ -142,10 +143,10 @@ namespace
         }
 
         // control path metadata: one mrcCtrlBthMeta for a control packet, none for a request
-        const size_t expCtrlMetas = tc.exp_isCtrlDataOut ? 1 : 0;
-        if (tb.rx_parse_bth_2_rx_ctrl_parse.size() != expCtrlMetas) fail("rx_parse_bth_2_rx_ctrl_parse: expected " + std::to_string(expCtrlMetas) + " meta, got " + std::to_string(tb.rx_parse_bth_2_rx_ctrl_parse.size()));
-        if (expCtrlMetas && !tb.rx_parse_bth_2_rx_ctrl_parse.empty()) {
-            const mrcCtrlBthMeta m = tb.rx_parse_bth_2_rx_ctrl_parse.read();
+        const size_t expCtrlMetas = tc.exp_routeData == ROUTE_REQ ? 1 : 0;
+        if (tb.rx_parse_bth_2_rx_req_parse.size() != expCtrlMetas) fail("rx_parse_bth_2_rx_req_parse: expected " + std::to_string(expCtrlMetas) + " meta, got " + std::to_string(tb.rx_parse_bth_2_rx_req_parse.size()));
+        if (expCtrlMetas && !tb.rx_parse_bth_2_rx_req_parse.empty()) {
+            const mrcCtrlBthMeta m = tb.rx_parse_bth_2_rx_req_parse.read();
             const mrcCtrlBthMeta& e = tc.exp_metaToProcCtrlOut;
             expect("mrcCtrlBthMeta.op_code",       m.op_code,       e.op_code);
             expect("mrcCtrlBthMeta.partition_key", m.partition_key, e.partition_key);
@@ -154,6 +155,11 @@ namespace
             expect("mrcCtrlBthMeta.ackReq",        m.ackReq,        e.ackReq);
             expect("mrcCtrlBthMeta.rtx",           m.rtx,           e.rtx);
         }
+
+        // PROBE path metadata: the destination QP of a PROBE, nothing for the other packets
+        const size_t expProbeMetas = tc.exp_routeData == ROUTE_PROBE ? 1 : 0;
+        if (tb.rx_parse_bth_2_rx_rsp_parse_probe.size() != expProbeMetas) fail("rx_parse_bth_2_rx_rsp_parse_probe: expected " + std::to_string(expProbeMetas) + " value, got " + std::to_string(tb.rx_parse_bth_2_rx_rsp_parse_probe.size()));
+        if (expProbeMetas && !tb.rx_parse_bth_2_rx_rsp_parse_probe.empty()) expect("rx_parse_bth_2_rx_rsp_parse_probe", tb.rx_parse_bth_2_rx_rsp_parse_probe.read(), tc.dqp);
 
         // forwarded packet: every word, unchanged, BTH included
         if (tb.rx_parse_bth_2_rx_shift_bth.size() != sentWords.size())
@@ -173,74 +179,80 @@ namespace
         while (!tb.rx_parse_bth_2_rx_route_meta.empty())       tb.rx_parse_bth_2_rx_route_meta.read();
         while (!tb.rx_parse_bth_2_rx_rsp_check.empty())    tb.rx_parse_bth_2_rx_rsp_check.read();
         while (!tb.rx_parse_bth_2_rx_rsp_parse_meth.empty()) tb.rx_parse_bth_2_rx_rsp_parse_meth.read();
-        while (!tb.rx_parse_bth_2_rx_ctrl_parse.empty())  tb.rx_parse_bth_2_rx_ctrl_parse.read();
+        while (!tb.rx_parse_bth_2_rx_rsp_parse_probe.empty()) tb.rx_parse_bth_2_rx_rsp_parse_probe.read();
+        while (!tb.rx_parse_bth_2_rx_req_parse.empty())  tb.rx_parse_bth_2_rx_req_parse.read();
         while (!tb.rx_parse_bth_2_rx_shift_bth.empty())    tb.rx_parse_bth_2_rx_shift_bth.read();
 
         return returnValue;
     }
 
     // rx_parse_bth only parses the BTH, the bytes after it are random-looking filler of payload_len bytes.
-    // A request carries every BTH field into ibhMeta (validPSN = true, numPkg = 1); a control packet into mrcCtrlBthMeta (no ts).
+    // A request carries every BTH field into ibhMeta (validPSN = true, numPkg = 1); a control packet into mrcCtrlBthMeta (no ts), a PROBE only its dest_qp.
     // exp_regIbvCountRx counts every packet since the start of the test, so the rows must stay in this order.
     const BthTestCase bthTestCases[] = {
         // requests: every MRC write opcode, flags one at a time, packets of 1, 2 and many words
         {.name = "BTH 01 WRITE ONLY", .opcode = MRC_RDMA_WRITE_ONLY, .p_key = 0xFFFF, .dqp = 0x000005, .a = 1, .R = 0, .rtx = 0, .ts = 0, .psn = 0x0A0B00,
          .payload_len = 64,
-         .exp_metaToIbhFsmOut = ibhMeta(MRC_RDMA_WRITE_ONLY, 0xFFFF, 0x000005, 0x0A0B00, true, true, false, false), .exp_metaToStripCtrlOut = mrcEthMeta(MRC_RDMA_WRITE_ONLY, false), .exp_metaToProcCtrlOut = mrcCtrlBthMeta(), .exp_isCtrlDataOut = false, .exp_isCtrlUdpOut = false, .exp_regIbvCountRx = 1},
+         .exp_metaToIbhFsmOut = ibhMeta(MRC_RDMA_WRITE_ONLY, 0xFFFF, 0x000005, 0x0A0B00, true, true, false, false), .exp_metaToStripCtrlOut = mrcEthMeta(MRC_RDMA_WRITE_ONLY, false), .exp_metaToProcCtrlOut = mrcCtrlBthMeta(), .exp_routeData = ROUTE_WRITE, .exp_routeMeta = ROUTE_WRITE, .exp_regIbvCountRx = 1},
         {.name = "BTH 02 WRITE FIRST ts", .opcode = MRC_RDMA_WRITE_FIRST, .p_key = 0xFFFF, .dqp = 0x000005, .a = 1, .R = 0, .rtx = 0, .ts = 1, .psn = 0x0A0B01,
          .payload_len = 1024,
-         .exp_metaToIbhFsmOut = ibhMeta(MRC_RDMA_WRITE_FIRST, 0xFFFF, 0x000005, 0x0A0B01, true, true, false, true), .exp_metaToStripCtrlOut = mrcEthMeta(MRC_RDMA_WRITE_FIRST, true), .exp_metaToProcCtrlOut = mrcCtrlBthMeta(), .exp_isCtrlDataOut = false, .exp_isCtrlUdpOut = false, .exp_regIbvCountRx = 2},
+         .exp_metaToIbhFsmOut = ibhMeta(MRC_RDMA_WRITE_FIRST, 0xFFFF, 0x000005, 0x0A0B01, true, true, false, true), .exp_metaToStripCtrlOut = mrcEthMeta(MRC_RDMA_WRITE_FIRST, true), .exp_metaToProcCtrlOut = mrcCtrlBthMeta(), .exp_routeData = ROUTE_WRITE, .exp_routeMeta = ROUTE_WRITE, .exp_regIbvCountRx = 2},
         {.name = "BTH 03 WRITE MIDDLE", .opcode = MRC_RDMA_WRITE_MIDDLE, .p_key = 0xFFFF, .dqp = 0x000005, .a = 0, .R = 0, .rtx = 1, .ts = 0, .psn = 0x0A0B02,
          .payload_len = 1024,
-         .exp_metaToIbhFsmOut = ibhMeta(MRC_RDMA_WRITE_MIDDLE, 0xFFFF, 0x000005, 0x0A0B02, true, false, true, false), .exp_metaToStripCtrlOut = mrcEthMeta(MRC_RDMA_WRITE_MIDDLE, false), .exp_metaToProcCtrlOut = mrcCtrlBthMeta(), .exp_isCtrlDataOut = false, .exp_isCtrlUdpOut = false, .exp_regIbvCountRx = 3},
+         .exp_metaToIbhFsmOut = ibhMeta(MRC_RDMA_WRITE_MIDDLE, 0xFFFF, 0x000005, 0x0A0B02, true, false, true, false), .exp_metaToStripCtrlOut = mrcEthMeta(MRC_RDMA_WRITE_MIDDLE, false), .exp_metaToProcCtrlOut = mrcCtrlBthMeta(), .exp_routeData = ROUTE_WRITE, .exp_routeMeta = ROUTE_WRITE, .exp_regIbvCountRx = 3},
         {.name = "BTH 04 WRITE LAST R", .opcode = MRC_RDMA_WRITE_LAST, .p_key = 0x1234, .dqp = 0x000005, .a = 1, .R = 1, .rtx = 0, .ts = 0, .psn = 0x0A0B03,
          .payload_len = 100,
-         .exp_metaToIbhFsmOut = ibhMeta(MRC_RDMA_WRITE_LAST, 0x1234, 0x000005, 0x0A0B03, true, true, false, false), .exp_metaToStripCtrlOut = mrcEthMeta(MRC_RDMA_WRITE_LAST, false), .exp_metaToProcCtrlOut = mrcCtrlBthMeta(), .exp_isCtrlDataOut = false, .exp_isCtrlUdpOut = false, .exp_regIbvCountRx = 4},
+         .exp_metaToIbhFsmOut = ibhMeta(MRC_RDMA_WRITE_LAST, 0x1234, 0x000005, 0x0A0B03, true, true, false, false), .exp_metaToStripCtrlOut = mrcEthMeta(MRC_RDMA_WRITE_LAST, false), .exp_metaToProcCtrlOut = mrcCtrlBthMeta(), .exp_routeData = ROUTE_WRITE, .exp_routeMeta = ROUTE_WRITE, .exp_regIbvCountRx = 4},
         {.name = "BTH 05 WRITE LAST IMM", .opcode = MRC_RDMA_WRITE_LAST_IMM, .p_key = 0xFFFF, .dqp = 0x000006, .a = 1, .R = 0, .rtx = 0, .ts = 1, .psn = 0x000000,
          .payload_len = 52,
-         .exp_metaToIbhFsmOut = ibhMeta(MRC_RDMA_WRITE_LAST_IMM, 0xFFFF, 0x000006, 0x000000, true, true, false, true), .exp_metaToStripCtrlOut = mrcEthMeta(MRC_RDMA_WRITE_LAST_IMM, true), .exp_metaToProcCtrlOut = mrcCtrlBthMeta(), .exp_isCtrlDataOut = false, .exp_isCtrlUdpOut = false, .exp_regIbvCountRx = 5},
+         .exp_metaToIbhFsmOut = ibhMeta(MRC_RDMA_WRITE_LAST_IMM, 0xFFFF, 0x000006, 0x000000, true, true, false, true), .exp_metaToStripCtrlOut = mrcEthMeta(MRC_RDMA_WRITE_LAST_IMM, true), .exp_metaToProcCtrlOut = mrcCtrlBthMeta(), .exp_routeData = ROUTE_WRITE, .exp_routeMeta = ROUTE_WRITE, .exp_regIbvCountRx = 5},
         {.name = "BTH 06 WRITE ONLY IMM", .opcode = MRC_RDMA_WRITE_ONLY_IMM, .p_key = 0x0000, .dqp = 0xFFFFFF, .a = 1, .R = 1, .rtx = 1, .ts = 1, .psn = 0xFFFFFF,
          .payload_len = 53,
-         .exp_metaToIbhFsmOut = ibhMeta(MRC_RDMA_WRITE_ONLY_IMM, 0x0000, 0xFFFFFF, 0xFFFFFF, true, true, true, true), .exp_metaToStripCtrlOut = mrcEthMeta(MRC_RDMA_WRITE_ONLY_IMM, true), .exp_metaToProcCtrlOut = mrcCtrlBthMeta(), .exp_isCtrlDataOut = false, .exp_isCtrlUdpOut = false, .exp_regIbvCountRx = 6},
+         .exp_metaToIbhFsmOut = ibhMeta(MRC_RDMA_WRITE_ONLY_IMM, 0x0000, 0xFFFFFF, 0xFFFFFF, true, true, true, true), .exp_metaToStripCtrlOut = mrcEthMeta(MRC_RDMA_WRITE_ONLY_IMM, true), .exp_metaToProcCtrlOut = mrcCtrlBthMeta(), .exp_routeData = ROUTE_WRITE, .exp_routeMeta = ROUTE_WRITE, .exp_regIbvCountRx = 6},
         {.name = "BTH 07 BTH only", .opcode = MRC_RDMA_WRITE_ONLY, .p_key = 0xFFFF, .dqp = 0x123456, .a = 0, .R = 0, .rtx = 0, .ts = 0, .psn = 0x654321,
          .payload_len = 0,
-         .exp_metaToIbhFsmOut = ibhMeta(MRC_RDMA_WRITE_ONLY, 0xFFFF, 0x123456, 0x654321, true, false, false, false), .exp_metaToStripCtrlOut = mrcEthMeta(MRC_RDMA_WRITE_ONLY, false), .exp_metaToProcCtrlOut = mrcCtrlBthMeta(), .exp_isCtrlDataOut = false, .exp_isCtrlUdpOut = false, .exp_regIbvCountRx = 7},
+         .exp_metaToIbhFsmOut = ibhMeta(MRC_RDMA_WRITE_ONLY, 0xFFFF, 0x123456, 0x654321, true, false, false, false), .exp_metaToStripCtrlOut = mrcEthMeta(MRC_RDMA_WRITE_ONLY, false), .exp_metaToProcCtrlOut = mrcCtrlBthMeta(), .exp_routeData = ROUTE_WRITE, .exp_routeMeta = ROUTE_WRITE, .exp_regIbvCountRx = 7},
 
         // control packets: every control opcode, header-sized payload (AETH 4, SETH+CC 36, NETH 20, PETH/ERTH 16, EETH 36)
         {.name = "BTH 08 ACK", .opcode = MRC_ACK, .p_key = 0xFFFF, .dqp = 0x000008, .a = 0, .R = 0, .rtx = 0, .ts = 0, .psn = 0x000202,
          .payload_len = 4,
-         .exp_metaToIbhFsmOut = ibhMeta(), .exp_metaToStripCtrlOut = mrcEthMeta(), .exp_metaToProcCtrlOut = mrcCtrlBthMeta(MRC_ACK, 0xFFFF, 0x000008, 0x000202, false, false), .exp_isCtrlDataOut = true, .exp_isCtrlUdpOut = true, .exp_regIbvCountRx = 8},
+         .exp_metaToIbhFsmOut = ibhMeta(), .exp_metaToStripCtrlOut = mrcEthMeta(), .exp_metaToProcCtrlOut = mrcCtrlBthMeta(MRC_ACK, 0xFFFF, 0x000008, 0x000202, false, false), .exp_routeData = ROUTE_REQ, .exp_routeMeta = ROUTE_REQ, .exp_regIbvCountRx = 8},
         {.name = "BTH 09 SACK", .opcode = MRC_SACK, .p_key = 0xFFFF, .dqp = 0x000008, .a = 0, .R = 0, .rtx = 0, .ts = 0, .psn = 0x00ABCD,
          .payload_len = 36,
-         .exp_metaToIbhFsmOut = ibhMeta(), .exp_metaToStripCtrlOut = mrcEthMeta(), .exp_metaToProcCtrlOut = mrcCtrlBthMeta(MRC_SACK, 0xFFFF, 0x000008, 0x00ABCD, false, false), .exp_isCtrlDataOut = true, .exp_isCtrlUdpOut = true, .exp_regIbvCountRx = 9},
+         .exp_metaToIbhFsmOut = ibhMeta(), .exp_metaToStripCtrlOut = mrcEthMeta(), .exp_metaToProcCtrlOut = mrcCtrlBthMeta(MRC_SACK, 0xFFFF, 0x000008, 0x00ABCD, false, false), .exp_routeData = ROUTE_REQ, .exp_routeMeta = ROUTE_REQ, .exp_regIbvCountRx = 9},
         {.name = "BTH 10 NACK", .opcode = MRC_NACK, .p_key = 0xFFFF, .dqp = 0x000009, .a = 0, .R = 0, .rtx = 0, .ts = 0, .psn = 0x000200,
          .payload_len = 20,
-         .exp_metaToIbhFsmOut = ibhMeta(), .exp_metaToStripCtrlOut = mrcEthMeta(), .exp_metaToProcCtrlOut = mrcCtrlBthMeta(MRC_NACK, 0xFFFF, 0x000009, 0x000200, false, false), .exp_isCtrlDataOut = true, .exp_isCtrlUdpOut = true, .exp_regIbvCountRx = 10},
+         .exp_metaToIbhFsmOut = ibhMeta(), .exp_metaToStripCtrlOut = mrcEthMeta(), .exp_metaToProcCtrlOut = mrcCtrlBthMeta(MRC_NACK, 0xFFFF, 0x000009, 0x000200, false, false), .exp_routeData = ROUTE_REQ, .exp_routeMeta = ROUTE_REQ, .exp_regIbvCountRx = 10},
         {.name = "BTH 11 PROBE", .opcode = MRC_PROBE_REQ, .p_key = 0xFFFF, .dqp = 0x000005, .a = 0, .R = 0, .rtx = 0, .ts = 0, .psn = 0x000000,
          .payload_len = 16,
-         .exp_metaToIbhFsmOut = ibhMeta(), .exp_metaToStripCtrlOut = mrcEthMeta(), .exp_metaToProcCtrlOut = mrcCtrlBthMeta(MRC_PROBE_REQ, 0xFFFF, 0x000005, 0x000000, false, false), .exp_isCtrlDataOut = true, .exp_isCtrlUdpOut = true, .exp_regIbvCountRx = 11},
+         .exp_metaToIbhFsmOut = ibhMeta(), .exp_metaToStripCtrlOut = mrcEthMeta(), .exp_metaToProcCtrlOut = mrcCtrlBthMeta(), .exp_routeData = ROUTE_PROBE, .exp_routeMeta = ROUTE_PROBE, .exp_regIbvCountRx = 11},
         {.name = "BTH 12 EP REQ", .opcode = MRC_EP_REQ, .p_key = 0xFFFF, .dqp = 0x000002, .a = 0, .R = 0, .rtx = 0, .ts = 0, .psn = 0x003002,
          .payload_len = 16,
-         .exp_metaToIbhFsmOut = ibhMeta(), .exp_metaToStripCtrlOut = mrcEthMeta(), .exp_metaToProcCtrlOut = mrcCtrlBthMeta(MRC_EP_REQ, 0xFFFF, 0x000002, 0x003002, false, false), .exp_isCtrlDataOut = true, .exp_isCtrlUdpOut = true, .exp_regIbvCountRx = 12},
+         .exp_metaToIbhFsmOut = ibhMeta(), .exp_metaToStripCtrlOut = mrcEthMeta(), .exp_metaToProcCtrlOut = mrcCtrlBthMeta(MRC_EP_REQ, 0xFFFF, 0x000002, 0x003002, false, false), .exp_routeData = ROUTE_REQ, .exp_routeMeta = ROUTE_REQ, .exp_regIbvCountRx = 12},
         {.name = "BTH 13 EP RES", .opcode = MRC_EP_RSP, .p_key = 0xFFFF, .dqp = 0x000002, .a = 0, .R = 0, .rtx = 0, .ts = 0, .psn = 0x003002,
          .payload_len = 36,
-         .exp_metaToIbhFsmOut = ibhMeta(), .exp_metaToStripCtrlOut = mrcEthMeta(), .exp_metaToProcCtrlOut = mrcCtrlBthMeta(MRC_EP_RSP, 0xFFFF, 0x000002, 0x003002, false, false), .exp_isCtrlDataOut = true, .exp_isCtrlUdpOut = true, .exp_regIbvCountRx = 13},
+         .exp_metaToIbhFsmOut = ibhMeta(), .exp_metaToStripCtrlOut = mrcEthMeta(), .exp_metaToProcCtrlOut = mrcCtrlBthMeta(MRC_EP_RSP, 0xFFFF, 0x000002, 0x003002, false, false), .exp_routeData = ROUTE_REQ, .exp_routeMeta = ROUTE_REQ, .exp_regIbvCountRx = 13},
 
         // control packet with every flag set (ts is not carried on the control path) and a payload longer than one word
         {.name = "BTH 14 NACK flags", .opcode = MRC_NACK, .p_key = 0xABCD, .dqp = 0xFFFFFF, .a = 1, .R = 1, .rtx = 1, .ts = 1, .psn = 0xFFFFFF,
          .payload_len = 200,
-         .exp_metaToIbhFsmOut = ibhMeta(), .exp_metaToStripCtrlOut = mrcEthMeta(), .exp_metaToProcCtrlOut = mrcCtrlBthMeta(MRC_NACK, 0xABCD, 0xFFFFFF, 0xFFFFFF, true, true), .exp_isCtrlDataOut = true, .exp_isCtrlUdpOut = true, .exp_regIbvCountRx = 14},
+         .exp_metaToIbhFsmOut = ibhMeta(), .exp_metaToStripCtrlOut = mrcEthMeta(), .exp_metaToProcCtrlOut = mrcCtrlBthMeta(MRC_NACK, 0xABCD, 0xFFFFFF, 0xFFFFFF, true, true), .exp_routeData = ROUTE_REQ, .exp_routeMeta = ROUTE_REQ, .exp_regIbvCountRx = 14},
+
+        // PROBE with every flag set, a 24-bit QP and more than one word
+        {.name = "BTH 14b PROBE flags", .opcode = MRC_PROBE_REQ, .p_key = 0xABCD, .dqp = 0xFEDCBA, .a = 1, .R = 1, .rtx = 1, .ts = 1, .psn = 0xFFFFFF,
+         .payload_len = 200,
+         .exp_metaToIbhFsmOut = ibhMeta(), .exp_metaToStripCtrlOut = mrcEthMeta(), .exp_metaToProcCtrlOut = mrcCtrlBthMeta(), .exp_routeData = ROUTE_PROBE, .exp_routeMeta = ROUTE_PROBE, .exp_regIbvCountRx = 15},
 
         // any opcode that is not MRC control (here RC RDMA WRITE ONLY 0x0A) 
         // CURRENT BEHAVIOUR: goes to the data path
         {.name = "BTH 15 RC opcode", .opcode = 0x0A, .p_key = 0xFFFF, .dqp = 0x000005, .a = 1, .R = 0, .rtx = 0, .ts = 0, .psn = 0x0A0B04,
          .payload_len = 64,
-         .exp_metaToIbhFsmOut = ibhMeta((mrcOpCode)0x0A, 0xFFFF, 0x000005, 0x0A0B04, true, true, false, false), .exp_metaToStripCtrlOut = mrcEthMeta((mrcOpCode)0x0A, false), .exp_metaToProcCtrlOut = mrcCtrlBthMeta(), .exp_isCtrlDataOut = false, .exp_isCtrlUdpOut = false, .exp_regIbvCountRx = 15},
+         .exp_metaToIbhFsmOut = ibhMeta((mrcOpCode)0x0A, 0xFFFF, 0x000005, 0x0A0B04, true, true, false, false), .exp_metaToStripCtrlOut = mrcEthMeta((mrcOpCode)0x0A, false), .exp_metaToProcCtrlOut = mrcCtrlBthMeta(), .exp_routeData = ROUTE_WRITE, .exp_routeMeta = ROUTE_WRITE, .exp_regIbvCountRx = 16},
 
         // back to a request after control packets: the parser restarted cleanly at every last
         {.name = "BTH 16 WRITE ONLY", .opcode = MRC_RDMA_WRITE_ONLY, .p_key = 0xFFFF, .dqp = 0x000007, .a = 0, .R = 0, .rtx = 1, .ts = 1, .psn = 0x000002,
          .payload_len = 128,
-         .exp_metaToIbhFsmOut = ibhMeta(MRC_RDMA_WRITE_ONLY, 0xFFFF, 0x000007, 0x000002, true, false, true, true), .exp_metaToStripCtrlOut = mrcEthMeta(MRC_RDMA_WRITE_ONLY, true), .exp_metaToProcCtrlOut = mrcCtrlBthMeta(), .exp_isCtrlDataOut = false, .exp_isCtrlUdpOut = false, .exp_regIbvCountRx = 16},
+         .exp_metaToIbhFsmOut = ibhMeta(MRC_RDMA_WRITE_ONLY, 0xFFFF, 0x000007, 0x000002, true, false, true, true), .exp_metaToStripCtrlOut = mrcEthMeta(MRC_RDMA_WRITE_ONLY, true), .exp_metaToProcCtrlOut = mrcCtrlBthMeta(), .exp_routeData = ROUTE_WRITE, .exp_routeMeta = ROUTE_WRITE, .exp_regIbvCountRx = 17},
     };
 
 }

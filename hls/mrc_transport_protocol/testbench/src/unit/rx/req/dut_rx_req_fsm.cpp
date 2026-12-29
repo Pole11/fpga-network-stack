@@ -8,7 +8,7 @@
 #include "mrc_transport_protocol/rx/req/rx_req_fsm.hpp"
 
 // it receives:
-// 1. rx_ctrl_dispatch_2_rx_req_fsm            requestor-side control packets (ACK / NAK, SACK, NACK) from rx_ctrl_dispatch
+// 1. rx_req_dispatch_2_rx_req_fsm            requestor-side control packets (ACK / NAK, SACK, NACK) from rx_req_dispatch
 // 2. state_table_2_rx_req_fsm    requestor state of dest_qp: unack_psn, max_psn_sent, retries, error, valid
 // it outputs
 // 1. rx_req_fsm_2_state_table    the state read of dest_qp, then at most one write back
@@ -50,7 +50,7 @@ namespace
 
     struct ReqFsmTestBench
     {
-        hls::stream<mrcCtrlMeta<DATA_WIDTH> > rx_ctrl_dispatch_2_rx_req_fsm;
+        hls::stream<mrcCtrlMeta<DATA_WIDTH> > rx_req_dispatch_2_rx_req_fsm;
         hls::stream<reqStateRsp>              state_table_2_rx_req_fsm;
         hls::stream<reqStateReq>              rx_req_fsm_2_state_table;
         hls::stream<rxTimerUpdate>            rx_req_fsm_2_transport_timer;
@@ -62,7 +62,7 @@ namespace
 
         void tickOneCycle()
         {
-            rx_req_fsm<DATA_WIDTH, RX_REQ_FSM_INSTID>(rx_ctrl_dispatch_2_rx_req_fsm, state_table_2_rx_req_fsm, rx_req_fsm_2_state_table,
+            rx_req_fsm<DATA_WIDTH, RX_REQ_FSM_INSTID>(rx_req_dispatch_2_rx_req_fsm, state_table_2_rx_req_fsm, rx_req_fsm_2_state_table,
                                                       rx_req_fsm_2_transport_timer, rx_req_fsm_2_retransmitter_upd, rx_req_fsm_2_retransmitter_req, transport_timer_2_rx_req_fsm, tx_req_wqe_2_rx_req_fsm, rx_req_fsm_2_rx_req_out);
         }
     };
@@ -89,7 +89,7 @@ namespace
         else if (tc.wqe)
             tb.tx_req_wqe_2_rx_req_fsm.write(wqeErr(tc.qpn, tc.prot));
         else
-            tb.rx_ctrl_dispatch_2_rx_req_fsm.write(m);
+            tb.rx_req_dispatch_2_rx_req_fsm.write(m);
 
         // LOAD: the read of dest_qp, answered like the state table does
         tb.tickOneCycle();
@@ -186,7 +186,7 @@ namespace
         m.raw      = 0;
         mrcSet8 (m.raw, 2,  (ap_uint<8>) NACK_TRIMMED);
         mrcSet24(m.raw, 13, (ap_uint<24>) npsn);
-        tb.rx_ctrl_dispatch_2_rx_req_fsm.write(m);
+        tb.rx_req_dispatch_2_rx_req_fsm.write(m);
 
         tb.tickOneCycle();
         if (!tb.rx_req_fsm_2_state_table.empty()) tb.rx_req_fsm_2_state_table.read();

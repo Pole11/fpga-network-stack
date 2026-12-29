@@ -5,20 +5,16 @@ digraph rx {
   edge [fontname="DejaVu Sans", color="#78909c", arrowsize=0.7];
   subgraph cluster_rx_common {
     label=<<b><font point-size="20">RX common</font></b>>; labeljust=l; style="rounded,filled"; fillcolor="#e0f2f1"; color="#90a4ae"; margin=14;
-    "rx_parse_bth" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">rx_parse_bth</font></b><br/><font point-size="11" color="#424242">Parses the BTH, tells the routers<br/>if it is a control packet</font>>];
+    "rx_parse_bth" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">rx_parse_bth</font></b><br/><font point-size="11" color="#424242">Parses the BTH, tells the routers<br/>which path the packet takes</font>>];
     "rx_shift_bth" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">rx_shift_bth</font></b><br/><font point-size="11" color="#424242">rshiftWordByOffset<br/>Removes the BTH (12 B)</font>>];
-    "rx_route_data" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">rx_route_data</font></b><br/><font point-size="11" color="#424242">Packet words to the WRITE path<br/>or to the control path</font>>];
-    "rx_route_meta" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">rx_route_meta</font></b><br/><font point-size="11" color="#424242">IP/UDP meta to the WRITE path<br/>or to the control path</font>>];
-  }
-  subgraph cluster_rx_ctrl {
-    label=<<b><font point-size="20">RX control: every control packet</font></b>>; labeljust=l; style="rounded,filled"; fillcolor="#eceff1"; color="#90a4ae"; margin=14;
-    "rx_ctrl_parse" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">rx_ctrl_parse</font></b><br/><font point-size="11" color="#424242">Collects the control header,<br/>joins it with BTH and IP/UDP meta</font>>];
-    "rx_ctrl_dispatch" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">rx_ctrl_dispatch</font></b><br/><font point-size="11" color="#424242">ACK / SACK / NACK to rx_req_fsm,<br/>PROBE to rx_rsp_check</font>>];
+    "rx_route_data" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">rx_route_data</font></b><br/><font point-size="11" color="#424242">Packet words to the WRITE path,<br/>the PROBE path or the requestor</font>>];
+    "rx_route_meta" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">rx_route_meta</font></b><br/><font point-size="11" color="#424242">IP/UDP meta to the WRITE path,<br/>the PROBE path or the requestor</font>>];
   }
   subgraph cluster_rx_rsp {
     label=<<b><font point-size="20">RX responder: WRITEs and PROBEs received</font></b>>; labeljust=l; style="rounded,filled"; fillcolor="#e3f2fd"; color="#90a4ae"; margin=14;
     "rx_rsp_parse_meth" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">rx_rsp_parse_meth</font></b><br/><font point-size="11" color="#424242">Parses and removes<br/>the METH (and TSETH)</font>>];
     "rx_rsp_parse_reth" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">rx_rsp_parse_reth</font></b><br/><font point-size="11" color="#424242">Parses the RETH (+ ImmDt),<br/>checks R_Key and bounds</font>>];
+    "rx_rsp_parse_probe" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">rx_rsp_parse_probe</font></b><br/><font point-size="11" color="#424242">Parses the PROBE,<br/>joins it with QP and IP/UDP meta</font>>];
     "rx_rsp_check" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">rx_rsp_check</font></b><br/><font point-size="11" color="#424242">Checks PSN, window, lengths.<br/>Accept or drop, SACK / NACK,<br/>answers PROBEs</font>>];
     "rx_rsp_drop" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">rx_rsp_drop</font></b><br/><font point-size="11" color="#424242">Forwards or drops<br/>the payload words</font>>];
     "rx_rsp_length" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">rx_rsp_length</font></b><br/><font point-size="11" color="#424242">Joins UDP length, header<br/>and the check decision</font>>];
@@ -30,7 +26,9 @@ digraph rx {
     "rx_ack_merge" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">rx_ack_merge</font></b><br/><font point-size="11" color="#424242">stream_merger&lt;ackEvent&gt;<br/>Joins the two ACK sources</font>>];
   }
   subgraph cluster_rx_req {
-    label=<<b><font point-size="20">RX requestor: ACK / SACK / NACK received</font></b>>; labeljust=l; style="rounded,filled"; fillcolor="#e8f5e9"; color="#90a4ae"; margin=14;
+    label=<<b><font point-size="20">RX requestor: ACK / SACK / NACK / EP received</font></b>>; labeljust=l; style="rounded,filled"; fillcolor="#e8f5e9"; color="#90a4ae"; margin=14;
+    "rx_req_parse" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">rx_req_parse</font></b><br/><font point-size="11" color="#424242">Collects the control header,<br/>joins it with BTH and IP/UDP meta</font>>];
+    "rx_req_dispatch" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">rx_req_dispatch</font></b><br/><font point-size="11" color="#424242">ACK / SACK / NACK to rx_req_fsm,<br/>EP packets are only printed</font>>];
     "rx_req_fsm" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">rx_req_fsm</font></b><br/><font point-size="11" color="#424242">Requestor reliability:<br/>ACK, SACK, NACK, timeouts</font>>];
     "rx_req_out" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">rx_req_out</font></b><br/><font point-size="11" color="#424242">Completions<br/>for the host</font>>];
   }
@@ -54,17 +52,19 @@ digraph rx {
   "rx_shift_bth" -> "rx_route_data" [label=<<font point-size="10">rx_shift_bth_2_rx_route_data</font><br/><font point-size="10" color="#b71c1c">net_axis&lt;WIDTH&gt;</font>>, penwidth=2.4, color="#37474f"];
   "rx_parse_bth" -> "rx_rsp_check" [label=<<font point-size="10">rx_parse_bth_2_rx_rsp_check</font><br/><font point-size="10" color="#b71c1c">ibhMeta</font>>, penwidth=1.0];
   "rx_parse_bth" -> "rx_rsp_parse_meth" [label=<<font point-size="10">rx_parse_bth_2_rx_rsp_parse_meth</font><br/><font point-size="10" color="#b71c1c">mrcEthMeta</font>>, penwidth=1.0];
-  "rx_parse_bth" -> "rx_ctrl_parse" [label=<<font point-size="10">rx_parse_bth_2_rx_ctrl_parse</font><br/><font point-size="10" color="#b71c1c">mrcCtrlBthMeta</font>>, penwidth=1.0];
-  "rx_parse_bth" -> "rx_route_data" [label=<<font point-size="10">rx_parse_bth_2_rx_route_data</font><br/><font point-size="10" color="#b71c1c">bool</font>>, penwidth=1.0];
-  "rx_parse_bth" -> "rx_route_meta" [label=<<font point-size="10">rx_parse_bth_2_rx_route_meta</font><br/><font point-size="10" color="#b71c1c">bool</font>>, penwidth=1.0];
+  "rx_parse_bth" -> "rx_rsp_parse_probe" [label=<<font point-size="10">rx_parse_bth_2_rx_rsp_parse_probe</font><br/><font point-size="10" color="#b71c1c">ap_uint&lt;24&gt;</font>>, penwidth=1.0];
+  "rx_parse_bth" -> "rx_req_parse" [label=<<font point-size="10">rx_parse_bth_2_rx_req_parse</font><br/><font point-size="10" color="#b71c1c">mrcCtrlBthMeta</font>>, penwidth=1.0];
+  "rx_parse_bth" -> "rx_route_data" [label=<<font point-size="10">rx_parse_bth_2_rx_route_data</font><br/><font point-size="10" color="#b71c1c">rxRoute</font>>, penwidth=1.0];
+  "rx_parse_bth" -> "rx_route_meta" [label=<<font point-size="10">rx_parse_bth_2_rx_route_meta</font><br/><font point-size="10" color="#b71c1c">rxRoute</font>>, penwidth=1.0];
   "rx_route_data" -> "rx_rsp_parse_meth" [label=<<font point-size="10">rx_route_data_2_rx_rsp_parse_meth</font><br/><font point-size="10" color="#b71c1c">net_axis&lt;WIDTH&gt;</font>>, penwidth=2.4, color="#37474f"];
-  "rx_route_data" -> "rx_ctrl_parse" [label=<<font point-size="10">rx_route_data_2_rx_ctrl_parse</font><br/><font point-size="10" color="#b71c1c">net_axis&lt;WIDTH&gt;</font>>, penwidth=2.4, color="#37474f"];
+  "rx_route_data" -> "rx_rsp_parse_probe" [label=<<font point-size="10">rx_route_data_2_rx_rsp_parse_probe</font><br/><font point-size="10" color="#b71c1c">net_axis&lt;WIDTH&gt;</font>>, penwidth=2.4, color="#37474f"];
+  "rx_route_data" -> "rx_req_parse" [label=<<font point-size="10">rx_route_data_2_rx_req_parse</font><br/><font point-size="10" color="#b71c1c">net_axis&lt;WIDTH&gt;</font>>, penwidth=2.4, color="#37474f"];
   "rx_route_meta" -> "rx_rsp_length" [label=<<font point-size="10">rx_route_meta_2_rx_rsp_length</font><br/><font point-size="10" color="#b71c1c">ipUdpMeta</font>>, penwidth=1.0];
   "rx_route_meta" -> "rx_rsp_check" [label=<<font point-size="10">rx_route_meta_2_rx_rsp_check</font><br/><font point-size="10" color="#b71c1c">rxUdpInfo</font>>, penwidth=1.0];
-  "rx_route_meta" -> "rx_ctrl_parse" [label=<<font point-size="10">rx_route_meta_2_rx_ctrl_parse</font><br/><font point-size="10" color="#b71c1c">ipUdpMeta</font>>, penwidth=1.0];
-  "rx_ctrl_parse" -> "rx_ctrl_dispatch" [label=<<font point-size="10">rx_ctrl_parse_2_rx_ctrl_dispatch</font><br/><font point-size="10" color="#b71c1c">mrcCtrlMeta&lt;WIDTH&gt;</font>>, penwidth=1.0];
-  "rx_ctrl_dispatch" -> "rx_req_fsm" [label=<<font point-size="10">rx_ctrl_dispatch_2_rx_req_fsm</font><br/><font point-size="10" color="#b71c1c">mrcCtrlMeta&lt;WIDTH&gt;</font>>, penwidth=1.0];
-  "rx_ctrl_dispatch" -> "rx_rsp_check" [label=<<font point-size="10">rx_ctrl_dispatch_2_rx_rsp_check</font><br/><font point-size="10" color="#b71c1c">probeEvent</font>>, penwidth=1.0];
+  "rx_route_meta" -> "rx_rsp_parse_probe" [label=<<font point-size="10">rx_route_meta_2_rx_rsp_parse_probe</font><br/><font point-size="10" color="#b71c1c">ipUdpMeta</font>>, penwidth=1.0];
+  "rx_route_meta" -> "rx_req_parse" [label=<<font point-size="10">rx_route_meta_2_rx_req_parse</font><br/><font point-size="10" color="#b71c1c">ipUdpMeta</font>>, penwidth=1.0];
+  "rx_req_parse" -> "rx_req_dispatch" [label=<<font point-size="10">rx_req_parse_2_rx_req_dispatch</font><br/><font point-size="10" color="#b71c1c">mrcCtrlMeta&lt;WIDTH&gt;</font>>, penwidth=1.0];
+  "rx_req_dispatch" -> "rx_req_fsm" [label=<<font point-size="10">rx_req_dispatch_2_rx_req_fsm</font><br/><font point-size="10" color="#b71c1c">mrcCtrlMeta&lt;WIDTH&gt;</font>>, penwidth=1.0];
   "rx_req_fsm" -> "ext_state_table__rx_req" [label=<<font point-size="10">rx_req_fsm_2_state_table</font><br/><font point-size="10" color="#b71c1c">reqStateReq</font>>, penwidth=1.0];
   "ext_state_table__rx_req" -> "rx_req_fsm" [label=<<font point-size="10">state_table_2_rx_req_fsm</font><br/><font point-size="10" color="#b71c1c">reqStateRsp</font>>, penwidth=1.0];
   "rx_req_fsm" -> "rx_req_out" [label=<<font point-size="10">rx_req_fsm_2_rx_req_out</font><br/><font point-size="10" color="#b71c1c">reqErrEvent</font>>, penwidth=1.0];
@@ -78,6 +78,7 @@ digraph rx {
   "rx_rsp_parse_meth" -> "rx_rsp_parse_reth" [label=<<font point-size="10">rx_rsp_parse_meth_2_rx_rsp_parse_reth_meta</font><br/><font point-size="10" color="#b71c1c">exhOpMeta</font>>, penwidth=1.0];
   "rx_rsp_parse_meth" -> "rx_rsp_parse_reth" [label=<<font point-size="10">rx_rsp_parse_meth_2_rx_rsp_parse_reth_data</font><br/><font point-size="10" color="#b71c1c">net_axis&lt;WIDTH&gt;</font>>, penwidth=2.4, color="#37474f"];
   "rx_rsp_parse_reth" -> "rx_rsp_check" [label=<<font point-size="10">rx_rsp_parse_reth_2_rx_rsp_check</font><br/><font point-size="10" color="#b71c1c">exhMeta</font>>, penwidth=1.0];
+  "rx_rsp_parse_probe" -> "rx_rsp_check" [label=<<font point-size="10">rx_rsp_parse_probe_2_rx_rsp_check</font><br/><font point-size="10" color="#b71c1c">probeEvent</font>>, penwidth=1.0];
   "rx_rsp_parse_reth" -> "rx_rsp_length" [label=<<font point-size="10">rx_rsp_parse_reth_2_rx_rsp_length</font><br/><font point-size="10" color="#b71c1c">ExHeader&lt;WIDTH&gt;</font>>, penwidth=1.0];
   "rx_rsp_parse_reth" -> "rx_rsp_drop" [label=<<font point-size="10">rx_rsp_parse_reth_2_rx_rsp_drop</font><br/><font point-size="10" color="#b71c1c">net_axis&lt;WIDTH&gt;</font>>, penwidth=2.4, color="#37474f"];
   "rx_rsp_check" -> "ext_state_table__rx_rsp" [label=<<font point-size="10">rx_rsp_check_2_state_table</font><br/><font point-size="10" color="#b71c1c">rxStateReq</font>>, penwidth=1.0];

@@ -100,7 +100,9 @@ void tx_req_wqe(
 	else if (!state_table_2_tx_req_wqe.empty())
 	{
 		state_table_2_tx_req_wqe.read(sev);
-		errWr = true; errQpn = sev.qpn % MAX_QPS; errVal = sev.error;
+		errWr = true; 
+		errQpn = sev.qpn % MAX_QPS; 
+		errVal = sev.error;
 #ifdef RETRANS_EN
 		tx_req_wqe_2_retransmitter.write(sev); // after this point no new work request of a QP in ERROR reaches the retransmitter
 #endif

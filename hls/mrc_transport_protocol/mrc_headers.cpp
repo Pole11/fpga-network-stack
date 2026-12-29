@@ -56,7 +56,7 @@ bool checkIfRethHeader(mrcOpCode code)
 			code == MRC_RDMA_WRITE_LAST_IMM || code == MRC_RDMA_WRITE_ONLY_IMM);
 }
 
-// Control packets have no payload. rx_parse_bth sends them to the control path (rx/ctrl)
+// Control packets have no payload. rx_parse_bth sends PROBEs to the responder (rx/rsp) and the others to the requestor (rx/req)
 bool checkIfMrcCtrl(mrcOpCode code)
 {
 	return (code == MRC_ACK  ||

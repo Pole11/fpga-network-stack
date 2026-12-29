@@ -20,10 +20,8 @@ mrc_types.hpp                types of the internal streams
 ctrl/                        qp_ctrl: QP commands of the host
 state/                       per QP tables: state, conn, msn, mr, imm
 rx/                          rx_parse_bth, rx_route_data, rx_route_meta: common RX entry
-rx/ctrl/                     control: parses every control packet (ACK, SACK, NACK, PROBE, EP) and sends it
-                             to the requestor (ACK, SACK, NACK) or to the responder (PROBE)
 rx/rsp/                      responder: WRITEs and PROBEs received from the peer
-rx/req/                      requestor: ACK, SACK, NACK received for the WRITEs this node sent
+rx/req/                      requestor: ACK, SACK, NACK received for the WRITEs this node sent, and EP packets
 tx/                          everything that builds and sends packets
 reliability/                 Local ACK timer and retransmitter
 testbench/                   C simulation tests
@@ -52,7 +50,9 @@ Instances that have no process name of their own:
 | Which WRITEs are accepted, PSN window, when an ACK, SACK or NACK is sent | `rx/rsp/rx_rsp_check.hpp` |
 | Memory write commands, MSN, WriteIMM completions | `rx/rsp/rx_rsp_fsm.hpp` |
 | METH, TSETH, RETH and ImmDt parsing, memory region check | `rx/rsp/rx_rsp_parse_meth.hpp`, `rx/rsp/rx_rsp_parse_reth.hpp` |
-| Control packet parsing, where each control packet goes | `rx/ctrl/rx_ctrl_parse.hpp`, `rx/ctrl/rx_ctrl_dispatch.hpp` |
+| Which path a received packet takes | `rx/rx_parse_bth.hpp` |
+| PROBE parsing | `rx/rsp/rx_rsp_parse_probe.hpp` |
+| ACK, SACK, NACK and EP parsing | `rx/req/rx_req_parse.hpp`, `rx/req/rx_req_dispatch.hpp` |
 | ACK, SACK, NACK handling at the sender, retries, QP to ERROR | `rx/req/rx_req_fsm.hpp` |
 | Completions to the host | `rx/req/rx_req_out.hpp` |
 | Which packet is sent next (priority) | `tx/tx_sched.hpp` |
@@ -64,17 +64,17 @@ Instances that have no process name of their own:
 
 ## Data flow
 
-RX: every packet goes through `rx_parse_bth`, then WRITEs go to the responder and control packets to RX control.
-RX control sends ACK, SACK and NACK to the requestor and PROBE to the responder.
+RX: every packet goes through `rx_parse_bth`, which picks its path from the opcode: WRITEs and PROBEs go to
+the responder, ACK, SACK, NACK and EP packets to the requestor. `rx_route_data` and `rx_route_meta` follow that choice.
 
 ```
 s_axis_rx_data -> rx_parse_bth -> remove BTH -> rx_route_data
   WRITE:   rx_rsp_parse_meth -> rx_rsp_parse_reth -> rx_rsp_drop -> rx_rsp_payload_split
            -> remove RETH -> rx_rsp_payload_merge -> m_axis_mem_write_data
            rx_rsp_check decides (accept, drop, ACK, SACK, NACK), rx_rsp_fsm issues m_axis_mem_write_cmd
-  control: rx_ctrl_parse -> rx_ctrl_dispatch
-           ACK, SACK, NACK: -> rx_req_fsm -> rx_req_out -> m_axis_rx_ack_meta     (requestor)
-           PROBE:           -> rx_rsp_check, which answers with a SACK            (responder)
+  PROBE:   rx_rsp_parse_probe -> rx_rsp_check, which answers with a SACK
+  ACK, SACK, NACK, EP: rx_req_parse -> rx_req_dispatch -> rx_req_fsm -> rx_req_out -> m_axis_rx_ack_meta
+           (EP packets stop at rx_req_dispatch)
 ```
 
 TX: one packet per cycle is picked by `tx_sched`, its headers are built and joined with the payload.
@@ -112,8 +112,8 @@ when it is a lookup (request and response).
 
 ![Overview](imgs/overview.png)
 
-RX: common entry, control (every control packet), responder (WRITEs and PROBEs received) and
-requestor (ACK, SACK, NACK for the WRITEs this node sent).
+RX: common entry, responder (WRITEs and PROBEs received) and requestor (ACK, SACK, NACK for the WRITEs this node sent,
+and EP packets).
 
 ![RX](imgs/rx.png)
 
@@ -189,8 +189,9 @@ with `QP_CMD_LMR_SET_REGION` is not sent: the QP goes to ERROR and the request i
 Work requests of a QP in ERROR are completed with `err = 1` without being sent.
 
 **`m_axis_rx_ack_meta`** (output, `ackMeta`)
-One completion per packet posted on `s_axis_sq_meta`, in posted order, once it is acknowledged by the peer
-(ACK or SACK) or completed in error.
+One completion per packet posted on `s_axis_sq_meta`, in posted order, once a transport ACK covers it or it is
+completed in error. A SACK advances the oldest unacknowledged PSN but does not complete work requests.
+Exception: a WRITE with immediate is dropped without a completion (see [Not implemented yet](#not-implemented-yet)).
 
 | Field | Meaning |
 |---|---|

@@ -2,8 +2,10 @@
 
 #include "../mrc_transport_protocol.hpp"
 
-// Parses the BTH of every received packet and tells the two routers if it is a control packet.
-// WRITEs: BTH meta to rx_rsp_check and rx_rsp_parse_meth. Control packets: BTH meta to rx_ctrl_parse
+// Parses the BTH of every received packet and tells the two routers where the packet goes:
+// WRITEs and PROBEs to the responder, every other control packet to the requestor.
+// WRITEs: BTH meta to rx_rsp_check and rx_rsp_parse_meth. PROBEs: QP to rx_rsp_parse_probe.
+// Other control packets: BTH meta to rx_req_parse
 template <int WIDTH, int INSTID = 0>
 void rx_parse_bth(
 #ifdef DBG_IBV
@@ -12,9 +14,10 @@ void rx_parse_bth(
 	stream<net_axis<WIDTH> >& s_axis_rx_data,
 	stream<ibhMeta>& rx_parse_bth_2_rx_rsp_check,           // WRITEs only
 	stream<mrcEthMeta>& rx_parse_bth_2_rx_rsp_parse_meth,         // WRITEs only: does it carry a TSETH
-	stream<mrcCtrlBthMeta>& rx_parse_bth_2_rx_ctrl_parse,         // control packets only
-	stream<bool>& rx_parse_bth_2_rx_route_data,                // every packet, true = control
-	stream<bool>& rx_parse_bth_2_rx_route_meta,                 // every packet, true = control
+	stream<ap_uint<24> >& rx_parse_bth_2_rx_rsp_parse_probe,      // PROBEs only: BTH.dqp
+	stream<mrcCtrlBthMeta>& rx_parse_bth_2_rx_req_parse,         // control packets except PROBEs
+	stream<rxRoute>& rx_parse_bth_2_rx_route_data,             // every packet
+	stream<rxRoute>& rx_parse_bth_2_rx_route_meta,              // every packet
 	stream<net_axis<WIDTH> >& rx_parse_bth_2_rx_shift_bth,
 	ap_uint<32>& regIbvCountRx
 ) {
@@ -36,16 +39,24 @@ void rx_parse_bth(
 
 			if (!metaWritten) {
 				mrcOpCode opCode = bth.getOpCode();
-				bool isCtrl = checkIfMrcCtrl(opCode);
+				rxRoute route = ROUTE_WRITE; // unknown opcodes too, rx_rsp_check drops them
+				if (opCode == MRC_PROBE_REQ)
+					route = ROUTE_PROBE;
+				else if (checkIfMrcCtrl(opCode))
+					route = ROUTE_REQ;
 				std::cout << "[rx_parse_bth " << INSTID << "]: s_axis_rx_data psn " << std::hex << bth.getPsn() << std::endl;
 
-				rx_parse_bth_2_rx_route_data.write(isCtrl);
-				rx_parse_bth_2_rx_route_meta.write(isCtrl);
-				if (isCtrl)
+				rx_parse_bth_2_rx_route_data.write(route);
+				rx_parse_bth_2_rx_route_meta.write(route);
+				if (route == ROUTE_PROBE)
 				{
-					// SACK/NACK/PROBE/EP: dqp and psn have an opcode-dependent meaning (Table 7-6),
+					rx_parse_bth_2_rx_rsp_parse_probe.write(bth.getDstQP());
+				}
+				else if (route == ROUTE_REQ)
+				{
+					// ACK/SACK/NACK/EP: dqp and psn have an opcode-dependent meaning (Table 7-6),
 					// these packets never go through the RC PSN checks of rx_rsp_check
-					rx_parse_bth_2_rx_ctrl_parse.write(mrcCtrlBthMeta(opCode, bth.getPartitionKey(), bth.getDstQP(), bth.getPsn(),
+					rx_parse_bth_2_rx_req_parse.write(mrcCtrlBthMeta(opCode, bth.getPartitionKey(), bth.getDstQP(), bth.getPsn(),
 					                                 bth.getAckReq(), bth.getRtx()));
 				}
 				else
@@ -60,7 +71,7 @@ void rx_parse_bth(
 				validRx++;
 				regIbvCountRx = validRx;
 
-				std::cout << "[rx_parse_bth " << INSTID << "]: process IBH opcode: " << opCode << (isCtrl ? " (ctrl)" : "") << std::endl;
+				std::cout << "[rx_parse_bth " << INSTID << "]: process IBH opcode: " << opCode << (route != ROUTE_WRITE ? " (ctrl)" : "") << std::endl;
 			}
 		}
 

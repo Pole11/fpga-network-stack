@@ -13,8 +13,9 @@
 #include "mrc_transport_protocol/rx/rx_route_data.hpp"
 
 // this module must output every word of the input packet (the bytes after the BTH), unchanged
-// 1. to rx_route_data_2_rx_rsp_parse_meth if rx_parse_bth_2_rx_route_data = False
-// 2. to rx_route_data_2_rx_ctrl_parse if rx_parse_bth_2_rx_route_data = True
+// 1. to rx_route_data_2_rx_rsp_parse_meth for ROUTE_WRITE
+// 2. to rx_route_data_2_rx_rsp_parse_probe for ROUTE_PROBE
+// 3. to rx_route_data_2_rx_req_parse for ROUTE_REQ
 // one rx_parse_bth_2_rx_route_data per packet, read before its first word
 
 namespace 
@@ -29,22 +30,25 @@ namespace
         // packet after the BTH, simply data!
         uint16_t length;    // bytes
         uint8_t seed;       // byte i = seed + i
-        bool splitIn;
+        rxRoute route;
 
         // expected
         uint16_t exp_data_length;
         uint8_t exp_data_seed;
         uint16_t exp_ctrl_length;
         uint8_t exp_ctrl_seed;
+        uint16_t exp_probe_length = 0;
+        uint8_t exp_probe_seed = 0;
     };
 
     struct RxSplitCtrlTestBench
     {
         hls::stream<net_axis<DATA_WIDTH> > rx_shift_bth_2_rx_route_data;
-        hls::stream<bool>                  rx_parse_bth_2_rx_route_data;
+        hls::stream<rxRoute>               rx_parse_bth_2_rx_route_data;
 
         hls::stream<net_axis<DATA_WIDTH> > rx_route_data_2_rx_rsp_parse_meth;
-        hls::stream<net_axis<DATA_WIDTH> > rx_route_data_2_rx_ctrl_parse;
+        hls::stream<net_axis<DATA_WIDTH> > rx_route_data_2_rx_rsp_parse_probe;
+        hls::stream<net_axis<DATA_WIDTH> > rx_route_data_2_rx_req_parse;
 
         void tickOneCycle() 
         {
@@ -52,7 +56,8 @@ namespace
                 rx_shift_bth_2_rx_route_data,
                 rx_parse_bth_2_rx_route_data,
                 rx_route_data_2_rx_rsp_parse_meth,
-                rx_route_data_2_rx_ctrl_parse
+                rx_route_data_2_rx_rsp_parse_probe,
+                rx_route_data_2_rx_req_parse
             );
         }
     };
@@ -101,11 +106,12 @@ namespace
                 }
         };
         checkOutput(tb.rx_route_data_2_rx_rsp_parse_meth, "rx_route_data_2_rx_rsp_parse_meth", tc.exp_data_length, tc.exp_data_seed);
-        checkOutput(tb.rx_route_data_2_rx_ctrl_parse, "rx_route_data_2_rx_ctrl_parse", tc.exp_ctrl_length, tc.exp_ctrl_seed);
+        checkOutput(tb.rx_route_data_2_rx_rsp_parse_probe, "rx_route_data_2_rx_rsp_parse_probe", tc.exp_probe_length, tc.exp_probe_seed);
+        checkOutput(tb.rx_route_data_2_rx_req_parse, "rx_route_data_2_rx_req_parse", tc.exp_ctrl_length, tc.exp_ctrl_seed);
 
         // both inputs consumed
         if (!tb.rx_shift_bth_2_rx_route_data.empty())   fail("input words not consumed");
-        if (!tb.rx_parse_bth_2_rx_route_data.empty()) fail("rx_parse_bth_2_rx_route_data flag not consumed");
+        if (!tb.rx_parse_bth_2_rx_route_data.empty()) fail("rx_parse_bth_2_rx_route_data not consumed");
 
         // whatever is left must not leak into the next test case
         while (!tb.rx_shift_bth_2_rx_route_data.empty())   tb.rx_shift_bth_2_rx_route_data.read();
@@ -120,58 +126,72 @@ namespace
     // control = NETH 20, SETH + CC_STATE 36, PETH 16, ERTH 16, EETH 36 (with DATA_WIDTH 512, 64 bytes per word)
     const SplitCtrlTestCase splitCtrlTestCases[] = {
         // typical packets
-        {.name = "ROUTE DATA 01 data 276 bytes (WRITE ONLY 256)", .length = 276, .seed = 0x10, .splitIn = false,
+        {.name = "ROUTE DATA 01 data 276 bytes (WRITE ONLY 256)", .length = 276, .seed = 0x10, .route = ROUTE_WRITE,
          .exp_data_length = 276, .exp_data_seed = 0x10, .exp_ctrl_length = 0, .exp_ctrl_seed = 0x00},
-        {.name = "ROUTE DATA 02 ctrl 20 bytes (NACK size)", .length = 20, .seed = 0x20, .splitIn = true,
+        {.name = "ROUTE DATA 02 ctrl 20 bytes (NACK size)", .length = 20, .seed = 0x20, .route = ROUTE_REQ,
          .exp_data_length = 0, .exp_data_seed = 0x00, .exp_ctrl_length = 20, .exp_ctrl_seed = 0x20},
-        {.name = "ROUTE DATA 03 ctrl 36 bytes (SACK size)", .length = 36, .seed = 0x30, .splitIn = true,
+        {.name = "ROUTE DATA 03 ctrl 36 bytes (SACK size)", .length = 36, .seed = 0x30, .route = ROUTE_REQ,
          .exp_data_length = 0, .exp_data_seed = 0x00, .exp_ctrl_length = 36, .exp_ctrl_seed = 0x30},
-        {.name = "ROUTE DATA 04 ctrl 16 bytes (PROBE size)", .length = 16, .seed = 0x40, .splitIn = true,
-         .exp_data_length = 0, .exp_data_seed = 0x00, .exp_ctrl_length = 16, .exp_ctrl_seed = 0x40},
-        {.name = "ROUTE DATA 05 ctrl 16 bytes (EP REQ size)", .length = 16, .seed = 0x50, .splitIn = true,
+        {.name = "ROUTE DATA 04 probe 16 bytes (PROBE size)", .length = 16, .seed = 0x40, .route = ROUTE_PROBE,
+         .exp_data_length = 0, .exp_data_seed = 0x00, .exp_ctrl_length = 0, .exp_ctrl_seed = 0x00, .exp_probe_length = 16, .exp_probe_seed = 0x40},
+        {.name = "ROUTE DATA 05 ctrl 16 bytes (EP REQ size)", .length = 16, .seed = 0x50, .route = ROUTE_REQ,
          .exp_data_length = 0, .exp_data_seed = 0x00, .exp_ctrl_length = 16, .exp_ctrl_seed = 0x50},
-        {.name = "ROUTE DATA 06 ctrl 36 bytes (EP RES size)", .length = 36, .seed = 0x60, .splitIn = true,
+        {.name = "ROUTE DATA 06 ctrl 36 bytes (EP RES size)", .length = 36, .seed = 0x60, .route = ROUTE_REQ,
          .exp_data_length = 0, .exp_data_seed = 0x00, .exp_ctrl_length = 36, .exp_ctrl_seed = 0x60},
         
         // sizes around the word boundary: 1 byte, exactly one word, one byte into the second word, exactly two words
-        {.name = "ROUTE DATA 07 data 1 byte", .length = 1, .seed = 0x70, .splitIn = false,
+        {.name = "ROUTE DATA 07 data 1 byte", .length = 1, .seed = 0x70, .route = ROUTE_WRITE,
          .exp_data_length = 1, .exp_data_seed = 0x70, .exp_ctrl_length = 0, .exp_ctrl_seed = 0x00},
-        {.name = "ROUTE DATA 08 ctrl 1 byte", .length = 1, .seed = 0x71, .splitIn = true,
+        {.name = "ROUTE DATA 08 ctrl 1 byte", .length = 1, .seed = 0x71, .route = ROUTE_REQ,
          .exp_data_length = 0, .exp_data_seed = 0x00, .exp_ctrl_length = 1, .exp_ctrl_seed = 0x71},
-        {.name = "ROUTE DATA 09 data 64 bytes", .length = 64, .seed = 0x72, .splitIn = false,
+        {.name = "ROUTE DATA 09 data 64 bytes", .length = 64, .seed = 0x72, .route = ROUTE_WRITE,
          .exp_data_length = 64, .exp_data_seed = 0x72, .exp_ctrl_length = 0, .exp_ctrl_seed = 0x00},
-        {.name = "ROUTE DATA 10 ctrl 64 bytes", .length = 64, .seed = 0x73, .splitIn = true,
+        {.name = "ROUTE DATA 10 ctrl 64 bytes", .length = 64, .seed = 0x73, .route = ROUTE_REQ,
          .exp_data_length = 0, .exp_data_seed = 0x00, .exp_ctrl_length = 64, .exp_ctrl_seed = 0x73},
-        {.name = "ROUTE DATA 11 data 65 bytes", .length = 65, .seed = 0x74, .splitIn = false,
+        {.name = "ROUTE DATA 11 data 65 bytes", .length = 65, .seed = 0x74, .route = ROUTE_WRITE,
          .exp_data_length = 65, .exp_data_seed = 0x74, .exp_ctrl_length = 0, .exp_ctrl_seed = 0x00},
-        {.name = "ROUTE DATA 12 ctrl 65 bytes", .length = 65, .seed = 0x75, .splitIn = true,
+        {.name = "ROUTE DATA 12 ctrl 65 bytes", .length = 65, .seed = 0x75, .route = ROUTE_REQ,
          .exp_data_length = 0, .exp_data_seed = 0x00, .exp_ctrl_length = 65, .exp_ctrl_seed = 0x75},
-        {.name = "ROUTE DATA 13 data 128 bytes", .length = 128, .seed = 0x76, .splitIn = false,
+        {.name = "ROUTE DATA 13 data 128 bytes", .length = 128, .seed = 0x76, .route = ROUTE_WRITE,
          .exp_data_length = 128, .exp_data_seed = 0x76, .exp_ctrl_length = 0, .exp_ctrl_seed = 0x00},
 
-        // long packets: the flag holds for every word until last
-        {.name = "ROUTE DATA 14 data FIRST TSETH", .length = 1048, .seed = 0x80, .splitIn = false,
+        // long packets: the route holds for every word until last
+        {.name = "ROUTE DATA 14 data FIRST TSETH", .length = 1048, .seed = 0x80, .route = ROUTE_WRITE,
          .exp_data_length = 1048, .exp_data_seed = 0x80, .exp_ctrl_length = 0, .exp_ctrl_seed = 0x00},
-        {.name = "ROUTE DATA 15 ctrl 200 bytes", .length = 200, .seed = 0x90, .splitIn = true,
+        {.name = "ROUTE DATA 15 ctrl 200 bytes", .length = 200, .seed = 0x90, .route = ROUTE_REQ,
          .exp_data_length = 0, .exp_data_seed = 0x00, .exp_ctrl_length = 200, .exp_ctrl_seed = 0x90},
-        {.name = "ROUTE DATA 16 data after ctrl", .length = 300, .seed = 0xA0, .splitIn = false,
+        {.name = "ROUTE DATA 16 data after ctrl", .length = 300, .seed = 0xA0, .route = ROUTE_WRITE,
          .exp_data_length = 300, .exp_data_seed = 0xA0, .exp_ctrl_length = 0, .exp_ctrl_seed = 0x00},
 
-        // the routing only depends on the current packet's flag: two in a row on each side, then alternating
-        {.name = "ROUTE DATA 17 ctrl twice (1)", .length = 20, .seed = 0xB0, .splitIn = true,
+        // the routing only depends on the current packet's route: two in a row on each side, then alternating
+        {.name = "ROUTE DATA 17 ctrl twice (1)", .length = 20, .seed = 0xB0, .route = ROUTE_REQ,
          .exp_data_length = 0, .exp_data_seed = 0x00, .exp_ctrl_length = 20, .exp_ctrl_seed = 0xB0},
-        {.name = "ROUTE DATA 18 ctrl twice (2)", .length = 36, .seed = 0xB1, .splitIn = true,
+        {.name = "ROUTE DATA 18 ctrl twice (2)", .length = 36, .seed = 0xB1, .route = ROUTE_REQ,
          .exp_data_length = 0, .exp_data_seed = 0x00, .exp_ctrl_length = 36, .exp_ctrl_seed = 0xB1},
-        {.name = "ROUTE DATA 19 data twice (1)", .length = 1044, .seed = 0xC0, .splitIn = false,
+        {.name = "ROUTE DATA 19 data twice (1)", .length = 1044, .seed = 0xC0, .route = ROUTE_WRITE,
          .exp_data_length = 1044, .exp_data_seed = 0xC0, .exp_ctrl_length = 0, .exp_ctrl_seed = 0x00},
-        {.name = "ROUTE DATA 20 data twice (2)", .length = 24, .seed = 0xC1, .splitIn = false,
+        {.name = "ROUTE DATA 20 data twice (2)", .length = 24, .seed = 0xC1, .route = ROUTE_WRITE,
          .exp_data_length = 24, .exp_data_seed = 0xC1, .exp_ctrl_length = 0, .exp_ctrl_seed = 0x00},
-        {.name = "ROUTE DATA 21 ctrl alternate", .length = 16, .seed = 0xD0, .splitIn = true,
+        {.name = "ROUTE DATA 21 ctrl alternate", .length = 16, .seed = 0xD0, .route = ROUTE_REQ,
          .exp_data_length = 0, .exp_data_seed = 0x00, .exp_ctrl_length = 16, .exp_ctrl_seed = 0xD0},
-        {.name = "ROUTE DATA 22 data alternate", .length = 120, .seed = 0xD1, .splitIn = false,
+        {.name = "ROUTE DATA 22 data alternate", .length = 120, .seed = 0xD1, .route = ROUTE_WRITE,
          .exp_data_length = 120, .exp_data_seed = 0xD1, .exp_ctrl_length = 0, .exp_ctrl_seed = 0x00},
-        {.name = "ROUTE DATA 23 ctrl alternate", .length = 36, .seed = 0xD2, .splitIn = true,
+        {.name = "ROUTE DATA 23 ctrl alternate", .length = 36, .seed = 0xD2, .route = ROUTE_REQ,
          .exp_data_length = 0, .exp_data_seed = 0x00, .exp_ctrl_length = 36, .exp_ctrl_seed = 0xD2},
+
+        // probes: twice in a row, more than one word, then between data and control
+        {.name = "ROUTE DATA 24 probe twice (1)", .length = 16, .seed = 0xE0, .route = ROUTE_PROBE,
+         .exp_data_length = 0, .exp_data_seed = 0x00, .exp_ctrl_length = 0, .exp_ctrl_seed = 0x00, .exp_probe_length = 16, .exp_probe_seed = 0xE0},
+        {.name = "ROUTE DATA 25 probe twice (2)", .length = 16, .seed = 0xE1, .route = ROUTE_PROBE,
+         .exp_data_length = 0, .exp_data_seed = 0x00, .exp_ctrl_length = 0, .exp_ctrl_seed = 0x00, .exp_probe_length = 16, .exp_probe_seed = 0xE1},
+        {.name = "ROUTE DATA 26 probe 65 bytes", .length = 65, .seed = 0xE2, .route = ROUTE_PROBE,
+         .exp_data_length = 0, .exp_data_seed = 0x00, .exp_ctrl_length = 0, .exp_ctrl_seed = 0x00, .exp_probe_length = 65, .exp_probe_seed = 0xE2},
+        {.name = "ROUTE DATA 27 data after probe", .length = 100, .seed = 0xE3, .route = ROUTE_WRITE,
+         .exp_data_length = 100, .exp_data_seed = 0xE3, .exp_ctrl_length = 0, .exp_ctrl_seed = 0x00},
+        {.name = "ROUTE DATA 28 probe after data", .length = 16, .seed = 0xE4, .route = ROUTE_PROBE,
+         .exp_data_length = 0, .exp_data_seed = 0x00, .exp_ctrl_length = 0, .exp_ctrl_seed = 0x00, .exp_probe_length = 16, .exp_probe_seed = 0xE4},
+        {.name = "ROUTE DATA 29 ctrl after probe", .length = 36, .seed = 0xE5, .route = ROUTE_REQ,
+         .exp_data_length = 0, .exp_data_seed = 0x00, .exp_ctrl_length = 36, .exp_ctrl_seed = 0xE5},
     };
 } // namespace
 
@@ -186,7 +206,7 @@ int runRxRouteDataTest()
         std::cout << "\n" << tc.name << "\n" << std::endl;
 
         const std::vector<uint8_t> packet = buildSplitCtrlPacket(tc);
-        tb.rx_parse_bth_2_rx_route_data.write(tc.splitIn);
+        tb.rx_parse_bth_2_rx_route_data.write(tc.route);
 
         size_t wordCount = 0;
         const size_t bytesPerWord = DATA_WIDTH / 8;

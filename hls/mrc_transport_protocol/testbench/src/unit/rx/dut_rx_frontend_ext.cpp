@@ -16,8 +16,9 @@
 #include "mrc_transport_protocol/rx/rx_parse_bth.hpp"
 #include "mrc_transport_protocol/rx/rx_route_data.hpp"
 #include "mrc_transport_protocol/rx/rx_route_meta.hpp"
-#include "mrc_transport_protocol/rx/ctrl/rx_ctrl_parse.hpp"
+#include "mrc_transport_protocol/rx/req/rx_req_parse.hpp"
 #include "mrc_transport_protocol/rx/rsp/rx_rsp_parse_meth.hpp"
+#include "mrc_transport_protocol/rx/rsp/rx_rsp_parse_probe.hpp"
 #include "mrc_transport_protocol/rx/rsp/rx_rsp_parse_reth.hpp"
 #include "mrc_transport_protocol/rx/rsp/rx_rsp_drop.hpp"
 #include "mrc_transport_protocol/rx/rsp/rx_rsp_length.hpp"
@@ -215,6 +216,7 @@ namespace
         RxPkt() : op(MRC_RDMA_WRITE_ONLY), pkey(0xFFFF), dqp(0), psn(0), a(false), rtx(false), ts(false), pad(0),
                   rqmsn(0), msn(0), txts(0), tsr(false), va(0), rkey(0), dmalen(0), imm(0), policy(0), addr(0), port(0xC000), tos(0x02) {}
         bool isCtrl() const { return checkIfMrcCtrl(op); }
+        rxRoute route() const { return op == MRC_PROBE_REQ ? ROUTE_PROBE : isCtrl() ? ROUTE_REQ : ROUTE_WRITE; }
         bool isReq() const  { return checkIfMrcRequest(op); }
         bool isImm() const  { return checkIfImmDt(op); }
     };
@@ -364,6 +366,7 @@ namespace
     const size_t edgeSizeCount = sizeof(edgeSizes) / sizeof(edgeSizes[0]);
 
     const mrcOpCode reqOps[] = {MRC_RDMA_WRITE_ONLY, MRC_RDMA_WRITE_FIRST, MRC_RDMA_WRITE_MIDDLE, MRC_RDMA_WRITE_LAST, MRC_RDMA_WRITE_ONLY_IMM, MRC_RDMA_WRITE_LAST_IMM};
+    const mrcOpCode reqPathOps[] = {MRC_ACK, MRC_SACK, MRC_NACK, MRC_EP_REQ, MRC_EP_RSP}; // control packets of rx_req_parse
     const mrcOpCode ctrlOps[] = {MRC_ACK, MRC_SACK, MRC_NACK, MRC_PROBE_REQ, MRC_EP_REQ, MRC_EP_RSP};
 
     // a data packet with every field derived from idx, so that two packets never share a value
@@ -413,9 +416,10 @@ namespace
         hls::stream<Word> s_axis_rx_data;
         hls::stream<ibhMeta> rx_parse_bth_2_rx_rsp_check;
         hls::stream<mrcEthMeta> rx_parse_bth_2_rx_rsp_parse_meth;
-        hls::stream<mrcCtrlBthMeta> rx_parse_bth_2_rx_ctrl_parse;
-        hls::stream<bool> rx_parse_bth_2_rx_route_data;
-        hls::stream<bool> rx_parse_bth_2_rx_route_meta;
+        hls::stream<ap_uint<24> > rx_parse_bth_2_rx_rsp_parse_probe;
+        hls::stream<mrcCtrlBthMeta> rx_parse_bth_2_rx_req_parse;
+        hls::stream<rxRoute> rx_parse_bth_2_rx_route_data;
+        hls::stream<rxRoute> rx_parse_bth_2_rx_route_meta;
         hls::stream<Word> rx_parse_bth_2_rx_shift_bth;
         ap_uint<32> reg;
         IbhBench() : reg(0) {}
@@ -425,7 +429,7 @@ namespace
 #ifdef DBG_IBV
                 m_axis_dbg_0,
 #endif
-                s_axis_rx_data, rx_parse_bth_2_rx_rsp_check, rx_parse_bth_2_rx_rsp_parse_meth, rx_parse_bth_2_rx_ctrl_parse, rx_parse_bth_2_rx_route_data, rx_parse_bth_2_rx_route_meta, rx_parse_bth_2_rx_shift_bth, reg);
+                s_axis_rx_data, rx_parse_bth_2_rx_rsp_check, rx_parse_bth_2_rx_rsp_parse_meth, rx_parse_bth_2_rx_rsp_parse_probe, rx_parse_bth_2_rx_req_parse, rx_parse_bth_2_rx_route_data, rx_parse_bth_2_rx_route_meta, rx_parse_bth_2_rx_shift_bth, reg);
 #ifdef DBG_IBV
             while (!m_axis_dbg_0.empty()) m_axis_dbg_0.read();
 #endif
@@ -494,14 +498,17 @@ namespace
         for (size_t i = 0; i < pkts.size(); ++i) {
             const RxPkt& p = pkts[i];
             const std::string tag = "packet " + std::to_string(i);
-            // one flag per packet on each stream, in order
+            // one route per packet on each stream, in order
             if (tb.rx_parse_bth_2_rx_route_data.empty()) { r.fail(tag + ": rx_parse_bth_2_rx_route_data missing"); break; }
             if (tb.rx_parse_bth_2_rx_route_meta.empty())  { r.fail(tag + ": rx_parse_bth_2_rx_route_meta missing"); break; }
-            r.expect(tag + " rx_parse_bth_2_rx_route_data", tb.rx_parse_bth_2_rx_route_data.read(), p.isCtrl());
-            r.expect(tag + " rx_parse_bth_2_rx_route_meta", tb.rx_parse_bth_2_rx_route_meta.read(), p.isCtrl());
-            if (p.isCtrl()) {
-                if (tb.rx_parse_bth_2_rx_ctrl_parse.empty()) { r.fail(tag + ": mrcCtrlBthMeta missing"); continue; }
-                const mrcCtrlBthMeta m = tb.rx_parse_bth_2_rx_ctrl_parse.read();
+            r.expect(tag + " rx_parse_bth_2_rx_route_data", tb.rx_parse_bth_2_rx_route_data.read(), p.route());
+            r.expect(tag + " rx_parse_bth_2_rx_route_meta", tb.rx_parse_bth_2_rx_route_meta.read(), p.route());
+            if (p.route() == ROUTE_PROBE) {
+                if (tb.rx_parse_bth_2_rx_rsp_parse_probe.empty()) { r.fail(tag + ": probe QP missing"); continue; }
+                r.expect(tag + " probe dest_qp", tb.rx_parse_bth_2_rx_rsp_parse_probe.read(), p.dqp);
+            } else if (p.isCtrl()) {
+                if (tb.rx_parse_bth_2_rx_req_parse.empty()) { r.fail(tag + ": mrcCtrlBthMeta missing"); continue; }
+                const mrcCtrlBthMeta m = tb.rx_parse_bth_2_rx_req_parse.read();
                 r.expect(tag + " ctrl.op_code", m.op_code, p.op);
                 r.expect(tag + " ctrl.partition_key", m.partition_key, p.pkey);
                 r.expect(tag + " ctrl.dest_qp", m.dest_qp, p.dqp);
@@ -528,9 +535,10 @@ namespace
                 r.expect(tag + " mrcEthMeta.qpn", e.qpn, p.dqp & 0xFFFF);
             }
         }
-        if (!tb.rx_parse_bth_2_rx_route_data.empty() || !tb.rx_parse_bth_2_rx_route_meta.empty()) r.fail("more control flags than packets");
+        if (!tb.rx_parse_bth_2_rx_route_data.empty() || !tb.rx_parse_bth_2_rx_route_meta.empty()) r.fail("more routes than packets");
         if (!tb.rx_parse_bth_2_rx_rsp_check.empty() || !tb.rx_parse_bth_2_rx_rsp_parse_meth.empty())       r.fail("more data metas than data packets");
-        if (!tb.rx_parse_bth_2_rx_ctrl_parse.empty())                              r.fail("more control metas than control packets");
+        if (!tb.rx_parse_bth_2_rx_req_parse.empty())                              r.fail("more control metas than control packets");
+        if (!tb.rx_parse_bth_2_rx_rsp_parse_probe.empty())                        r.fail("more probe QPs than probes");
         if (!tb.s_axis_rx_data.empty())                               r.fail("input not consumed");
         // the counter counts every packet, control included
         ibhPacketsSoFar += pkts.size();
@@ -543,10 +551,11 @@ namespace
     struct SplitCtrlBench
     {
         hls::stream<Word> rx_shift_bth_2_rx_route_data;
-        hls::stream<bool> rx_parse_bth_2_rx_route_data;
+        hls::stream<rxRoute> rx_parse_bth_2_rx_route_data;
         hls::stream<Word> rx_route_data_2_rx_rsp_parse_meth;
-        hls::stream<Word> rx_route_data_2_rx_ctrl_parse;
-        void tick() { rx_route_data<DATA_WIDTH, EXT_ID_UNIT>(rx_shift_bth_2_rx_route_data, rx_parse_bth_2_rx_route_data, rx_route_data_2_rx_rsp_parse_meth, rx_route_data_2_rx_ctrl_parse); }
+        hls::stream<Word> rx_route_data_2_rx_rsp_parse_probe;
+        hls::stream<Word> rx_route_data_2_rx_req_parse;
+        void tick() { rx_route_data<DATA_WIDTH, EXT_ID_UNIT>(rx_shift_bth_2_rx_route_data, rx_parse_bth_2_rx_route_data, rx_route_data_2_rx_rsp_parse_meth, rx_route_data_2_rx_rsp_parse_probe, rx_route_data_2_rx_req_parse); }
     };
 
     // skew 0: everything queued, 1: words queued, one flag every 5 calls, 2: flags queued, words with random gaps
@@ -556,14 +565,14 @@ namespace
         SplitCtrlBench tb;
         Rng rng(seed);
         static const size_t sizes[] = {0, 1, 63, 64, 65, 128, 129, 200};
-        std::vector<bool> flags;
-        std::vector<Word> words, expData, expCtrl;
+        std::vector<rxRoute> flags;
+        std::vector<Word> words, expOut[3];
         for (size_t i = 0; i < 60; ++i) {
-            const bool ctrl = rng.next(2);
+            const rxRoute route = (rxRoute) rng.next(3);
             const std::vector<Word> w = toWords<DATA_WIDTH>(pat(sizes[rng.next(8)], seed + i), true);
-            flags.push_back(ctrl);
+            flags.push_back(route);
             words.insert(words.end(), w.begin(), w.end());
-            (ctrl ? expCtrl : expData).insert((ctrl ? expCtrl : expData).end(), w.begin(), w.end());
+            expOut[route].insert(expOut[route].end(), w.begin(), w.end());
         }
         size_t f = 0, w = 0;
         if (skew != 2) for (; w < words.size(); ++w) tb.rx_shift_bth_2_rx_route_data.write(words[w]);
@@ -574,8 +583,9 @@ namespace
             tb.tick();
         }
         for (size_t c = 0; c < words.size() + 100; ++c) tb.tick();
-        checkSameWords(r, "rx_route_data_2_rx_rsp_parse_meth", drainWords(tb.rx_route_data_2_rx_rsp_parse_meth), expData);
-        checkSameWords(r, "rx_route_data_2_rx_ctrl_parse", drainWords(tb.rx_route_data_2_rx_ctrl_parse), expCtrl);
+        checkSameWords(r, "rx_route_data_2_rx_rsp_parse_meth", drainWords(tb.rx_route_data_2_rx_rsp_parse_meth), expOut[ROUTE_WRITE]);
+        checkSameWords(r, "rx_route_data_2_rx_rsp_parse_probe", drainWords(tb.rx_route_data_2_rx_rsp_parse_probe), expOut[ROUTE_PROBE]);
+        checkSameWords(r, "rx_route_data_2_rx_req_parse", drainWords(tb.rx_route_data_2_rx_req_parse), expOut[ROUTE_REQ]);
         if (!tb.rx_shift_bth_2_rx_route_data.empty() || !tb.rx_parse_bth_2_rx_route_data.empty()) r.fail("inputs not consumed");
         return r.ok;
     }
@@ -585,11 +595,12 @@ namespace
     struct SplitUdpBench
     {
         hls::stream<ipUdpMeta> s_axis_rx_meta;
-        hls::stream<bool> rx_parse_bth_2_rx_route_meta;
+        hls::stream<rxRoute> rx_parse_bth_2_rx_route_meta;
         hls::stream<ipUdpMeta> rx_route_meta_2_rx_rsp_length;
         hls::stream<rxUdpInfo> rx_route_meta_2_rx_rsp_check;
-        hls::stream<ipUdpMeta> rx_route_meta_2_rx_ctrl_parse;
-        void tick() { rx_route_meta<EXT_ID_UNIT>(s_axis_rx_meta, rx_parse_bth_2_rx_route_meta, rx_route_meta_2_rx_rsp_length, rx_route_meta_2_rx_rsp_check, rx_route_meta_2_rx_ctrl_parse); }
+        hls::stream<ipUdpMeta> rx_route_meta_2_rx_rsp_parse_probe;
+        hls::stream<ipUdpMeta> rx_route_meta_2_rx_req_parse;
+        void tick() { rx_route_meta<EXT_ID_UNIT>(s_axis_rx_meta, rx_parse_bth_2_rx_route_meta, rx_route_meta_2_rx_rsp_length, rx_route_meta_2_rx_rsp_check, rx_route_meta_2_rx_rsp_parse_probe, rx_route_meta_2_rx_req_parse); }
     };
 
     // skew 0: metas queued, flags one every 4 calls, 1: flags queued, metas one every 4 calls, 2: both random
@@ -599,13 +610,13 @@ namespace
         SplitUdpBench tb;
         Rng rng(seed);
         std::vector<ipUdpMeta> metas;
-        std::vector<bool> flags;
+        std::vector<rxRoute> flags;
         for (size_t i = 0; i < 50; ++i) {
             ap_uint<128> addr = 0;
             addr(31, 0) = rng.next(0x7FFFFFFF);
             addr(127, 96) = (uint32_t) i;
             metas.push_back(ipUdpMeta(addr, (uint16_t) (0xC000 + i), 0x12B7, (uint16_t) (28 + i * 37), (uint8_t) rng.next(256)));
-            flags.push_back(rng.next(2));
+            flags.push_back((rxRoute) rng.next(3));
         }
         size_t m = 0, f = 0;
         if (skew == 0) for (; m < metas.size(); ++m) tb.s_axis_rx_meta.write(metas[m]);
@@ -624,15 +635,15 @@ namespace
         for (size_t i = 0; i < metas.size(); ++i) {
             const std::string tag = "meta " + std::to_string(i);
             const ipUdpMeta& e = metas[i];
-            hls::stream<ipUdpMeta>& out = flags[i] ? tb.rx_route_meta_2_rx_ctrl_parse : tb.rx_route_meta_2_rx_rsp_length;
-            if (out.empty()) { r.fail(tag + ": missing on " + (flags[i] ? "rx_route_meta_2_rx_ctrl_parse" : "rx_route_meta_2_rx_rsp_length")); break; }
+            hls::stream<ipUdpMeta>& out = flags[i] == ROUTE_REQ ? tb.rx_route_meta_2_rx_req_parse : flags[i] == ROUTE_PROBE ? tb.rx_route_meta_2_rx_rsp_parse_probe : tb.rx_route_meta_2_rx_rsp_length;
+            if (out.empty()) { r.fail(tag + ": missing on the output of route " + std::to_string(flags[i])); break; }
             const ipUdpMeta g = out.read();
             if (g.their_address != e.their_address) r.fail(tag + ": their_address changed");
             r.expect(tag + " their_port", g.their_port, e.their_port);
             r.expect(tag + " my_port", g.my_port, e.my_port);
             r.expect(tag + " length", g.length, e.length);
             r.expect(tag + " tos", g.tos, e.tos);
-            if (!flags[i]) {
+            if (flags[i] == ROUTE_WRITE) {
                 if (tb.rx_route_meta_2_rx_rsp_check.empty()) { r.fail(tag + ": rxUdpInfo missing"); break; }
                 const rxUdpInfo u = tb.rx_route_meta_2_rx_rsp_check.read();
                 r.expect(tag + " info.length", u.length, e.length);
@@ -641,20 +652,20 @@ namespace
                 r.expect(tag + " info.dscp", u.dscp, e.tos >> 2);
             }
         }
-        if (!tb.rx_route_meta_2_rx_rsp_length.empty() || !tb.rx_route_meta_2_rx_ctrl_parse.empty() || !tb.rx_route_meta_2_rx_rsp_check.empty()) r.fail("more outputs than metas");
+        if (!tb.rx_route_meta_2_rx_rsp_length.empty() || !tb.rx_route_meta_2_rx_rsp_parse_probe.empty() || !tb.rx_route_meta_2_rx_req_parse.empty() || !tb.rx_route_meta_2_rx_rsp_check.empty()) r.fail("more outputs than metas");
         if (!tb.s_axis_rx_meta.empty() || !tb.rx_parse_bth_2_rx_route_meta.empty()) r.fail("inputs not consumed");
         return r.ok;
     }
 
-    // rx_ctrl_parse
+    // rx_req_parse
 
     struct ProcCtrlBench
     {
-        hls::stream<Word> rx_route_data_2_rx_ctrl_parse;
-        hls::stream<mrcCtrlBthMeta> rx_parse_bth_2_rx_ctrl_parse;
-        hls::stream<ipUdpMeta> rx_route_meta_2_rx_ctrl_parse;
-        hls::stream<mrcCtrlMeta<DATA_WIDTH> > rx_ctrl_parse_2_rx_ctrl_dispatch;
-        void tick() { rx_ctrl_parse<DATA_WIDTH, EXT_ID_UNIT>(rx_route_data_2_rx_ctrl_parse, rx_parse_bth_2_rx_ctrl_parse, rx_route_meta_2_rx_ctrl_parse, rx_ctrl_parse_2_rx_ctrl_dispatch); }
+        hls::stream<Word> rx_route_data_2_rx_req_parse;
+        hls::stream<mrcCtrlBthMeta> rx_parse_bth_2_rx_req_parse;
+        hls::stream<ipUdpMeta> rx_route_meta_2_rx_req_parse;
+        hls::stream<mrcCtrlMeta<DATA_WIDTH> > rx_req_parse_2_rx_req_dispatch;
+        void tick() { rx_req_parse<DATA_WIDTH, EXT_ID_UNIT>(rx_route_data_2_rx_req_parse, rx_parse_bth_2_rx_req_parse, rx_route_meta_2_rx_req_parse, rx_req_parse_2_rx_req_dispatch); }
     };
 
     struct CtrlIn
@@ -693,11 +704,11 @@ namespace
         Result r("CTRL EXT 01 lengthOk at min-1 / min / min+1 / max / 0, back to back");
         ProcCtrlBench tb;
         std::vector<CtrlIn> ins;
-        static const mrcOpCode order[] = {MRC_EP_RSP, MRC_ACK, MRC_SACK, MRC_PROBE_REQ, MRC_NACK, MRC_EP_REQ};
+        static const mrcOpCode order[] = {MRC_EP_RSP, MRC_ACK, MRC_SACK, MRC_EP_REQ, MRC_NACK};
         static const int deltas[] = {-1, 0, 1, 1000, -10000};
         size_t idx = 0;
         for (size_t d = 0; d < 5; ++d)
-            for (size_t o = 0; o < 6; ++o) {
+            for (size_t o = 0; o < 5; ++o) {
                 CtrlIn c;
                 c.p = makeCtrl(100 + idx, order[o], ctrlHdrBytes(order[o]));
                 const int len = 24 + ctrlHdrBytes(order[o]) + deltas[d];
@@ -711,19 +722,19 @@ namespace
         c.p = makeCtrl(200, MRC_SACK, 36); c.udpLen = 0xFFFF; c.checkLengthOk = true; ins.push_back(c);
         size_t words = 0;
         for (size_t i = 0; i < ins.size(); ++i) {
-            tb.rx_parse_bth_2_rx_ctrl_parse.write(bthMetaOf(ins[i].p));
-            tb.rx_route_meta_2_rx_ctrl_parse.write(ipUdpMeta(ins[i].p.addr, ins[i].p.port, RDMA_DEFAULT_PORT, ins[i].udpLen));
+            tb.rx_parse_bth_2_rx_req_parse.write(bthMetaOf(ins[i].p));
+            tb.rx_route_meta_2_rx_req_parse.write(ipUdpMeta(ins[i].p.addr, ins[i].p.port, RDMA_DEFAULT_PORT, ins[i].udpLen));
             const std::vector<Word> w = toWords<DATA_WIDTH>(ins[i].p.payload);
-            for (size_t k = 0; k < w.size(); ++k) tb.rx_route_data_2_rx_ctrl_parse.write(w[k]);
+            for (size_t k = 0; k < w.size(); ++k) tb.rx_route_data_2_rx_req_parse.write(w[k]);
             words += w.size();
         }
         for (size_t k = 0; k < words + ins.size() + 4; ++k) tb.tick();
         for (size_t i = 0; i < ins.size(); ++i) {
-            if (tb.rx_ctrl_parse_2_rx_ctrl_dispatch.empty()) { r.fail("meta " + std::to_string(i) + " missing"); break; }
-            checkCtrlMeta(r, "packet " + std::to_string(i), tb.rx_ctrl_parse_2_rx_ctrl_dispatch.read(), ins[i].p, ins[i].udpLen, ins[i].checkLengthOk);
+            if (tb.rx_req_parse_2_rx_req_dispatch.empty()) { r.fail("meta " + std::to_string(i) + " missing"); break; }
+            checkCtrlMeta(r, "packet " + std::to_string(i), tb.rx_req_parse_2_rx_req_dispatch.read(), ins[i].p, ins[i].udpLen, ins[i].checkLengthOk);
         }
-        if (!tb.rx_ctrl_parse_2_rx_ctrl_dispatch.empty()) r.fail("more metas than packets");
-        if (!tb.rx_route_data_2_rx_ctrl_parse.empty() || !tb.rx_parse_bth_2_rx_ctrl_parse.empty() || !tb.rx_route_meta_2_rx_ctrl_parse.empty()) r.fail("inputs not consumed");
+        if (!tb.rx_req_parse_2_rx_req_dispatch.empty()) r.fail("more metas than packets");
+        if (!tb.rx_route_data_2_rx_req_parse.empty() || !tb.rx_parse_bth_2_rx_req_parse.empty() || !tb.rx_route_meta_2_rx_req_parse.empty()) r.fail("inputs not consumed");
         return r.ok;
     }
 
@@ -736,7 +747,7 @@ namespace
         std::vector<CtrlIn> ins;
         CtrlIn c;
         c.p = makeCtrl(300, MRC_ACK, 0);         c.udpLen = 24;  c.checkLengthOk = true;  ins.push_back(c);
-        c.p = makeCtrl(301, MRC_PROBE_REQ, 300); c.udpLen = 324; c.checkLengthOk = true;  ins.push_back(c);
+        c.p = makeCtrl(301, MRC_EP_REQ, 300); c.udpLen = 324; c.checkLengthOk = true;  ins.push_back(c);
         c.p = makeCtrl(302, MRC_ACK, 4);         c.udpLen = 28;  c.checkLengthOk = true;  ins.push_back(c);
         c.p = makeCtrl(303, MRC_EP_RSP, 64);     c.udpLen = 88;  c.checkLengthOk = true;  ins.push_back(c);
         c.p = makeCtrl(304, MRC_NACK, 0);        c.udpLen = 24;  c.checkLengthOk = true;  ins.push_back(c);
@@ -745,19 +756,19 @@ namespace
         c.p = makeCtrl(307, MRC_ACK, 1);         c.udpLen = 25;  c.checkLengthOk = true;  ins.push_back(c);
         size_t words = 0;
         for (size_t i = 0; i < ins.size(); ++i) {
-            tb.rx_parse_bth_2_rx_ctrl_parse.write(bthMetaOf(ins[i].p));
-            tb.rx_route_meta_2_rx_ctrl_parse.write(ipUdpMeta(ins[i].p.addr, ins[i].p.port, RDMA_DEFAULT_PORT, ins[i].udpLen));
+            tb.rx_parse_bth_2_rx_req_parse.write(bthMetaOf(ins[i].p));
+            tb.rx_route_meta_2_rx_req_parse.write(ipUdpMeta(ins[i].p.addr, ins[i].p.port, RDMA_DEFAULT_PORT, ins[i].udpLen));
             const std::vector<Word> w = toWords<DATA_WIDTH>(ins[i].p.payload);
-            for (size_t k = 0; k < w.size(); ++k) tb.rx_route_data_2_rx_ctrl_parse.write(w[k]);
+            for (size_t k = 0; k < w.size(); ++k) tb.rx_route_data_2_rx_req_parse.write(w[k]);
             words += w.size();
         }
         for (size_t k = 0; k < words + ins.size() + 4; ++k) tb.tick();
         for (size_t i = 0; i < ins.size(); ++i) {
-            if (tb.rx_ctrl_parse_2_rx_ctrl_dispatch.empty()) { r.fail("meta " + std::to_string(i) + " missing"); break; }
-            checkCtrlMeta(r, "packet " + std::to_string(i), tb.rx_ctrl_parse_2_rx_ctrl_dispatch.read(), ins[i].p, ins[i].udpLen, ins[i].checkLengthOk);
+            if (tb.rx_req_parse_2_rx_req_dispatch.empty()) { r.fail("meta " + std::to_string(i) + " missing"); break; }
+            checkCtrlMeta(r, "packet " + std::to_string(i), tb.rx_req_parse_2_rx_req_dispatch.read(), ins[i].p, ins[i].udpLen, ins[i].checkLengthOk);
         }
-        if (!tb.rx_ctrl_parse_2_rx_ctrl_dispatch.empty()) r.fail("more metas than packets");
-        if (!tb.rx_route_data_2_rx_ctrl_parse.empty() || !tb.rx_parse_bth_2_rx_ctrl_parse.empty() || !tb.rx_route_meta_2_rx_ctrl_parse.empty()) r.fail("inputs not consumed");
+        if (!tb.rx_req_parse_2_rx_req_dispatch.empty()) r.fail("more metas than packets");
+        if (!tb.rx_route_data_2_rx_req_parse.empty() || !tb.rx_parse_bth_2_rx_req_parse.empty() || !tb.rx_route_meta_2_rx_req_parse.empty()) r.fail("inputs not consumed");
         return r.ok;
     }
 
@@ -768,46 +779,46 @@ namespace
         Result r("CTRL EXT 03 UDP meta late / BTH meta late");
         ProcCtrlBench tb;
         std::vector<RxPkt> pkts;
-        for (size_t i = 0; i < 6; ++i) pkts.push_back(makeCtrl(400 + i, ctrlOps[i], ctrlHdrBytes(ctrlOps[i]) + (i % 2) * 64));
+        for (size_t i = 0; i < 5; ++i) pkts.push_back(makeCtrl(400 + i, reqPathOps[i], ctrlHdrBytes(reqPathOps[i]) + (i % 2) * 64));
         size_t words = 0;
         for (size_t i = 0; i < pkts.size(); ++i) {
-            tb.rx_parse_bth_2_rx_ctrl_parse.write(bthMetaOf(pkts[i]));
+            tb.rx_parse_bth_2_rx_req_parse.write(bthMetaOf(pkts[i]));
             const std::vector<Word> w = toWords<DATA_WIDTH>(pkts[i].payload);
-            for (size_t k = 0; k < w.size(); ++k) tb.rx_route_data_2_rx_ctrl_parse.write(w[k]);
+            for (size_t k = 0; k < w.size(); ++k) tb.rx_route_data_2_rx_req_parse.write(w[k]);
             words += w.size();
         }
         for (size_t k = 0; k < 30; ++k) tb.tick();
-        if (!tb.rx_ctrl_parse_2_rx_ctrl_dispatch.empty()) r.fail("meta written without the UDP meta");
-        r.expect("words consumed without the UDP meta", words - tb.rx_route_data_2_rx_ctrl_parse.size(), 0);
-        r.expect("BTH metas consumed without the UDP meta", pkts.size() - tb.rx_parse_bth_2_rx_ctrl_parse.size(), 0);
+        if (!tb.rx_req_parse_2_rx_req_dispatch.empty()) r.fail("meta written without the UDP meta");
+        r.expect("words consumed without the UDP meta", words - tb.rx_route_data_2_rx_req_parse.size(), 0);
+        r.expect("BTH metas consumed without the UDP meta", pkts.size() - tb.rx_parse_bth_2_rx_req_parse.size(), 0);
         // UDP metas one every 7 calls
         for (size_t i = 0; i < pkts.size(); ++i) {
-            tb.rx_route_meta_2_rx_ctrl_parse.write(ipUdpMeta(pkts[i].addr, pkts[i].port, RDMA_DEFAULT_PORT, udpLength(pkts[i])));
+            tb.rx_route_meta_2_rx_req_parse.write(ipUdpMeta(pkts[i].addr, pkts[i].port, RDMA_DEFAULT_PORT, udpLength(pkts[i])));
             for (size_t k = 0; k < 7; ++k) tb.tick();
-            r.expect("metas after UDP meta " + std::to_string(i), tb.rx_ctrl_parse_2_rx_ctrl_dispatch.size(), i + 1);
+            r.expect("metas after UDP meta " + std::to_string(i), tb.rx_req_parse_2_rx_req_dispatch.size(), i + 1);
         }
-        for (size_t i = 0; i < pkts.size() && !tb.rx_ctrl_parse_2_rx_ctrl_dispatch.empty(); ++i)
-            checkCtrlMeta(r, "packet " + std::to_string(i), tb.rx_ctrl_parse_2_rx_ctrl_dispatch.read(), pkts[i], udpLength(pkts[i]), true);
-        if (!tb.rx_route_data_2_rx_ctrl_parse.empty() || !tb.rx_parse_bth_2_rx_ctrl_parse.empty() || !tb.rx_route_meta_2_rx_ctrl_parse.empty()) r.fail("inputs not consumed");
+        for (size_t i = 0; i < pkts.size() && !tb.rx_req_parse_2_rx_req_dispatch.empty(); ++i)
+            checkCtrlMeta(r, "packet " + std::to_string(i), tb.rx_req_parse_2_rx_req_dispatch.read(), pkts[i], udpLength(pkts[i]), true);
+        if (!tb.rx_route_data_2_rx_req_parse.empty() || !tb.rx_parse_bth_2_rx_req_parse.empty() || !tb.rx_route_meta_2_rx_req_parse.empty()) r.fail("inputs not consumed");
 
         // the other way around: UDP metas and words queued, BTH metas late
         for (size_t i = 0; i < pkts.size(); ++i) {
-            tb.rx_route_meta_2_rx_ctrl_parse.write(ipUdpMeta(pkts[i].addr, pkts[i].port, RDMA_DEFAULT_PORT, udpLength(pkts[i])));
+            tb.rx_route_meta_2_rx_req_parse.write(ipUdpMeta(pkts[i].addr, pkts[i].port, RDMA_DEFAULT_PORT, udpLength(pkts[i])));
             const std::vector<Word> w = toWords<DATA_WIDTH>(pkts[i].payload);
-            for (size_t k = 0; k < w.size(); ++k) tb.rx_route_data_2_rx_ctrl_parse.write(w[k]);
+            for (size_t k = 0; k < w.size(); ++k) tb.rx_route_data_2_rx_req_parse.write(w[k]);
         }
         for (size_t k = 0; k < 30; ++k) tb.tick();
-        if (!tb.rx_ctrl_parse_2_rx_ctrl_dispatch.empty()) r.fail("meta written without the BTH meta");
-        r.expect("words consumed without the BTH meta", words - tb.rx_route_data_2_rx_ctrl_parse.size(), 0);
+        if (!tb.rx_req_parse_2_rx_req_dispatch.empty()) r.fail("meta written without the BTH meta");
+        r.expect("words consumed without the BTH meta", words - tb.rx_route_data_2_rx_req_parse.size(), 0);
         for (size_t i = 0; i < pkts.size(); ++i) {
-            tb.rx_parse_bth_2_rx_ctrl_parse.write(bthMetaOf(pkts[i]));
+            tb.rx_parse_bth_2_rx_req_parse.write(bthMetaOf(pkts[i]));
             for (size_t k = 0; k < 7; ++k) tb.tick();
         }
         for (size_t i = 0; i < pkts.size(); ++i) {
-            if (tb.rx_ctrl_parse_2_rx_ctrl_dispatch.empty()) { r.fail("second round: meta " + std::to_string(i) + " missing"); break; }
-            checkCtrlMeta(r, "second round packet " + std::to_string(i), tb.rx_ctrl_parse_2_rx_ctrl_dispatch.read(), pkts[i], udpLength(pkts[i]), true);
+            if (tb.rx_req_parse_2_rx_req_dispatch.empty()) { r.fail("second round: meta " + std::to_string(i) + " missing"); break; }
+            checkCtrlMeta(r, "second round packet " + std::to_string(i), tb.rx_req_parse_2_rx_req_dispatch.read(), pkts[i], udpLength(pkts[i]), true);
         }
-        if (!tb.rx_route_data_2_rx_ctrl_parse.empty() || !tb.rx_parse_bth_2_rx_ctrl_parse.empty() || !tb.rx_route_meta_2_rx_ctrl_parse.empty()) r.fail("inputs not consumed");
+        if (!tb.rx_route_data_2_rx_req_parse.empty() || !tb.rx_parse_bth_2_rx_req_parse.empty() || !tb.rx_route_meta_2_rx_req_parse.empty()) r.fail("inputs not consumed");
         return r.ok;
     }
 
@@ -1397,12 +1408,14 @@ namespace
 
         hls::stream<ibhMeta> rx_parse_bth_2_rx_rsp_check;
         hls::stream<mrcEthMeta> rx_parse_bth_2_rx_rsp_parse_meth;
-        hls::stream<mrcCtrlBthMeta> rx_parse_bth_2_rx_ctrl_parse;
-        hls::stream<bool> rx_parse_bth_2_rx_route_data, rx_parse_bth_2_rx_route_meta;
-        hls::stream<Word> rx_parse_bth_2_rx_shift_bth, rx_shift_bth_2_rx_route_data, rx_route_data_2_rx_rsp_parse_meth, rx_route_data_2_rx_ctrl_parse;
-        hls::stream<ipUdpMeta> rx_route_meta_2_rx_rsp_length, rx_route_meta_2_rx_ctrl_parse;
+        hls::stream<ap_uint<24> > rx_parse_bth_2_rx_rsp_parse_probe;
+        hls::stream<mrcCtrlBthMeta> rx_parse_bth_2_rx_req_parse;
+        hls::stream<rxRoute> rx_parse_bth_2_rx_route_data, rx_parse_bth_2_rx_route_meta;
+        hls::stream<Word> rx_parse_bth_2_rx_shift_bth, rx_shift_bth_2_rx_route_data, rx_route_data_2_rx_rsp_parse_meth, rx_route_data_2_rx_rsp_parse_probe, rx_route_data_2_rx_req_parse;
+        hls::stream<ipUdpMeta> rx_route_meta_2_rx_rsp_length, rx_route_meta_2_rx_rsp_parse_probe, rx_route_meta_2_rx_req_parse;
+        hls::stream<probeEvent> rx_rsp_parse_probe_2_rx_rsp_check;
         hls::stream<rxUdpInfo> rx_route_meta_2_rx_rsp_check;
-        hls::stream<mrcCtrlMeta<DATA_WIDTH> > rx_ctrl_parse_2_rx_ctrl_dispatch;
+        hls::stream<mrcCtrlMeta<DATA_WIDTH> > rx_req_parse_2_rx_req_dispatch;
         hls::stream<exhOpMeta> rx_rsp_parse_meth_2_rx_rsp_parse_reth_meta;
         hls::stream<Word> rx_rsp_parse_meth_2_rx_rsp_parse_reth_data;
         hls::stream<exhMeta> rx_rsp_parse_reth_2_rx_rsp_check;
@@ -1514,14 +1527,15 @@ namespace
 #ifdef DBG_IBV
                 m_axis_dbg_0,
 #endif
-                s_axis_rx_data, rx_parse_bth_2_rx_rsp_check, rx_parse_bth_2_rx_rsp_parse_meth, rx_parse_bth_2_rx_ctrl_parse, rx_parse_bth_2_rx_route_data, rx_parse_bth_2_rx_route_meta, rx_parse_bth_2_rx_shift_bth, reg);
+                s_axis_rx_data, rx_parse_bth_2_rx_rsp_check, rx_parse_bth_2_rx_rsp_parse_meth, rx_parse_bth_2_rx_rsp_parse_probe, rx_parse_bth_2_rx_req_parse, rx_parse_bth_2_rx_route_data, rx_parse_bth_2_rx_route_meta, rx_parse_bth_2_rx_shift_bth, reg);
 #ifdef DBG_IBV
             while (!m_axis_dbg_0.empty()) m_axis_dbg_0.read();
 #endif
             rshiftWordByOffset<Word, DATA_WIDTH, 11, ((BTH_SIZE % DATA_WIDTH) / 8), ID>(rx_parse_bth_2_rx_shift_bth, rx_shift_bth_2_rx_route_data);
-            rx_route_data<DATA_WIDTH, ID>(rx_shift_bth_2_rx_route_data, rx_parse_bth_2_rx_route_data, rx_route_data_2_rx_rsp_parse_meth, rx_route_data_2_rx_ctrl_parse);
-            rx_route_meta<ID>(s_axis_rx_meta, rx_parse_bth_2_rx_route_meta, rx_route_meta_2_rx_rsp_length, rx_route_meta_2_rx_rsp_check, rx_route_meta_2_rx_ctrl_parse);
-            rx_ctrl_parse<DATA_WIDTH, ID>(rx_route_data_2_rx_ctrl_parse, rx_parse_bth_2_rx_ctrl_parse, rx_route_meta_2_rx_ctrl_parse, rx_ctrl_parse_2_rx_ctrl_dispatch);
+            rx_route_data<DATA_WIDTH, ID>(rx_shift_bth_2_rx_route_data, rx_parse_bth_2_rx_route_data, rx_route_data_2_rx_rsp_parse_meth, rx_route_data_2_rx_rsp_parse_probe, rx_route_data_2_rx_req_parse);
+            rx_route_meta<ID>(s_axis_rx_meta, rx_parse_bth_2_rx_route_meta, rx_route_meta_2_rx_rsp_length, rx_route_meta_2_rx_rsp_check, rx_route_meta_2_rx_rsp_parse_probe, rx_route_meta_2_rx_req_parse);
+            rx_req_parse<DATA_WIDTH, ID>(rx_route_data_2_rx_req_parse, rx_parse_bth_2_rx_req_parse, rx_route_meta_2_rx_req_parse, rx_req_parse_2_rx_req_dispatch);
+            rx_rsp_parse_probe<DATA_WIDTH, ID>(rx_route_data_2_rx_rsp_parse_probe, rx_parse_bth_2_rx_rsp_parse_probe, rx_route_meta_2_rx_rsp_parse_probe, rx_rsp_parse_probe_2_rx_rsp_check);
             rx_rsp_parse_meth<DATA_WIDTH, ID>(rx_route_data_2_rx_rsp_parse_meth, rx_parse_bth_2_rx_rsp_parse_meth, rx_rsp_parse_meth_2_rx_rsp_parse_reth_meta, rx_rsp_parse_meth_2_rx_rsp_parse_reth_data);
             rx_rsp_parse_reth<DATA_WIDTH, ID>(rx_rsp_parse_meth_2_rx_rsp_parse_reth_data, rx_rsp_parse_meth_2_rx_rsp_parse_reth_meta, rx_rsp_parse_reth_2_rx_rsp_check, rx_rsp_parse_reth_2_rx_rsp_length, rx_rsp_parse_reth_2_rx_rsp_drop, rx_rsp_parse_reth_2_mr_table, mr_table_2_rx_rsp_parse_reth);
             mrTable();
@@ -1543,15 +1557,18 @@ namespace
             v.push_back(std::make_pair("rx meta", s_axis_rx_meta.size()));
             v.push_back(std::make_pair("rx_parse_bth_2_rx_rsp_check", rx_parse_bth_2_rx_rsp_check.size()));
             v.push_back(std::make_pair("rx_parse_bth_2_rx_rsp_parse_meth", rx_parse_bth_2_rx_rsp_parse_meth.size()));
-            v.push_back(std::make_pair("rx_parse_bth_2_rx_ctrl_parse", rx_parse_bth_2_rx_ctrl_parse.size()));
+            v.push_back(std::make_pair("rx_parse_bth_2_rx_rsp_parse_probe", rx_parse_bth_2_rx_rsp_parse_probe.size()));
+            v.push_back(std::make_pair("rx_parse_bth_2_rx_req_parse", rx_parse_bth_2_rx_req_parse.size()));
             v.push_back(std::make_pair("rx_parse_bth_2_rx_route_data", rx_parse_bth_2_rx_route_data.size()));
             v.push_back(std::make_pair("rx_parse_bth_2_rx_route_meta", rx_parse_bth_2_rx_route_meta.size()));
             v.push_back(std::make_pair("rx_parse_bth_2_rx_shift_bth", rx_parse_bth_2_rx_shift_bth.size()));
             v.push_back(std::make_pair("rx_shift_bth_2_rx_route_data", rx_shift_bth_2_rx_route_data.size()));
             v.push_back(std::make_pair("rx_route_data_2_rx_rsp_parse_meth", rx_route_data_2_rx_rsp_parse_meth.size()));
-            v.push_back(std::make_pair("rx_route_data_2_rx_ctrl_parse", rx_route_data_2_rx_ctrl_parse.size()));
+            v.push_back(std::make_pair("rx_route_data_2_rx_rsp_parse_probe", rx_route_data_2_rx_rsp_parse_probe.size()));
+            v.push_back(std::make_pair("rx_route_data_2_rx_req_parse", rx_route_data_2_rx_req_parse.size()));
             v.push_back(std::make_pair("rx_route_meta_2_rx_rsp_length", rx_route_meta_2_rx_rsp_length.size()));
-            v.push_back(std::make_pair("rx_route_meta_2_rx_ctrl_parse", rx_route_meta_2_rx_ctrl_parse.size()));
+            v.push_back(std::make_pair("rx_route_meta_2_rx_rsp_parse_probe", rx_route_meta_2_rx_rsp_parse_probe.size()));
+            v.push_back(std::make_pair("rx_route_meta_2_rx_req_parse", rx_route_meta_2_rx_req_parse.size()));
             v.push_back(std::make_pair("rx_route_meta_2_rx_rsp_check", rx_route_meta_2_rx_rsp_check.size()));
             v.push_back(std::make_pair("rx_rsp_parse_meth_2_rx_rsp_parse_reth_meta", rx_rsp_parse_meth_2_rx_rsp_parse_reth_meta.size()));
             v.push_back(std::make_pair("rx_rsp_parse_meth_2_rx_rsp_parse_reth_data", rx_rsp_parse_meth_2_rx_rsp_parse_reth_data.size()));
@@ -1597,6 +1614,9 @@ namespace
                 if (nData % 2 == 0) {
                     const mrcOpCode cop = ctrlOps[nCtrl % 6];
                     size_t hdr = ctrlHdrBytes(cop);
+                    if (nCtrl == 3)  hdr = 0;    // probe, BTH only
+                    if (nCtrl == 9)  hdr = 15;   // probe, one byte short
+                    if (nCtrl == 21) hdr = 100;  // probe, longer than one word
                     if (nCtrl == 7)  hdr = 0;    // BTH only
                     if (nCtrl == 11) hdr = 10;   // truncated
                     if (nCtrl == 15) hdr = 200;  // longer than the 36-byte buffer
@@ -1605,6 +1625,21 @@ namespace
                 }
             }
         return v;
+    }
+
+    // one probeEvent per probe, in order
+    void checkProbes(Result& r, hls::stream<probeEvent>& out, const std::vector<RxPkt>& probes)
+    {
+        r.expect("probe events", out.size(), probes.size());
+        for (size_t i = 0; i < probes.size() && !out.empty(); ++i) {
+            const RxPkt& p = probes[i];
+            const std::string tag = "probe " + std::to_string(i);
+            const probeEvent e = out.read();
+            r.expect(tag + " qpn", e.qpn, p.dqp);
+            r.expect(tag + " probe_id", e.probeId, (p.payload[4] << 8) | p.payload[5]);
+            r.expect(tag + " entropy", e.entropy, p.port);
+            r.expect(tag + " tx_timestamp", e.txTimestamp, (p.payload[15] & 0xF) == MRC_FTYPE_TS ? (p.payload[12] << 8) | p.payload[13] : 0);
+        }
     }
 
     // skew 0: everything queued, 1: data queued, UDP metas one every 11 calls after 150 calls,
@@ -1619,14 +1654,17 @@ namespace
         const std::vector<RxPkt> pkts = rxPathPackets(tb.regions);
         std::vector<Word> words;
         std::vector<ipUdpMeta> metas;
-        std::vector<RxPkt> ctrlPkts;
+        std::vector<RxPkt> ctrlPkts, probePkts;
         std::vector<std::vector<uint8_t> > expMem;
         for (size_t i = 0; i < pkts.size(); ++i) {
             const RxPkt& p = pkts[i];
             const std::vector<Word> w = toWords<DATA_WIDTH>(fullPacket(p));
             words.insert(words.end(), w.begin(), w.end());
             metas.push_back(ipUdpMeta(p.addr, p.port, RDMA_DEFAULT_PORT, udpLength(p), p.tos));
-            if (p.isCtrl()) ctrlPkts.push_back(p);
+            if (p.route() == ROUTE_PROBE) {
+                if (p.payload.size() >= 16) probePkts.push_back(p); // the short ones are dropped
+            }
+            else if (p.isCtrl()) ctrlPkts.push_back(p);
             else {
                 tb.dataPkts.push_back(p);
                 if (p.policy == 0 && !p.payload.empty()) expMem.push_back(p.payload);
@@ -1647,13 +1685,16 @@ namespace
         r.expect("data packets seen by rx_rsp_check", tb.fsmIdx, tb.dataPkts.size());
         r.expect("accepted packets not seen by rx_rsp_fsm", tb.accepted.size(), 0);
 
+        // probe path
+        checkProbes(r, tb.rx_rsp_parse_probe_2_rx_rsp_check, probePkts);
+
         // control path
         for (size_t i = 0; i < ctrlPkts.size(); ++i) {
-            if (tb.rx_ctrl_parse_2_rx_ctrl_dispatch.empty()) { r.fail("control meta " + std::to_string(i) + " missing"); break; }
+            if (tb.rx_req_parse_2_rx_req_dispatch.empty()) { r.fail("control meta " + std::to_string(i) + " missing"); break; }
             checkCtrlMeta(r, "control packet " + std::to_string(i) + " (op " + hex(ctrlPkts[i].op) + ", " + std::to_string(ctrlPkts[i].payload.size()) + " B)",
-                          tb.rx_ctrl_parse_2_rx_ctrl_dispatch.read(), ctrlPkts[i], udpLength(ctrlPkts[i]), true);
+                          tb.rx_req_parse_2_rx_req_dispatch.read(), ctrlPkts[i], udpLength(ctrlPkts[i]), true);
         }
-        if (!tb.rx_ctrl_parse_2_rx_ctrl_dispatch.empty()) r.fail("more control metas than control packets");
+        if (!tb.rx_req_parse_2_rx_req_dispatch.empty()) r.fail("more control metas than control packets");
 
         // one region lookup per data packet, in order
         std::vector<uint16_t> expLookups;
@@ -1692,7 +1733,7 @@ int runRxFrontendExtTest()
     failures += !splitUdpCase("ROUTE META EXT 02 flags first, metas late", 1, 22);
     failures += !splitUdpCase("ROUTE META EXT 03 random arrival", 2, 23);
 
-    // rx_ctrl_parse
+    // rx_req_parse
     failures += !procCtrlLengthCase();
     failures += !procCtrlShapesCase();
     failures += !procCtrlSkewCase();

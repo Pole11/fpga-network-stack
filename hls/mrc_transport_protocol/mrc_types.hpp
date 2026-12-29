@@ -32,6 +32,9 @@ EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 // Types of the streams between the processes of the engine
 
+// rx_parse_bth -> rx_route_data, rx_route_meta: the path of a packet
+typedef enum {ROUTE_WRITE, ROUTE_PROBE, ROUTE_REQ} rxRoute; // responder WRITE path, responder PROBE path, requestor
+
 // Kind of payload a memory read is for, and how the RX payload must be shifted
 typedef enum {AETH, RETH, RAW, IMMED} pkgType;
 typedef enum {SHIFT_RETH, SHIFT_NONE, SHIFT_RETH_IMM} pkgShiftType; // the order is used by rx_rsp_payload_merge
@@ -302,7 +305,7 @@ struct nackEvent
 		: qpn(qpn), psn(psn), reason(reason), entropy(entropy), rtx(rtx), txTimestamp(ts), udpLen(udpLen) {}
 };
 
-// rx_ctrl_dispatch -> rx_rsp_check: a PROBE request, answered with a SACK
+// rx_rsp_parse_probe -> rx_rsp_check: a PROBE request, answered with a SACK
 struct probeEvent
 {
 	ap_uint<24> qpn;
@@ -314,13 +317,12 @@ struct probeEvent
 		: qpn(qpn), probeId(id), entropy(entropy), txTimestamp(ts) {}
 };
 
-// rx_parse_bth -> rx_ctrl_parse: BTH fields of a control packet
+// rx_parse_bth -> rx_req_parse: BTH fields of a control packet (every one except PROBE)
 //
 // Meaning of dest_qp / psn depends on the opcode (Table 7-6):
 //   ACK       dqp = requestor QP, psn = acked psn (RC, step B) / cack_psn (MRC, step C)
 //   SACK      dqp = requestor QP, psn = cack_psn
 //   NACK      dqp = requestor QP, psn = psn of the packet that triggered the NACK
-//   PROBE     dqp = peer QP,      psn not consumed
 //   EP REQ/RSP dqp = 0x2,         psn[15:0] = requestor-private probe id (reflected in the response)
 struct mrcCtrlBthMeta
 {
@@ -335,7 +337,7 @@ struct mrcCtrlBthMeta
 		: op_code(op), partition_key(key), dest_qp(qp), psn(psn), ackReq(a), rtx(rtx) {}
 };
 
-// rx_ctrl_parse -> rx_ctrl_dispatch: one fully parsed control packet
+// rx_req_parse -> rx_req_dispatch: one fully parsed control packet
 //
 // The header is kept raw (like ExHeader does for RETH/AETH) and typed views are built on demand,
 // so a single FIFO carries every control header type.
@@ -374,12 +376,6 @@ struct mrcCtrlMeta
 	{
 		NackExHeader<W> h;
 		h.setRawHeader((ap_uint<NETH_SIZE>) raw(NETH_SIZE-1, 0));
-		return h;
-	}
-	ProbeExHeader<W> getProbeHeader()
-	{
-		ProbeExHeader<W> h;
-		h.setRawHeader((ap_uint<PETH_SIZE>) raw(PETH_SIZE-1, 0));
 		return h;
 	}
 	EpReqExHeader<W> getEpReqHeader()
