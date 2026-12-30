@@ -4,6 +4,7 @@
 #include "../state/state_table.hpp"
 #include "../state/msn_table.hpp"
 #include "../state/mr_table.hpp"
+#include "../reliability/transport_timer.hpp"
 
 // Applies the QP commands of the host (s_axis_qp_interface) to the tables.
 // qpContext.virtual_address selects the command (QP_CMD_* in mrc_interface.hpp).
@@ -16,6 +17,9 @@ void qp_ctrl(
 	stream<ifMsnReq>&        qp_ctrl_2_msn_table,
 	stream<ifMrReq>&         qp_ctrl_2_mr_table,
 	stream<ifMrReq>&         qp_ctrl_2_lmr_table
+#ifdef RETRANS_EN
+	, stream<timerCfgReq>&   qp_ctrl_2_transport_timer   // Local ACK Timeout configuration
+#endif
 ) {
 #pragma HLS inline off
 #pragma HLS pipeline II=1
@@ -56,6 +60,11 @@ void qp_ctrl(
 			} else if (context.virtual_address == QP_CMD_LMR_SET_REGION) {
 				// a region enables the source buffer check of the new WRITEs
 				qp_ctrl_2_lmr_table.write(ifMrReq(context.qp_num, MR_SET_REGION, (context.remote_psn, context.local_psn), context.r_key));
+			} else if (context.virtual_address == QP_CMD_SET_ACK_TIMEOUT) {
+				// Local ACK Timeout (Table 7-1): r_key[4:0] timeout, r_key[7:5] linear, r_key[12:8] exponential retries
+#ifdef RETRANS_EN
+				qp_ctrl_2_transport_timer.write(timerCfgReq(context.qp_num, mrcAckTimeoutCfg::fromRkey(context.r_key), false));
+#endif
 			} else if (context.virtual_address == QP_CMD_POST_RECV) {
 				qp_ctrl_2_state_table.write(ifStateReq(context.qp_num, (ap_uint<16>)(state.resp_recvs_posted + context.r_key)));
 			} else {
@@ -64,6 +73,10 @@ void qp_ctrl(
 				qp_ctrl_2_msn_table.write(ifMsnReq(context.qp_num, context.r_key, true));
 				qp_ctrl_2_mr_table.write(ifMrReq(context.qp_num, MR_CLEAR));
 				qp_ctrl_2_lmr_table.write(ifMrReq(context.qp_num, MR_CLEAR));
+#ifdef RETRANS_EN
+				// default Local ACK Timeout, timer stopped: QP_CMD_SET_ACK_TIMEOUT after the setup changes it
+				qp_ctrl_2_transport_timer.write(timerCfgReq(context.qp_num, mrcAckTimeoutCfg(), true));
+#endif
 			}
 			qp_fsmState = GET_STATE;
 		}

@@ -30,6 +30,7 @@ int runRxReqParseTest();            // src/unit/rx/req/dut_rx_req_parse.cpp
 int runRxReqDispatchTest();         // src/unit/rx/req/dut_rx_req_dispatch.cpp
 int runRxReqFsmTest();              // src/unit/rx/req/dut_rx_req_fsm.cpp
 int runRxReqFsmExtTest();           // src/unit/rx/req/dut_rx_req_fsm_ext.cpp: sequences with a stateful state table, interleaved QPs
+int runRxReqFsmSackTest();         // src/unit/rx/req/dut_rx_req_fsm_sack.cpp: SACK loss detection and max_psn_range, with a real state_table
 int runRxReqOutTest();              // src/unit/rx/req/dut_rx_req_out.cpp
 
 // unit: state
@@ -48,3 +49,8 @@ int runQpConfigPipelineTest();      // src/unit/ctrl/dut_qp_ctrl.cpp: qp_ctrl + 
 
 // unit: tx
 int runTxReqWqeTest();              // src/unit/tx/dut_tx_req_wqe.cpp
+int runTxReqGateTest();             // src/unit/tx/dut_tx_req_gate.cpp
+
+// unit: reliability
+int runTransportTimerTest();        // src/unit/reliability/dut_transport_timer.cpp
+int runRetransmitterTest();         // src/unit/reliability/dut_retransmitter.cpp

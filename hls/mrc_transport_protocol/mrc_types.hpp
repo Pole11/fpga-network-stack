@@ -413,3 +413,13 @@ struct mrcCtrlMeta
 		return h;
 	}
 };
+
+// rx_req_fsm -> tx_req_gate: unack_psn advanced by `acked` packets, and/or the QP's max_psn_range is now `mpr` packets
+struct mprWindowUpd
+{
+	ap_uint<16> qpn;
+	ap_uint<16> acked;
+	ap_uint<16> mpr;
+	mprWindowUpd() {}
+	mprWindowUpd(ap_uint<16> qpn, ap_uint<16> acked, ap_uint<16> mpr) : qpn(qpn), acked(acked), mpr(mpr) {}
+};

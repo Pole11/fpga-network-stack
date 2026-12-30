@@ -116,10 +116,11 @@ namespace
         hls::stream<ifMsnReq>        qp_ctrl_2_msn_table;
         hls::stream<ifMrReq>         qp_ctrl_2_mr_table;
         hls::stream<ifMrReq>         qp_ctrl_2_lmr_table;
+        hls::stream<timerCfgReq>     qp_ctrl_2_transport_timer;
 
         void tickOneCycle()
         {
-            qp_ctrl<QPI_INSTID>(s_axis_qp_interface, state_table_2_qp_ctrl, qp_ctrl_2_state_table, qp_ctrl_2_msn_table, qp_ctrl_2_mr_table, qp_ctrl_2_lmr_table);
+            qp_ctrl<QPI_INSTID>(s_axis_qp_interface, state_table_2_qp_ctrl, qp_ctrl_2_state_table, qp_ctrl_2_msn_table, qp_ctrl_2_mr_table, qp_ctrl_2_lmr_table, qp_ctrl_2_transport_timer);
         }
 
         bool outputsEmpty()
@@ -419,6 +420,7 @@ namespace
         hls::stream<ifMsnReq>        qp_ctrl_2_msn_table;
         hls::stream<ifMrReq>         qp_ctrl_2_mr_table;
         hls::stream<ifMrReq>         qp_ctrl_2_lmr_table;
+        hls::stream<timerCfgReq>     qp_ctrl_2_transport_timer;
         // the other clients of the tables: the testbench uses them to dirty and to read the state
         hls::stream<rxStateReq>      rx_rsp_check_2_state_table;
         hls::stream<reqStateReq>     rx_req_fsm_2_state_table;
@@ -439,7 +441,7 @@ namespace
 
         void tickOneCycle()
         {
-            qp_ctrl<QPI_PIPELINE_INSTID>(s_axis_qp_interface, state_table_2_qp_ctrl, qp_ctrl_2_state_table, qp_ctrl_2_msn_table, qp_ctrl_2_mr_table, qp_ctrl_2_lmr_table);
+            qp_ctrl<QPI_PIPELINE_INSTID>(s_axis_qp_interface, state_table_2_qp_ctrl, qp_ctrl_2_state_table, qp_ctrl_2_msn_table, qp_ctrl_2_mr_table, qp_ctrl_2_lmr_table, qp_ctrl_2_transport_timer);
             mr_table<QPI_PIPELINE_INSTID, 0>(rx_rsp_parse_reth_2_mr_table, mr_table_2_rx_rsp_parse_reth, qp_ctrl_2_mr_table);
             mr_table<QPI_PIPELINE_INSTID, 1>(tx_req_wqe_2_lmr_table, lmr_table_2_tx_req_wqe, qp_ctrl_2_lmr_table);
             state_table<QPI_PIPELINE_INSTID>(rx_rsp_check_2_state_table, rx_req_fsm_2_state_table, tx_hdr_bth_2_state_table, qp_ctrl_2_state_table,

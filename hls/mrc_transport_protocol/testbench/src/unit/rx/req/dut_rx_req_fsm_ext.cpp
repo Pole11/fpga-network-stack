@@ -33,7 +33,7 @@ namespace
 
     enum Kind { ACK, SACK, NACK, TMO, WQE, PROT };
     const int NO = -1;
-    const int RESTART = 0, STOP = 1;
+    const int RESTART = 0, STOP = 1, REARM = 2; // REARM: back to the default timeout, retries kept (7.4.4)
 
     struct QpInit { uint32_t qpn, unack, maxSent, retries; bool setup; };
     struct QpState
@@ -55,6 +55,7 @@ namespace
         hls::stream<retransmission>           rx_req_fsm_2_retransmitter_req;
         hls::stream<ap_uint<16> >             transport_timer_2_rx_req_fsm;
         hls::stream<wqeErr>                   tx_req_wqe_2_rx_req_fsm;
+        hls::stream<mprWindowUpd>             rx_req_fsm_2_tx_req_gate;
         hls::stream<reqErrEvent>              rx_req_fsm_2_rx_req_out;
 
         // fake state table
@@ -91,7 +92,7 @@ namespace
         void tickOneCycle()
         {
             rx_req_fsm<DATA_WIDTH, RX_REQ_FSM_EXT_INSTID>(rx_req_dispatch_2_rx_req_fsm, state_table_2_rx_req_fsm, rx_req_fsm_2_state_table,
-                                                          rx_req_fsm_2_transport_timer, rx_req_fsm_2_retransmitter_upd, rx_req_fsm_2_retransmitter_req, transport_timer_2_rx_req_fsm, tx_req_wqe_2_rx_req_fsm, rx_req_fsm_2_rx_req_out);
+                                                          rx_req_fsm_2_transport_timer, rx_req_fsm_2_retransmitter_upd, rx_req_fsm_2_retransmitter_req, transport_timer_2_rx_req_fsm, tx_req_wqe_2_rx_req_fsm, rx_req_fsm_2_tx_req_gate, rx_req_fsm_2_rx_req_out);
             if (!stalled) serveOne();
         }
 
@@ -142,7 +143,7 @@ namespace
                 m.op_code = MRC_SACK;
                 m.psn     = bthPsn == NO ? psn : (uint32_t) bthPsn;
                 mrcSet24(m.raw, 13, (ap_uint<24>) psn);        // SETH.cack_psn
-                mrcSet64(m.raw, 20, (ap_uint<64>) 0xF0F0F0F0F0F0F0F0ull); // bitmap: not used yet
+                mrcSet64(m.raw, 20, (ap_uint<64>) 0);                     // bitmap empty: no hole to declare lost (loss detection: dut_rx_req_fsm_sack)
                 mrcSet16(m.raw, 2, (ap_uint<16>) 3);           // ack_psn_offset
             } else {
                 m.op_code = MRC_NACK;
@@ -251,19 +252,19 @@ namespace
         }},
         // every retriable reason (Table 7-3) retransmits; non-head NACKs are free, head NACKs count; the 8th head NACK errors
         {"EXT N01 NACK retriable reasons and retry limit", {{30, 0x100, 0x105, 0, true}}, {
-            {NACK, 30, 0x102, NACK_TRIMMED,         NO, NO, NO, 0x102, NO, false, 0x100, 0, false},
-            {NACK, 30, 0x102, NACK_TRIMMED_LASTHOP, NO, NO, NO, 0x102, NO, false, 0x100, 0, false},
-            {NACK, 30, 0x103, NACK_NO_BITMAP,       NO, NO, NO, 0x103, NO, false, 0x100, 0, false},
-            {NACK, 30, 0x104, NACK_NO_PKT_BUFFER,   NO, NO, NO, 0x104, NO, false, 0x100, 0, false},
-            {NACK, 30, 0x105, NACK_NO_RESOURCE,     NO, NO, NO, 0x105, NO, false, 0x100, 0, false},
-            {NACK, 30, 0x101, NACK_PSN_OOR_WINDOW,  NO, NO, NO, 0x101, NO, false, 0x100, 0, false},
-            {NACK, 30, 0x100, NACK_TRIMMED,         NO, NO, NO, 0x100, NO, true,  0x100, 1, false},
-            {NACK, 30, 0x100, NACK_TRIMMED_LASTHOP, NO, NO, NO, 0x100, NO, true,  0x100, 2, false},
-            {NACK, 30, 0x100, NACK_NO_BITMAP,       NO, NO, NO, 0x100, NO, true,  0x100, 3, false},
-            {NACK, 30, 0x100, NACK_NO_PKT_BUFFER,   NO, NO, NO, 0x100, NO, true,  0x100, 4, false},
-            {NACK, 30, 0x100, NACK_NO_RESOURCE,     NO, NO, NO, 0x100, NO, true,  0x100, 5, false},
-            {NACK, 30, 0x100, NACK_PSN_OOR_WINDOW,  NO, NO, NO, 0x100, NO, true,  0x100, 6, false},
-            {NACK, 30, 0x100, NACK_TRIMMED,         NO, NO, NO, 0x100, NO, true,  0x100, 7, false}, // MRC_REQ_MAX_RETRIES-th retry
+            {NACK, 30, 0x102, NACK_TRIMMED,         NO, NO, NO, 0x102, NO, true , 0x100, 0, false},
+            {NACK, 30, 0x102, NACK_TRIMMED_LASTHOP, NO, NO, NO, 0x102, NO, true , 0x100, 0, false},
+            {NACK, 30, 0x103, NACK_NO_BITMAP,       NO, NO, NO, 0x103, NO, true , 0x100, 0, false},
+            {NACK, 30, 0x104, NACK_NO_PKT_BUFFER,   NO, NO, NO, 0x104, NO, true , 0x100, 0, false},
+            {NACK, 30, 0x105, NACK_NO_RESOURCE,     NO, NO, NO, 0x105, NO, true , 0x100, 0, false},
+            {NACK, 30, 0x101, NACK_PSN_OOR_WINDOW,  NO, NO, NO, 0x101, NO, true , 0x100, 0, false},
+            {NACK, 30, 0x100, NACK_TRIMMED,         NO, NO, REARM, 0x100, NO, true,  0x100, 1, false},
+            {NACK, 30, 0x100, NACK_TRIMMED_LASTHOP, NO, NO, REARM, 0x100, NO, true,  0x100, 2, false},
+            {NACK, 30, 0x100, NACK_NO_BITMAP,       NO, NO, REARM, 0x100, NO, true,  0x100, 3, false},
+            {NACK, 30, 0x100, NACK_NO_PKT_BUFFER,   NO, NO, REARM, 0x100, NO, true,  0x100, 4, false},
+            {NACK, 30, 0x100, NACK_NO_RESOURCE,     NO, NO, REARM, 0x100, NO, true,  0x100, 5, false},
+            {NACK, 30, 0x100, NACK_PSN_OOR_WINDOW,  NO, NO, REARM, 0x100, NO, true,  0x100, 6, false},
+            {NACK, 30, 0x100, NACK_TRIMMED,         NO, NO, REARM, 0x100, NO, true,  0x100, 7, false}, // MRC_REQ_MAX_RETRIES-th retry
             {NACK, 30, 0x100, NACK_TRIMMED,         NO, NO, STOP, NO, REQ_ERR_RETRY_EXCEEDED, true, 0x100, 7, true},
             {NACK, 30, 0x100, NACK_TRIMMED,         NO, NO, NO, NO, NO, false, 0x100, 7, true},     // in ERROR
         }},
@@ -291,40 +292,40 @@ namespace
         {"EXT N04 NACK window boundaries", {{33, 0x100, 0x105, 0, true}}, {
             {NACK, 33, 0x0FF, NACK_TRIMMED, NO, NO, NO, NO,    NO, false, 0x100, 0, false}, // unack - 1: already acked
             {NACK, 33, 0x106, NACK_TRIMMED, NO, NO, NO, NO,    NO, false, 0x100, 0, false}, // max + 1: never sent
-            {NACK, 33, 0x105, NACK_TRIMMED, NO, NO, NO, 0x105, NO, false, 0x100, 0, false}, // = max_psn_sent
-            {NACK, 33, 0x100, NACK_TRIMMED, NO, NO, NO, 0x100, NO, true,  0x100, 1, false}, // = unack (head)
+            {NACK, 33, 0x105, NACK_TRIMMED, NO, NO, NO, 0x105, NO, true , 0x100, 0, false}, // = max_psn_sent
+            {NACK, 33, 0x100, NACK_TRIMMED, NO, NO, REARM, 0x100, NO, true,  0x100, 1, false}, // = unack (head)
         }},
         {"EXT N05 NACK window across the wrap", {{34, 0xFFFFFE, 0x000001, 0, true}}, {
             {NACK, 34, 0xFFFFFD, NACK_TRIMMED, NO, NO, NO, NO,       NO, false, 0xFFFFFE, 0, false},
             {NACK, 34, 0x000002, NACK_TRIMMED, NO, NO, NO, NO,       NO, false, 0xFFFFFE, 0, false},
             {NACK, 34, 0x7FFFFE, NACK_TRIMMED, NO, NO, NO, NO,       NO, false, 0xFFFFFE, 0, false},
-            {NACK, 34, 0xFFFFFF, NACK_TRIMMED, NO, NO, NO, 0xFFFFFF, NO, false, 0xFFFFFE, 0, false},
-            {NACK, 34, 0x000000, NACK_TRIMMED, NO, NO, NO, 0x000000, NO, false, 0xFFFFFE, 0, false},
-            {NACK, 34, 0x000001, NACK_TRIMMED, NO, NO, NO, 0x000001, NO, false, 0xFFFFFE, 0, false},
-            {NACK, 34, 0xFFFFFE, NACK_TRIMMED, NO, NO, NO, 0xFFFFFE, NO, true,  0xFFFFFE, 1, false},
+            {NACK, 34, 0xFFFFFF, NACK_TRIMMED, NO, NO, NO, 0xFFFFFF, NO, true , 0xFFFFFE, 0, false},
+            {NACK, 34, 0x000000, NACK_TRIMMED, NO, NO, NO, 0x000000, NO, true , 0xFFFFFE, 0, false},
+            {NACK, 34, 0x000001, NACK_TRIMMED, NO, NO, NO, 0x000001, NO, true , 0xFFFFFE, 0, false},
+            {NACK, 34, 0xFFFFFE, NACK_TRIMMED, NO, NO, REARM, 0xFFFFFE, NO, true,  0xFFFFFE, 1, false},
         }},
         // NETH.nack_psn is the PSN of the trimmed / lost packet (7.5.5.6): BTH.psn must not be used instead
         {"EXT N06 NETH.nack_psn wins over BTH.psn", {{35, 0x100, 0x105, 0, true}}, {
-            {NACK, 35, 0x101, NACK_TRIMMED, 0x100,    NO, NO, 0x101, NO, false, 0x100, 0, false},
-            {NACK, 35, 0x100, NACK_TRIMMED, 0x200,    NO, NO, 0x100, NO, true,  0x100, 1, false},
+            {NACK, 35, 0x101, NACK_TRIMMED, 0x100,    NO, NO, 0x101, NO, true , 0x100, 0, false},
+            {NACK, 35, 0x100, NACK_TRIMMED, 0x200,    NO, REARM, 0x100, NO, true,  0x100, 1, false},
             {NACK, 35, 0x200, NACK_TRIMMED, 0x100,    NO, NO, NO,    NO, false, 0x100, 1, false},
             {NACK, 35, 0x200, NACK_UNEXP_EVENT, 0x103, NO, NO, NO,   NO, false, 0x100, 1, false},
         }},
         {"EXT N07 retries reset when unack advances", {{36, 0x100, 0x105, 0, true}}, {
-            {NACK, 36, 0x100, NACK_TRIMMED, NO, NO,    NO,      0x100, NO, true,  0x100, 1, false},
-            {NACK, 36, 0x100, NACK_TRIMMED, NO, NO,    NO,      0x100, NO, true,  0x100, 2, false},
-            {NACK, 36, 0x100, NACK_TRIMMED, NO, NO,    NO,      0x100, NO, true,  0x100, 3, false},
+            {NACK, 36, 0x100, NACK_TRIMMED, NO, NO,    REARM,      0x100, NO, true,  0x100, 1, false},
+            {NACK, 36, 0x100, NACK_TRIMMED, NO, NO,    REARM,      0x100, NO, true,  0x100, 2, false},
+            {NACK, 36, 0x100, NACK_TRIMMED, NO, NO,    REARM,      0x100, NO, true,  0x100, 3, false},
             {ACK,  36, 0x0FF, A1F,          NO, 0x0FF, NO,      NO,    NO, false, 0x100, 3, false}, // stale: keeps retries
             {SACK, 36, 0x100, 0,            NO, NO,    RESTART, NO,    NO, true,  0x101, 0, false},
-            {NACK, 36, 0x101, NACK_TRIMMED, NO, NO,    NO,      0x101, NO, true,  0x101, 1, false},
+            {NACK, 36, 0x101, NACK_TRIMMED, NO, NO,    REARM,      0x101, NO, true,  0x101, 1, false},
             {ACK,  36, 0x101, A1F,          NO, 0x101, RESTART, NO,    NO, true,  0x102, 0, false},
             {NACK, 36, 0x101, NACK_TRIMMED, NO, NO,    NO,      NO,    NO, false, 0x102, 0, false}, // now acked
         }},
         // retries already at the limit: NACKs of later PSNs never consume one, never error
         {"EXT N08 non-head NACKs at the retry limit", {{37, 0x100, 0x105, 7, true}}, {
-            {NACK, 37, 0x101, NACK_TRIMMED, NO, NO, NO,   0x101, NO, false, 0x100, 7, false},
-            {NACK, 37, 0x105, NACK_TRIMMED, NO, NO, NO,   0x105, NO, false, 0x100, 7, false},
-            {NACK, 37, 0x101, NACK_TRIMMED, NO, NO, NO,   0x101, NO, false, 0x100, 7, false},
+            {NACK, 37, 0x101, NACK_TRIMMED, NO, NO, NO,   0x101, NO, true , 0x100, 7, false},
+            {NACK, 37, 0x105, NACK_TRIMMED, NO, NO, NO,   0x105, NO, true , 0x100, 7, false},
+            {NACK, 37, 0x101, NACK_TRIMMED, NO, NO, NO,   0x101, NO, true , 0x100, 7, false},
             {NACK, 37, 0x100, NACK_TRIMMED, NO, NO, STOP, NO,    REQ_ERR_RETRY_EXCEEDED, true, 0x100, 7, true},
         }},
         // local errors: once in ERROR, nothing more happens for the QP (not even a second error event)
@@ -376,7 +377,7 @@ namespace
             {TMO,  50, 0,     0,            NO, NO,    STOP,    NO,    REQ_ERR_TIMEOUT, true, 0x100, 0, true},
             {SACK, 51, 0x101, 0,            NO, NO,    RESTART, NO,    NO, true,  0x102, 0, false},
             {SACK, 50, 0x101, 0,            NO, NO,    NO,      NO,    NO, false, 0x100, 0, true},
-            {NACK, 51, 0x102, NACK_TRIMMED, NO, NO,    NO,      0x102, NO, true,  0x102, 1, false},
+            {NACK, 51, 0x102, NACK_TRIMMED, NO, NO,    REARM,      0x102, NO, true,  0x102, 1, false},
             {ACK,  50, 0x103, A1F,          NO, NO,    NO,      NO,    NO, false, 0x100, 0, true},
             {ACK,  51, 0x105, A1F,          NO, 0x105, STOP,    NO,    NO, true,  0x106, 0, false},
         }},
@@ -423,7 +424,8 @@ namespace
         if (tb.rx_req_fsm_2_transport_timer.size() != (s.timer == NO ? 0u : 1u)) fail("timer updates " + std::to_string(tb.rx_req_fsm_2_transport_timer.size()) + " != " + std::to_string(s.timer != NO));
         if (!tb.rx_req_fsm_2_transport_timer.empty()) {
             const rxTimerUpdate t = tb.rx_req_fsm_2_transport_timer.read();
-            if (t.qpn != q16 || t.stop != (s.timer == STOP)) fail("timer (" + hex(t.qpn) + ", stop " + hex(t.stop) + ") != (" + hex(q16) + ", stop " + hex(s.timer == STOP) + ")");
+            if (t.qpn != q16 || t.stop != (s.timer == STOP) || (!t.stop && t.keepRetries != (s.timer == REARM)))
+                fail("timer (" + hex(t.qpn) + ", stop " + hex(t.stop) + ", keep retries " + hex(t.keepRetries) + ") != (" + hex(q16) + ", stop " + hex(s.timer == STOP) + ", keep retries " + hex(s.timer == REARM) + ")");
         }
         if (tb.rx_req_fsm_2_retransmitter_req.size() != (s.rtx == NO ? 0u : 1u)) fail("retransmissions " + std::to_string(tb.rx_req_fsm_2_retransmitter_req.size()) + " != " + std::to_string(s.rtx != NO));
         if (!tb.rx_req_fsm_2_retransmitter_req.empty()) {
@@ -632,7 +634,8 @@ namespace
         if (tr[71].writes != expW) fail("writes are not retries 1..7 then ERROR");
         if (tr[71].rtx.size() != 7) fail("retransmissions " + std::to_string(tr[71].rtx.size()) + " != 7");
         if (tr[71].err != std::vector<std::string>{hex(REQ_ERR_RETRY_EXCEEDED) + "/" + hex(0x100) + "/" + hex(NACK_TRIMMED)}) fail("one RETRY_EXCEEDED error");
-        if (tr[71].timer != std::vector<std::string>{hex(1)}) fail("one timer stop");
+        // each of the 7 retried head NACKs re-arms the timer at the default value (7.4.4), the 8th stops it
+        if (tr[71].timer != std::vector<std::string>{hex(0), hex(0), hex(0), hex(0), hex(0), hex(0), hex(0), hex(1)}) fail("7 re-arms then one timer stop");
         tb.drainAll();
 
         // c) NACK head, SACK of the head, NACK of the new head, NACK of the old head: 1, reset, 1, ignored

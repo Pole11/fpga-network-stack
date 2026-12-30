@@ -227,33 +227,46 @@ void process_retransmissions(
 		}
 		break;
 	case RETRANS_1:
-		// walk the list until the requested psn
+		// walk the list (oldest first) until the requested psn. Selective (NACK, SACK loss detection): resend every entry
+		// whose psn is in the mask, stop once the mask is used up or the list is past psn + 63
 		if (!retrans_meta_table_2_process_retransmissions.empty())
 		{
 			retrans_meta_table_2_process_retransmissions.read(meta);
 			rt_state = MAIN;
 			if (meta.valid)
 			{
-				if (meta.psn == retrans.psn)
+				ap_uint<24> rel  = meta.psn - retrans.psn;           // offset from the first requested psn, mod 2^24
+				bool        hit  = retrans.single ? (rel < 64 && retrans.mask[rel(5, 0)] == 1) : (rel == 0);
+				bool        past = rel < 0x800000 && rel >= 64;      // the list is beyond psn + 63
+				if (hit)
 				{
 					std::cout << std::hex << "[process_retransmissions " << INSTID << "]: retransmitting psn " << meta.psn
-					          << (retrans.single ? " (single)" : "") << std::dec << std::endl;
+					          << (retrans.single ? " (selective)" : "") << std::dec << std::endl;
 					retransmitter_2_tx_req_wqe.write(retransEvent(meta.opCode, retrans.qpn, meta.localAddr, meta.remoteAddr, meta.length, meta.psn, meta.lst, meta.offs, meta.req));
-					if (!retrans.single && !meta.isTail)
+					if (retrans.single)
+						retrans.mask[rel(5, 0)] = 0;
+				}
+				if (!retrans.single && hit)
+				{
+					if (!meta.isTail)
 					{
 						process_retransmissions_2_retrans_meta_table.write(retransMetaReq(meta.next));
 						rt_state = RETRANS_2;   // go-back-N: everything up to the tail
 					}
 				}
-				else if (!meta.isTail)
+				else if (retrans.single && retrans.mask == 0)
+				{
+					// every requested psn resent
+				}
+				else if (!meta.isTail && !(retrans.single && past))
 				{
 					process_retransmissions_2_retrans_meta_table.write(retransMetaReq(meta.next));
 					rt_state = RETRANS_1;
 				}
 				else
 				{
-					std::cout << std::hex << "[process_retransmissions " << INSTID << "]: psn " << retrans.psn
-					          << " not in the list (already acknowledged), nothing to retransmit" << std::dec << std::endl;
+					std::cout << std::hex << "[process_retransmissions " << INSTID << "]: psn " << retrans.psn << " mask " << retrans.mask
+					          << " not (all) in the list (already acknowledged), nothing more to retransmit" << std::dec << std::endl;
 				}
 			}
 		}

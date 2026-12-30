@@ -59,6 +59,8 @@ struct stateTableEntry
 	ap_uint<3>	retryCounter;   // responder: RC NAK logic in rx_rsp_check
 	// requestor reliability state, written only by rx_req_fsm (and qp_ctrl at setup)
 	ap_uint<3>  req_retries;    // NACK retries since req_old_unack last advanced
+	ap_uint<MRC_MPR> req_rtxmap; // bit i = PSN req_old_unack + i was already retransmitted after a SACK hole or a NACK (7.4.5)
+	ap_uint<16> req_mpr;        // max_psn_range in packets: PSNs >= unack_psn + req_mpr are held back (7.4.4, 7.5.4)
 	qpState     state;          // RESET until set up, READY_SEND (RTS) after a full setup, ERROR when the requestor gives up
 };
 
@@ -150,19 +152,26 @@ struct rxStateReq
 //                  Advanced by the cack_psn of SACKs and transport ACKs.
 //   max_psn_sent = req_next_psn - 1 (req_next_psn is written by TX)
 //   retries      = NACK retries since unack_psn last advanced (Table 7-3)
+//   rtxmap       = bit i: PSN unack_psn + i was already retransmitted after a SACK hole or a NACK, so SACK loss
+//                  detection never retransmits it again (7.4.5). Shifted with unack_psn
+//   mpr          = max_psn_range in packets (7.4.4): MRC_MPR after setup, then SACK.mpr * 128
 //   error        = request only: move the QP to ERROR (Class B, Table 6-12)
 struct reqStateReq
 {
 	ap_uint<16> qpn;
 	ap_uint<24> unack_psn;
 	ap_uint<3>  retries;
+	ap_uint<MRC_MPR> rtxmap;
+	ap_uint<16> mpr;
 	bool        error;
 	bool        write;
 	reqStateReq() : write(false) {}
 	reqStateReq(ap_uint<16> qpn)
-		: qpn(qpn), unack_psn(0), retries(0), error(false), write(false) {}
+		: qpn(qpn), unack_psn(0), retries(0), rtxmap(0), mpr(MRC_MPR), error(false), write(false) {}
 	reqStateReq(ap_uint<16> qpn, ap_uint<24> unack, ap_uint<3> retries, bool error)
-		: qpn(qpn), unack_psn(unack), retries(retries), error(error), write(true) {}
+		: qpn(qpn), unack_psn(unack), retries(retries), rtxmap(0), mpr(MRC_MPR), error(error), write(true) {}
+	reqStateReq(ap_uint<16> qpn, ap_uint<24> unack, ap_uint<3> retries, ap_uint<MRC_MPR> rtxmap, ap_uint<16> mpr, bool error)
+		: qpn(qpn), unack_psn(unack), retries(retries), rtxmap(rtxmap), mpr(mpr), error(error), write(true) {}
 };
 
 struct reqStateRsp
@@ -170,10 +179,14 @@ struct reqStateRsp
 	ap_uint<24> unack_psn;
 	ap_uint<24> max_psn_sent;
 	ap_uint<3>  retries;
+	ap_uint<MRC_MPR> rtxmap;
+	ap_uint<16> mpr;
 	bool        valid; // the QP is in READY_SEND (not RESET, not ERROR)
 	reqStateRsp() {}
 	reqStateRsp(ap_uint<24> unack, ap_uint<24> maxSent, ap_uint<3> retries, bool valid)
-		: unack_psn(unack), max_psn_sent(maxSent), retries(retries), valid(valid) {}
+		: unack_psn(unack), max_psn_sent(maxSent), retries(retries), rtxmap(0), mpr(MRC_MPR), valid(valid) {}
+	reqStateRsp(ap_uint<24> unack, ap_uint<24> maxSent, ap_uint<3> retries, ap_uint<MRC_MPR> rtxmap, ap_uint<16> mpr, bool valid)
+		: unack_psn(unack), max_psn_sent(maxSent), retries(retries), rtxmap(rtxmap), mpr(mpr), valid(valid) {}
 };
 
 struct txStateReq
@@ -197,7 +210,7 @@ void state_table(	hls::stream<rxStateReq>& rx_rsp_check_2_state_table,
 					hls::stream<reqStateRsp>& state_table_2_rx_req_fsm,
 					hls::stream<stateTableEntry>& state_table_2_tx_hdr_bth,
 					hls::stream<stateTableEntry>& state_table_2_qp_ctrl,
-					hls::stream<qpStateEvent>& state_table_2_tx_req_wqe,
+					hls::stream<qpStateEvent>& state_table_2_tx_req_gate,
 					hls::stream<qpStateEvent>& m_axis_qp_state);
 
 
@@ -211,7 +224,7 @@ void state_table(
 	hls::stream<reqStateRsp>& state_table_2_rx_req_fsm,
 	hls::stream<stateTableEntry>& state_table_2_tx_hdr_bth,
 	hls::stream<stateTableEntry>& state_table_2_qp_ctrl,
-	hls::stream<qpStateEvent>& state_table_2_tx_req_wqe, // QP entered ERROR / full setup: flush its work requests (tx_req_wqe, retransmitter)
+	hls::stream<qpStateEvent>& state_table_2_tx_req_gate, // QP entered ERROR / full setup: reset the MPR window and flush its work requests (tx_req_gate, tx_req_wqe, retransmitter)
 	hls::stream<qpStateEvent>& m_axis_qp_state // the same events, for the host (cnfg_slave): is the QP in ERROR or not
 ) {
 #pragma HLS PIPELINE II=1
@@ -256,7 +269,7 @@ void state_table(
 				if (rxRequest.error)
 				{
 					if (state_table[rxRequest.qpn].state != ERROR) {
-						state_table_2_tx_req_wqe.write(qpStateEvent(rxRequest.qpn, true));
+						state_table_2_tx_req_gate.write(qpStateEvent(rxRequest.qpn, true));
 						m_axis_qp_state.write(qpStateEvent(rxRequest.qpn, true));
 					}
 					state_table[rxRequest.qpn].state                = ERROR; // incoming packets are dropped from now on
@@ -296,10 +309,12 @@ void state_table(
 		{
 			state_table[ctrlRequest.qpn].req_old_unack = ctrlRequest.unack_psn;
 			state_table[ctrlRequest.qpn].req_retries   = ctrlRequest.retries;
+			state_table[ctrlRequest.qpn].req_rtxmap    = ctrlRequest.rtxmap;
+			state_table[ctrlRequest.qpn].req_mpr       = ctrlRequest.mpr;
 			if (ctrlRequest.error)
 			{
 				if (state_table[ctrlRequest.qpn].state != ERROR) {
-					state_table_2_tx_req_wqe.write(qpStateEvent(ctrlRequest.qpn, true));
+					state_table_2_tx_req_gate.write(qpStateEvent(ctrlRequest.qpn, true));
 					m_axis_qp_state.write(qpStateEvent(ctrlRequest.qpn, true));
 				}
 				state_table[ctrlRequest.qpn].state     = ERROR; // 7.4.2, 7.5.3, Table 7-3: incoming packets are dropped from now on
@@ -308,8 +323,9 @@ void state_table(
 		else if (!ctrlRequest.write)
 		{
 			stateTableEntry entry = state_table[ctrlRequest.qpn % MAX_QPS];
-			state_table_2_rx_req_fsm.write(reqStateRsp(entry.req_old_unack, entry.req_next_psn - 1,
-			                                        entry.req_retries, entry.state == READY_SEND && ctrlRequest.qpn < MAX_QPS));
+			state_table_2_rx_req_fsm.write(reqStateRsp(entry.req_old_unack, entry.req_next_psn - 1, entry.req_retries,
+			                                        entry.req_rtxmap, entry.req_mpr,
+			                                        entry.state == READY_SEND && ctrlRequest.qpn < MAX_QPS));
 		}
 	}
 	else if (!tx_hdr_bth_2_state_table.empty())
@@ -339,6 +355,8 @@ void state_table(
 				state_table[ifRequest.qpn].req_old_unack = ifRequest.remote_psn;
 				state_table[ifRequest.qpn].req_old_valid = ifRequest.remote_psn;
 				state_table[ifRequest.qpn].req_retries = 0;
+				state_table[ifRequest.qpn].req_rtxmap  = 0;
+				state_table[ifRequest.qpn].req_mpr     = MRC_MPR; // until a SACK carries the responder's max_psn_range
 				state_table[ifRequest.qpn].retryCounter = 0xF;
 
 				state_table[ifRequest.qpn].resp_bitmap  = 0;
@@ -354,13 +372,14 @@ void state_table(
 				state_table[ifRequest.qpn].resp_recvs_posted = 0;
 				state_table[ifRequest.qpn].resp_recvs_used   = 0;
 				state_table[ifRequest.qpn].state = READY_SEND; // Coyote always sends new_state = 0: a full setup is the move to RTS
-				state_table_2_tx_req_wqe.write(qpStateEvent(ifRequest.qpn, false)); // what is left of the old connection is flushed
+				state_table_2_tx_req_gate.write(qpStateEvent(ifRequest.qpn, false)); // what is left of the old connection is flushed
 				m_axis_qp_state.write(qpStateEvent(ifRequest.qpn, false));
 			} else {
 				state_table[ifRequest.qpn].req_next_psn = ifRequest.remote_psn;
 				state_table[ifRequest.qpn].req_old_unack = ifRequest.remote_psn;
 				state_table[ifRequest.qpn].req_old_valid = ifRequest.remote_psn;
 				state_table[ifRequest.qpn].req_retries = 0;
+				state_table[ifRequest.qpn].req_rtxmap  = 0;
 			}
 		}
 		else if (!ifRequest.write)

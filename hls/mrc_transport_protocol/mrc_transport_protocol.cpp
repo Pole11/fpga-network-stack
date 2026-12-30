@@ -57,6 +57,7 @@ EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "rx/req/rx_req_fsm.hpp"
 #include "rx/req/rx_req_out.hpp"
 
+#include "tx/tx_req_gate.hpp"
 #include "tx/tx_req_wqe.hpp"
 #include "tx/tx_req_mem_read.hpp"
 #include "tx/tx_payload_split.hpp"
@@ -144,7 +145,15 @@ void mrc_transport_protocol(
 	#pragma HLS DATA_PACK variable=lmr_table_2_tx_req_wqe
 #endif
 
-	qp_ctrl<INSTID>(s_axis_qp_interface, state_table_2_qp_ctrl, qp_ctrl_2_state_table, qp_ctrl_2_msn_table, qp_ctrl_2_mr_table, qp_ctrl_2_lmr_table);
+#ifdef RETRANS_EN
+	static stream<timerCfgReq>         qp_ctrl_2_transport_timer("qp_ctrl_2_transport_timer");
+	#pragma HLS STREAM depth=2 variable=qp_ctrl_2_transport_timer
+#endif
+	qp_ctrl<INSTID>(s_axis_qp_interface, state_table_2_qp_ctrl, qp_ctrl_2_state_table, qp_ctrl_2_msn_table, qp_ctrl_2_mr_table, qp_ctrl_2_lmr_table
+#ifdef RETRANS_EN
+		, qp_ctrl_2_transport_timer
+#endif
+	);
 	mr_table<INSTID, 0>(rx_rsp_parse_reth_2_mr_table, mr_table_2_rx_rsp_parse_reth, qp_ctrl_2_mr_table);
 	mr_table<INSTID, 1>(tx_req_wqe_2_lmr_table, lmr_table_2_tx_req_wqe, qp_ctrl_2_lmr_table);
 
@@ -226,7 +235,10 @@ void mrc_transport_protocol(
 	static stream<reqErrEvent>         rx_req_fsm_2_rx_req_out("rx_req_fsm_2_rx_req_out");
 	static stream<wqeErr>              tx_req_wqe_2_rx_req_fsm("tx_req_wqe_2_rx_req_fsm");
 	static stream<retransRdInit>       tx_req_wqe_2_rx_req_out("tx_req_wqe_2_rx_req_out");
-	static stream<qpStateEvent>        state_table_2_tx_req_wqe("state_table_2_tx_req_wqe");
+	static stream<qpStateEvent>        state_table_2_tx_req_gate("state_table_2_tx_req_gate");
+	static stream<qpStateEvent>        tx_req_gate_2_tx_req_wqe_evt("tx_req_gate_2_tx_req_wqe_evt");
+	static stream<txMeta>              tx_req_gate_2_tx_req_wqe_meta("tx_req_gate_2_tx_req_wqe_meta");
+	static stream<mprWindowUpd>        rx_req_fsm_2_tx_req_gate("rx_req_fsm_2_tx_req_gate");
 	#pragma HLS STREAM depth=2 variable=rx_req_parse_2_rx_req_dispatch
 	#pragma HLS STREAM depth=8 variable=rx_req_dispatch_2_rx_req_fsm
 	#pragma HLS STREAM depth=2 variable=rx_req_fsm_2_state_table
@@ -234,7 +246,10 @@ void mrc_transport_protocol(
 	#pragma HLS STREAM depth=4 variable=rx_req_fsm_2_rx_req_out
 	#pragma HLS STREAM depth=2 variable=tx_req_wqe_2_rx_req_fsm
 	#pragma HLS STREAM depth=4 variable=tx_req_wqe_2_rx_req_out
-	#pragma HLS STREAM depth=4 variable=state_table_2_tx_req_wqe
+	#pragma HLS STREAM depth=4 variable=state_table_2_tx_req_gate
+	#pragma HLS STREAM depth=4 variable=tx_req_gate_2_tx_req_wqe_evt
+	#pragma HLS STREAM depth=2 variable=tx_req_gate_2_tx_req_wqe_meta
+	#pragma HLS STREAM depth=4 variable=rx_req_fsm_2_tx_req_gate
 #if defined( __VITIS_HLS__)
 	#pragma HLS aggregate variable=rx_req_parse_2_rx_req_dispatch compact=bit
 	#pragma HLS aggregate variable=rx_req_fsm_2_state_table compact=bit
@@ -288,6 +303,7 @@ void mrc_transport_protocol(
 		transport_timer_2_rx_req_fsm,
 #endif
 		tx_req_wqe_2_rx_req_fsm,
+		rx_req_fsm_2_tx_req_gate,
 		rx_req_fsm_2_rx_req_out
 	);
 
@@ -560,8 +576,11 @@ void mrc_transport_protocol(
 	#pragma HLS DATA_PACK variable=tx_hdr_bth_2_tx_out_data
 #endif
 
+	// MPR window (7.4.4): holds new work requests whose PSNs would go past unack_psn + max_psn_range
+	tx_req_gate<INSTID>(s_axis_sq_meta, rx_req_fsm_2_tx_req_gate, state_table_2_tx_req_gate, tx_req_gate_2_tx_req_wqe_meta, tx_req_gate_2_tx_req_wqe_evt);
+
 	tx_req_wqe<INSTID>(
-		s_axis_sq_meta,
+		tx_req_gate_2_tx_req_wqe_meta,
 #ifdef RETRANS_EN
 		retransmitter_2_tx_req_wqe,
 		tx_req_wqe_2_retrans_insert_merge,
@@ -571,7 +590,7 @@ void mrc_transport_protocol(
 		tx_req_wqe_2_rx_req_fsm,
 		tx_req_wqe_2_lmr_table,
 		lmr_table_2_tx_req_wqe,
-		state_table_2_tx_req_wqe,
+		tx_req_gate_2_tx_req_wqe_evt,
 #ifdef RETRANS_EN
 		tx_req_wqe_2_retransmitter,
 #endif
@@ -665,7 +684,7 @@ void mrc_transport_protocol(
 		state_table_2_rx_req_fsm,
 		state_table_2_tx_hdr_bth,
 		state_table_2_qp_ctrl,
-		state_table_2_tx_req_wqe,
+		state_table_2_tx_req_gate,
 		m_axis_qp_state
 	);
 
@@ -687,6 +706,7 @@ void mrc_transport_protocol(
 	transport_timer<INSTID>(
 		rx_req_fsm_2_transport_timer,
 		tx_hdr_ext_2_transport_timer,
+		qp_ctrl_2_transport_timer,
 		transport_timer_2_retransmitter,
 		transport_timer_2_rx_req_fsm
 	);

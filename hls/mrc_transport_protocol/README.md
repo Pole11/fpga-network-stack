@@ -53,13 +53,14 @@ Instances that have no process name of their own:
 | Which path a received packet takes | `rx/rx_parse_bth.hpp` |
 | PROBE parsing | `rx/rsp/rx_rsp_parse_probe.hpp` |
 | ACK, SACK, NACK and EP parsing | `rx/req/rx_req_parse.hpp`, `rx/req/rx_req_dispatch.hpp` |
-| ACK, SACK, NACK handling at the sender, retries, QP to ERROR | `rx/req/rx_req_fsm.hpp` |
+| ACK, SACK, NACK handling at the sender, retries, QP to ERROR, SACK loss detection, max_psn_range | `rx/req/rx_req_fsm.hpp` |
 | Completions to the host | `rx/req/rx_req_out.hpp` |
 | Which packet is sent next (priority) | `tx/tx_sched.hpp` |
 | How a header is built | `tx/tx_hdr_bth.hpp`, `tx/tx_hdr_ext.hpp` |
+| MPR window: new work requests held past unack_psn + max_psn_range | `tx/tx_req_gate.hpp` |
 | Work requests from the host, local buffer check | `tx/tx_req_wqe.hpp` |
 | QP commands from the host | `ctrl/qp_ctrl.hpp` |
-| Retransmission and timeouts | `reliability/` |
+| Retransmission and timeouts (Local ACK Timeout, Table 7-1) | `reliability/` |
 | IP TOS, DSCP values, limits | `mrc_config.hpp` |
 
 ## Data flow
@@ -84,7 +85,7 @@ messages of the QP and METH RQMSN the WRITEs with immediate (both start from 1 a
 `MRC_TX_TSETH` in `mrc_config.hpp` turns the TSETH off. A retransmission has the same headers, with BTH.rtx set.
 
 ```
-s_axis_sq_meta -> tx_req_wqe -> tx_req_mem_read -> m_axis_mem_read_cmd
+s_axis_sq_meta -> tx_req_gate -> tx_req_wqe -> tx_req_mem_read -> m_axis_mem_read_cmd
 s_axis_mem_read_data -> tx_payload_split -> make room for the header
 
 ACK, NACK, SACK (from rx_rsp_check, rx_rsp_fsm) and WRITE (from tx_req_wqe)
@@ -92,6 +93,24 @@ ACK, NACK, SACK (from rx_rsp_check, rx_rsp_fsm) and WRITE (from tx_req_wqe)
               -> tx_hdr_bth --------------------------------------------^
               -> conn_table -> tx_out_meta -> m_axis_tx_meta
 ```
+
+## Requestor reliability
+
+- **Local ACK Timeout** (`reliability/transport_timer.hpp`, 7.4.1, 7.4.2): one timer per QP. The first transmission and
+  the first `linear` retries wait `1.024 us * 2^timeout`, exponential retry `i` waits `2^(i+1)` times that (at most
+  `1.024 us * 2^24`). Every expiry resends from the oldest unacknowledged PSN (go-back-N). After `linear + exponential`
+  expiries without progress the QP goes to ERROR, unless `exponential = 25`. Progress clears the retries, a NACK or SACK
+  retransmission of the oldest PSN puts the timer back to the default value and keeps the retries (7.4.4).
+- **SACK loss detection** (`rx/req/rx_req_fsm.hpp`, 6.2.3, 7.4.5): a clear bit of the SACK bitmap is a lost PSN when it
+  is outstanding and at least `MRC_SACK_LOSS_THRESH` (16) PSNs below the highest PSN known to be received; a smaller gap is
+  taken as reordering. The per-QP `req_rtxmap` of `state_table` (bit i = `unack_psn + i`) records the PSNs already resent
+  after a SACK or a NACK, so a packet is resent at most once by SACK loss detection. The lost PSNs of one SACK go to the
+  retransmitter as one request (base PSN and 64-bit mask), resent in one walk of the QP's list with BTH.rtx set.
+- **MPR window** (`tx/tx_req_gate.hpp`, 7.4.4, 7.5.4): no new packet with PSN `>= unack_psn + max_psn_range` is sent.
+  `max_psn_range` is `MRC_MPR` after a full setup, then `128 * SACK.mpr` of a SACK that advances `cack_psn` (0 = keep).
+  The gate sits before `tx_req_wqe`, so ACK, SACK and NACK packets are never held behind a full window. It counts packets
+  itself (`ceil(len / PMTU)`, at least 1, for every WRITE) and learns from `rx_req_fsm` how many were acknowledged.
+  A full setup resets the window, ERROR opens it so that `tx_req_wqe` flushes what was held.
 
 ## Block diagrams
 
@@ -255,6 +274,7 @@ QP numbers of `MAX_QPS` or more are dropped. It sets how the QP behaves.
 | `0xBEEFC0DE` | `QP_CMD_MR_SET_KEY` | key the peer must put in the RETH = `r_key` |
 | `0xBEEFF00D` | `QP_CMD_MR_SET_REGION` | memory region for received WRITEs: base = `{remote_psn, local_psn}`, length = `r_key` |
 | `0xBEEF10CA` | `QP_CMD_LMR_SET_REGION` | local source buffer for sent WRITEs: base = `{remote_psn, local_psn}`, length = `r_key` |
+| `0xBEEF7140` | `QP_CMD_SET_ACK_TIMEOUT` | Local ACK Timeout (Table 7-1): `r_key[4:0]` timeout (1.024 us * 2^timeout), `r_key[7:5]` linear retries (0-7), `r_key[12:8]` exponential retries (0-25, 25 = infinite). A full setup sets the defaults of `mrc_config.hpp` (2^10, 3, 9) |
 
 `newState` is not used: a full setup always moves the QP to READY_SEND. Without a memory region, nothing is checked.
 
@@ -290,7 +310,11 @@ and `DBG_IBV` (debug streams).
 - Coyote must put the length of the whole work request in `imm` of a WRITE FIRST (`dreq_rdma_parser_wr.sv`), otherwise
   the RETH DMA length of multi-packet WRITEs is wrong and the responder NAKs them as a length error.
 - The TSETH tx_timestamp is taken in `tx_hdr_ext` from a cycle counter, not close to the wire, and is not used for RTT yet.
-- Probe responses are not matched, no fast loss detection from the SACK bitmap, no path skipping (entropy).
-- No congestion control, the SACK MPR field is not used to limit TX.
+- Probe responses are not matched, no path skipping (entropy, SACK.m), no reliability or EV probes are sent.
+- No congestion control (NSCC, section 8): a full MPR window blocks the new work requests of every QP behind it
+  (`tx_req_gate` has one queue), per-QP queues belong to the QP scheduler of the congestion control.
+- Retransmissions are not held back when a smaller `max_psn_range` puts them outside the window (7.5.4), and a NACKed
+  packet that a later SACK shows as received is still resent (7.4.4 SHOULD).
+- `QP_CMD_SET_REMOTE_PSN` does not reset the MPR window of `tx_req_gate`.
 - EP requests and responses are only printed.
 - The flow label part of the entropy is 0, the SACK and NACK `spdcid` is not checked.

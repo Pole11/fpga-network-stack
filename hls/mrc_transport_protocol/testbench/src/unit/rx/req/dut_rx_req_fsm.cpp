@@ -58,12 +58,13 @@ namespace
         hls::stream<retransmission>           rx_req_fsm_2_retransmitter_req;
         hls::stream<ap_uint<16> >             transport_timer_2_rx_req_fsm;
         hls::stream<wqeErr>                   tx_req_wqe_2_rx_req_fsm;
+        hls::stream<mprWindowUpd>             rx_req_fsm_2_tx_req_gate;
         hls::stream<reqErrEvent>              rx_req_fsm_2_rx_req_out;
 
         void tickOneCycle()
         {
             rx_req_fsm<DATA_WIDTH, RX_REQ_FSM_INSTID>(rx_req_dispatch_2_rx_req_fsm, state_table_2_rx_req_fsm, rx_req_fsm_2_state_table,
-                                                      rx_req_fsm_2_transport_timer, rx_req_fsm_2_retransmitter_upd, rx_req_fsm_2_retransmitter_req, transport_timer_2_rx_req_fsm, tx_req_wqe_2_rx_req_fsm, rx_req_fsm_2_rx_req_out);
+                                                      rx_req_fsm_2_transport_timer, rx_req_fsm_2_retransmitter_upd, rx_req_fsm_2_retransmitter_req, transport_timer_2_rx_req_fsm, tx_req_wqe_2_rx_req_fsm, rx_req_fsm_2_tx_req_gate, rx_req_fsm_2_rx_req_out);
         }
     };
 
@@ -213,7 +214,10 @@ namespace
 
         r = nackStep(tb, 8, 0x402, 0x400, 0x405, 7);
         expect("REQ 17 NACK not head, retries = max: retrans", r.retrans, 1);
-        expect("REQ 17 NACK not head, retries = max: writes",  r.writes, 0);
+        // one write: the retries stay at 7, rtxmap marks psn 0x402 as resent so SACK loss detection does not resend it (7.4.5)
+        expect("REQ 17 NACK not head, retries = max: writes",  r.writes, 1);
+        expect("REQ 17 NACK not head, retries = max: write.retries", r.write.retries, 7);
+        expect("REQ 17 NACK not head, retries = max: write.rtxmap",  r.write.rtxmap == ((ap_uint<MRC_MPR>) 1 << 2), 1);
         expect("REQ 17 NACK not head, retries = max: errors",  r.errors, 0);
 
         r = nackStep(tb, 8, 0x400, 0x400, 0x405, 3);

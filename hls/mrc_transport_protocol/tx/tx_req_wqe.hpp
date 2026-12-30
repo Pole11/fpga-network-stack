@@ -12,12 +12,12 @@ struct txWrState
 	ap_uint<16> imms;	// WRITEs with immediate sent: the next one has RQMSN imms + 1
 };
 
-// Takes the work requests of the host (s_axis_sq_meta) and the retransmissions of the retransmitter.
+// Takes the work requests of the host (s_axis_sq_meta, through tx_req_gate) and the retransmissions of the retransmitter.
 // For each WRITE it starts the memory read of the payload and sends the packet meta to tx_sched.
 // Work requests of a QP in ERROR, or that MRC does not support, are completed in error and not sent
 template <int INSTID = 0>
 void tx_req_wqe(
-	stream<txMeta>& s_axis_sq_meta,
+	stream<txMeta>& tx_req_gate_2_tx_req_wqe_meta,
 #ifdef RETRANS_EN
 	stream<retransEvent>& retransmitter_2_tx_req_wqe,
 	stream<retransAddrLen>& tx_req_wqe_2_retrans_insert_merge,
@@ -27,7 +27,7 @@ void tx_req_wqe(
 	stream<wqeErr>& tx_req_wqe_2_rx_req_fsm,                  // work request not sent: Local Operation Error - WQE / Local Memory Protection Error (Table 6-11)
 	stream<ap_uint<16> >& tx_req_wqe_2_lmr_table,            // local source buffer lookup, one per new Write work request
 	stream<mrEntry>& lmr_table_2_tx_req_wqe,
-	stream<qpStateEvent>& state_table_2_tx_req_wqe,           // QP entered ERROR / full setup (state_table)
+	stream<qpStateEvent>& tx_req_gate_2_tx_req_wqe_evt,           // QP entered ERROR / full setup (state_table, through tx_req_gate)
 #ifdef RETRANS_EN
 	stream<qpStateEvent>& tx_req_wqe_2_retransmitter,        // forwarded to the retransmitter once applied here
 #endif
@@ -123,9 +123,9 @@ void tx_req_wqe(
 			lmrHave  = false;
 		}
 	}
-	else if (!state_table_2_tx_req_wqe.empty())
+	else if (!tx_req_gate_2_tx_req_wqe_evt.empty())
 	{
-		state_table_2_tx_req_wqe.read(sev);
+		tx_req_gate_2_tx_req_wqe_evt.read(sev);
 		errWr = true; 
 		errQpn = sev.qpn % MAX_QPS; 
 		errVal = sev.error;
@@ -154,9 +154,9 @@ void tx_req_wqe(
 		tx_req_wqe_2_tx_req_mem_read.write(memCmdInternal(rev.op_code, rev.qpn, rev.localAddr, rev.length, PKG_INT, PKG_R, rev.offs));
 	}
 #endif
-	else if (!s_axis_sq_meta.empty())
+	else if (!tx_req_gate_2_tx_req_wqe_meta.empty())
 	{
-		s_axis_sq_meta.read(meta);
+		tx_req_gate_2_tx_req_wqe_meta.read(meta);
 		meta.op_code = (mrcOpCode) (meta.op_code | 0xC0); // Coyote posts the 5-bit RC operation code (as for ib_transport_protocol): add the MRC transport class
 
 		std::cout << std::dec << "[tx_req_wqe " << INSTID << "]: opcode: " << meta.op_code <<

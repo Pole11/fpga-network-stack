@@ -25,12 +25,13 @@ digraph ctrl_tables {
   "ext_rx_rsp_fsm__imm_table" [shape=box, style="rounded,filled,dashed", fillcolor="#e3f2fd", color="#78909c", fontcolor="#37474f", label=<<b><font point-size="15">rx_rsp_fsm</font></b>>];
   "ext_rx_rsp_fsm__msn_table" [shape=box, style="rounded,filled,dashed", fillcolor="#e3f2fd", color="#78909c", fontcolor="#37474f", label=<<b><font point-size="15">rx_rsp_fsm</font></b>>];
   "ext_rx_rsp_parse_reth__mr_table" [shape=box, style="rounded,filled,dashed", fillcolor="#e3f2fd", color="#78909c", fontcolor="#37474f", label=<<b><font point-size="15">rx_rsp_parse_reth</font></b>>];
+  "ext_transport_timer__qp_ctrl" [shape=box, style="rounded,filled,dashed", fillcolor="#fce4ec", color="#78909c", fontcolor="#37474f", label=<<b><font point-size="15">transport_timer</font></b>>];
   "ext_tx_hdr_bth__state_table" [shape=box, style="rounded,filled,dashed", fillcolor="#fff3e0", color="#78909c", fontcolor="#37474f", label=<<b><font point-size="15">tx_hdr_bth</font></b>>];
   "ext_tx_hdr_ext__conn_table" [shape=box, style="rounded,filled,dashed", fillcolor="#fff3e0", color="#78909c", fontcolor="#37474f", label=<<b><font point-size="15">tx_hdr_ext</font></b>>];
   "ext_tx_hdr_ext__msn_table" [shape=box, style="rounded,filled,dashed", fillcolor="#fff3e0", color="#78909c", fontcolor="#37474f", label=<<b><font point-size="15">tx_hdr_ext</font></b>>];
   "ext_tx_out_meta__conn_table" [shape=box, style="rounded,filled,dashed", fillcolor="#fff3e0", color="#78909c", fontcolor="#37474f", label=<<b><font point-size="15">tx_out_meta</font></b>>];
+  "ext_tx_req_gate__state_table" [shape=box, style="rounded,filled,dashed", fillcolor="#fff3e0", color="#78909c", fontcolor="#37474f", label=<<b><font point-size="15">tx_req_gate</font></b>>];
   "ext_tx_req_wqe__lmr_table" [shape=box, style="rounded,filled,dashed", fillcolor="#fff3e0", color="#78909c", fontcolor="#37474f", label=<<b><font point-size="15">tx_req_wqe</font></b>>];
-  "ext_tx_req_wqe__state_table" [shape=box, style="rounded,filled,dashed", fillcolor="#fff3e0", color="#78909c", fontcolor="#37474f", label=<<b><font point-size="15">tx_req_wqe</font></b>>];
   "ext_tx_sched__conn_table" [shape=box, style="rounded,filled,dashed", fillcolor="#fff3e0", color="#78909c", fontcolor="#37474f", label=<<b><font point-size="15">tx_sched</font></b>>];
   "qp_ctrl" -> "state_table" [label=<<font point-size="10">qp_ctrl_2_state_table</font><br/><font point-size="10" color="#b71c1c">ifStateReq</font>>, penwidth=1.0];
   "state_table" -> "qp_ctrl" [label=<<font point-size="10">state_table_2_qp_ctrl</font><br/><font point-size="10" color="#b71c1c">stateTableEntry</font>>, penwidth=1.0];
@@ -41,9 +42,10 @@ digraph ctrl_tables {
   "mr_table" -> "ext_rx_rsp_parse_reth__mr_table" [label=<<font point-size="10">mr_table_2_rx_rsp_parse_reth</font><br/><font point-size="10" color="#b71c1c">mrEntry</font>>, penwidth=1.0];
   "ext_tx_req_wqe__lmr_table" -> "lmr_table" [label=<<font point-size="10">tx_req_wqe_2_lmr_table</font><br/><font point-size="10" color="#b71c1c">ap_uint&lt;16&gt;</font>>, penwidth=1.0];
   "lmr_table" -> "ext_tx_req_wqe__lmr_table" [label=<<font point-size="10">lmr_table_2_tx_req_wqe</font><br/><font point-size="10" color="#b71c1c">mrEntry</font>>, penwidth=1.0];
+  "qp_ctrl" -> "ext_transport_timer__qp_ctrl" [label=<<font point-size="10">qp_ctrl_2_transport_timer</font><br/><font point-size="10" color="#b71c1c">timerCfgReq</font>>, penwidth=1.0];
   "ext_rx_req_fsm__state_table" -> "state_table" [label=<<font point-size="10">rx_req_fsm_2_state_table</font><br/><font point-size="10" color="#b71c1c">reqStateReq</font>>, penwidth=1.0];
   "state_table" -> "ext_rx_req_fsm__state_table" [label=<<font point-size="10">state_table_2_rx_req_fsm</font><br/><font point-size="10" color="#b71c1c">reqStateRsp</font>>, penwidth=1.0];
-  "state_table" -> "ext_tx_req_wqe__state_table" [label=<<font point-size="10">state_table_2_tx_req_wqe</font><br/><font point-size="10" color="#b71c1c">qpStateEvent</font>>, penwidth=1.0];
+  "state_table" -> "ext_tx_req_gate__state_table" [label=<<font point-size="10">state_table_2_tx_req_gate</font><br/><font point-size="10" color="#b71c1c">qpStateEvent</font>>, penwidth=1.0];
   "ext_rx_rsp_check__state_table" -> "state_table" [label=<<font point-size="10">rx_rsp_check_2_state_table</font><br/><font point-size="10" color="#b71c1c">rxStateReq</font>>, penwidth=1.0];
   "state_table" -> "ext_rx_rsp_check__state_table" [label=<<font point-size="10">state_table_2_rx_rsp_check</font><br/><font point-size="10" color="#b71c1c">rxStateRsp</font>>, penwidth=1.0];
   "msn_table" -> "ext_rx_rsp_fsm__msn_table" [label=<<font point-size="10">msn_table_2_rx_rsp_fsm</font><br/><font point-size="10" color="#b71c1c">dmaState</font>>, penwidth=1.0];

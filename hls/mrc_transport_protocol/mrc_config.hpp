@@ -80,11 +80,32 @@ const uint32_t MRC_REQ_IMM_HDR_SIZE = MRC_REQ_HDR_SIZE + IMMDT_SIZE;				// WRITE
 const int        MRC_TS_SHIFT = 5;
 const ap_uint<1> MRC_TS_TSR   = 0;
 
-// Local ACK timeout: retries of the transport timer
-const uint32_t RETRANS_RETRY_CNT = 12;
-const uint32_t RETRANS_S1 = 3;
-const uint32_t RETRANS_S2 = 3;
-const uint32_t RETRANS_S3 = 3;
+// Local ACK Timeout (7.4.1, 7.4.2, Table 7-1), per QP. Set by a full setup, changed with QP_CMD_SET_ACK_TIMEOUT.
+//   linear_ack_to = 1.024 us * 2^timeout, used for the first transmission and the first `linear` retries
+//   then `exponential` retries, retry i (from 0) waits min(linear_ack_to * 2^(i+1), 1.024 us * 2^24)
+//   after linear + exponential retries without progress the QP enters ERROR, unless exponential == 25 (infinite)
+#ifndef MRC_DEFAULT_ACK_TIMEOUT
+#define MRC_DEFAULT_ACK_TIMEOUT 10      // 1.024 us * 2^10 = 1.05 ms
+#endif
+#ifndef MRC_DEFAULT_LINEAR_RETRIES
+#define MRC_DEFAULT_LINEAR_RETRIES 3
+#endif
+#ifndef MRC_DEFAULT_EXP_RETRIES
+#define MRC_DEFAULT_EXP_RETRIES 9       // 3 + 9 = 12 retries, as many as the RC style timer had
+#endif
+#define MRC_MAX_LINEAR_RETRIES 7
+#define MRC_EXP_RETRIES_INFINITE 25
+#define MRC_ACK_TIMEOUT_MAX_EXP 24      // cap: 1.024 us * 2^24 (Table 7-1)
+#ifndef MRC_TIMER_CLK_NS
+#define MRC_TIMER_CLK_NS 6.4            // clock period the timer counts in (the old TIME_* constants assumed 6.4 ns too)
+#endif
+
+// SACK based fast loss detection (6.2.3, 7.4.5). A hole in the SACK bitmap is taken as lost once a packet at least
+// MRC_SACK_LOSS_THRESH PSNs above it has been received: spraying reorders packets by about one BDP, a smaller gap is
+// treated as reordering and left to later SACKs (or to the Local ACK Timeout). Implementation defined, tune per network
+#ifndef MRC_SACK_LOSS_THRESH
+#define MRC_SACK_LOSS_THRESH 16
+#endif
 
 // Requestor NACK retry limit (Table 7-3). Reset whenever the oldest unacked PSN advances
 const ap_uint<3> MRC_REQ_MAX_RETRIES = 7;

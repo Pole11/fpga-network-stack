@@ -5,11 +5,13 @@ digraph tx {
   edge [fontname="DejaVu Sans", color="#78909c", arrowsize=0.7];
   subgraph cluster_tx {
     label=<<b><font point-size="20">TX</font></b>>; labeljust=l; style="rounded,filled"; fillcolor="#fff3e0"; color="#90a4ae"; margin=14;
+    "tx_req_gate" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">tx_req_gate</font></b><br/><font point-size="11" color="#424242">Holds new work requests<br/>past unack_psn + MPR</font>>];
     "tx_req_wqe" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">tx_req_wqe</font></b><br/><font point-size="11" color="#424242">Host work requests and<br/>retransmissions, starts payload reads</font>>];
     "tx_req_mem_read" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">tx_req_mem_read</font></b><br/><font point-size="11" color="#424242">Memory read command<br/>for each payload</font>>];
     "tx_payload_split" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">tx_payload_split</font></b><br/><font point-size="11" color="#424242">Read payload to the shifter<br/>that makes room for its header</font>>];
     "tx_shift_aeth" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">tx_shift_aeth</font></b><br/><font point-size="11" color="#424242">lshiftWordByOctet<br/>Room for the AETH (4 B)</font>>];
-    "tx_shift_reth" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">tx_shift_reth</font></b><br/><font point-size="11" color="#424242">lshiftWordByOctet<br/>Room for the RETH (16 B)</font>>];
+    "tx_shift_reth" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">tx_shift_reth</font></b><br/><font point-size="11" color="#424242">lshiftWordByOctet<br/>Room for METH, TSETH, RETH (24 B)</font>>];
+    "tx_shift_reth_imm" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">tx_shift_reth_imm</font></b><br/><font point-size="11" color="#424242">lshiftWordByOctet<br/>Room for METH, TSETH, RETH, ImmDt (28 B)</font>>];
     "tx_sched" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">tx_sched</font></b><br/><font point-size="11" color="#424242">Picks the next packet:<br/>ACK, NACK, SACK or WRITE</font>>];
     "tx_hdr_ext" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">tx_hdr_ext</font></b><br/><font point-size="11" color="#424242">Builds RETH / AETH / SACK / NACK,<br/>gives the UDP length</font>>];
     "tx_payload_append" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">tx_payload_append</font></b><br/><font point-size="11" color="#424242">Joins header<br/>and payload</font>>];
@@ -32,6 +34,7 @@ digraph tx {
   "ext_conn_table__tx" [shape=box, style="rounded,filled,dashed", fillcolor="#fffde7", color="#78909c", fontcolor="#37474f", label=<<b><font point-size="15">conn_table</font></b>>];
   "ext_lmr_table__tx" [shape=box, style="rounded,filled,dashed", fillcolor="#fffde7", color="#78909c", fontcolor="#37474f", label=<<b><font point-size="15">lmr_table</font></b>>];
   "ext_msn_table__tx" [shape=box, style="rounded,filled,dashed", fillcolor="#fffde7", color="#78909c", fontcolor="#37474f", label=<<b><font point-size="15">msn_table</font></b>>];
+  "ext_qp_ctrl__reliability" [shape=box, style="rounded,filled,dashed", fillcolor="#ede7f6", color="#78909c", fontcolor="#37474f", label=<<b><font point-size="15">qp_ctrl</font></b>>];
   "ext_rx_ack_merge__tx" [shape=box, style="rounded,filled,dashed", fillcolor="#e3f2fd", color="#78909c", fontcolor="#37474f", label=<<b><font point-size="15">rx_ack_merge</font></b>>];
   "ext_rx_req_fsm__reliability" [shape=box, style="rounded,filled,dashed", fillcolor="#e8f5e9", color="#78909c", fontcolor="#37474f", label=<<b><font point-size="15">rx_req_fsm</font></b>>];
   "ext_rx_req_fsm__tx" [shape=box, style="rounded,filled,dashed", fillcolor="#e8f5e9", color="#78909c", fontcolor="#37474f", label=<<b><font point-size="15">rx_req_fsm</font></b>>];
@@ -41,9 +44,13 @@ digraph tx {
   "ext_state_table__tx" [shape=box, style="rounded,filled,dashed", fillcolor="#fffde7", color="#78909c", fontcolor="#37474f", label=<<b><font point-size="15">state_table</font></b>>];
   "tx_req_wqe" -> "ext_lmr_table__tx" [label=<<font point-size="10">tx_req_wqe_2_lmr_table</font><br/><font point-size="10" color="#b71c1c">ap_uint&lt;16&gt;</font>>, penwidth=1.0];
   "ext_lmr_table__tx" -> "tx_req_wqe" [label=<<font point-size="10">lmr_table_2_tx_req_wqe</font><br/><font point-size="10" color="#b71c1c">mrEntry</font>>, penwidth=1.0];
+  "ext_qp_ctrl__reliability" -> "transport_timer" [label=<<font point-size="10">qp_ctrl_2_transport_timer</font><br/><font point-size="10" color="#b71c1c">timerCfgReq</font>>, penwidth=1.0];
   "tx_req_wqe" -> "ext_rx_req_fsm__tx" [label=<<font point-size="10">tx_req_wqe_2_rx_req_fsm</font><br/><font point-size="10" color="#b71c1c">wqeErr</font>>, penwidth=1.0];
   "tx_req_wqe" -> "ext_rx_req_out__tx" [label=<<font point-size="10">tx_req_wqe_2_rx_req_out</font><br/><font point-size="10" color="#b71c1c">retransRdInit</font>>, penwidth=1.0];
-  "ext_state_table__tx" -> "tx_req_wqe" [label=<<font point-size="10">state_table_2_tx_req_wqe</font><br/><font point-size="10" color="#b71c1c">qpStateEvent</font>>, penwidth=1.0];
+  "ext_state_table__tx" -> "tx_req_gate" [label=<<font point-size="10">state_table_2_tx_req_gate</font><br/><font point-size="10" color="#b71c1c">qpStateEvent</font>>, penwidth=1.0];
+  "tx_req_gate" -> "tx_req_wqe" [label=<<font point-size="10">tx_req_gate_2_tx_req_wqe_evt</font><br/><font point-size="10" color="#b71c1c">qpStateEvent</font>>, penwidth=1.0];
+  "tx_req_gate" -> "tx_req_wqe" [label=<<font point-size="10">tx_req_gate_2_tx_req_wqe_meta</font><br/><font point-size="10" color="#b71c1c">txMeta</font>>, penwidth=1.0];
+  "ext_rx_req_fsm__tx" -> "tx_req_gate" [label=<<font point-size="10">rx_req_fsm_2_tx_req_gate</font><br/><font point-size="10" color="#b71c1c">mprWindowUpd</font>>, penwidth=1.0];
   "ext_rx_req_fsm__reliability" -> "transport_timer" [label=<<font point-size="10">rx_req_fsm_2_transport_timer</font><br/><font point-size="10" color="#b71c1c">rxTimerUpdate</font>>, penwidth=1.0];
   "tx_hdr_ext" -> "transport_timer" [label=<<font point-size="10">tx_hdr_ext_2_transport_timer</font><br/><font point-size="10" color="#b71c1c">ap_uint&lt;24&gt;</font>>, penwidth=1.0];
   "transport_timer" -> "ext_rx_req_fsm__reliability" [label=<<font point-size="10">transport_timer_2_rx_req_fsm</font><br/><font point-size="10" color="#b71c1c">ap_uint&lt;16&gt;</font>>, penwidth=1.0];
@@ -64,9 +71,11 @@ digraph tx {
   "tx_req_mem_read" -> "tx_payload_split" [label=<<font point-size="10">tx_req_mem_read_2_tx_payload_split</font><br/><font point-size="10" color="#b71c1c">pkgInfo</font>>, penwidth=1.0];
   "tx_payload_split" -> "tx_shift_aeth" [label=<<font point-size="10">tx_payload_split_2_tx_shift_aeth</font><br/><font point-size="10" color="#b71c1c">net_axis&lt;WIDTH&gt;</font>>, penwidth=2.4, color="#37474f"];
   "tx_payload_split" -> "tx_shift_reth" [label=<<font point-size="10">tx_payload_split_2_tx_shift_reth</font><br/><font point-size="10" color="#b71c1c">net_axis&lt;WIDTH&gt;</font>>, penwidth=2.4, color="#37474f"];
+  "tx_payload_split" -> "tx_shift_reth_imm" [label=<<font point-size="10">tx_payload_split_2_tx_shift_reth_imm</font><br/><font point-size="10" color="#b71c1c">net_axis&lt;WIDTH&gt;</font>>, penwidth=2.4, color="#37474f"];
   "tx_payload_split" -> "tx_payload_append" [label=<<font point-size="10">tx_payload_split_2_tx_payload_append</font><br/><font point-size="10" color="#b71c1c">net_axis&lt;WIDTH&gt;</font>>, penwidth=2.4, color="#37474f"];
   "tx_shift_aeth" -> "tx_payload_append" [label=<<font point-size="10">tx_shift_aeth_2_tx_payload_append</font><br/><font point-size="10" color="#b71c1c">net_axis&lt;WIDTH&gt;</font>>, penwidth=2.4, color="#37474f"];
   "tx_shift_reth" -> "tx_payload_append" [label=<<font point-size="10">tx_shift_reth_2_tx_payload_append</font><br/><font point-size="10" color="#b71c1c">net_axis&lt;WIDTH&gt;</font>>, penwidth=2.4, color="#37474f"];
+  "tx_shift_reth_imm" -> "tx_payload_append" [label=<<font point-size="10">tx_shift_reth_imm_2_tx_payload_append</font><br/><font point-size="10" color="#b71c1c">net_axis&lt;WIDTH&gt;</font>>, penwidth=2.4, color="#37474f"];
   "tx_sched" -> "tx_hdr_bth" [label=<<font point-size="10">tx_sched_2_tx_hdr_bth</font><br/><font point-size="10" color="#b71c1c">ibhMeta</font>>, penwidth=1.0];
   "tx_sched" -> "tx_hdr_ext" [label=<<font point-size="10">tx_sched_2_tx_hdr_ext_meta</font><br/><font point-size="10" color="#b71c1c">event</font>>, penwidth=1.0];
   "tx_sched" -> "tx_hdr_ext" [label=<<font point-size="10">tx_sched_2_tx_hdr_ext_sack</font><br/><font point-size="10" color="#b71c1c">sackEvent</font>>, penwidth=1.0];
@@ -87,7 +96,7 @@ digraph tx {
   "tx_hdr_bth" -> "tx_out_data" [label=<<font point-size="10">tx_hdr_bth_2_tx_out_data</font><br/><font point-size="10" color="#b71c1c">BaseTransportHeader&lt;WIDTH&gt;</font>>, penwidth=1.0];
   "ext_conn_table__tx" -> "tx_out_meta" [label=<<font point-size="10">conn_table_2_tx_out_meta</font><br/><font point-size="10" color="#b71c1c">connTableEntry</font>>, penwidth=1.0];
   "tx_out_meta" -> "tx_hdr_bth" [label=<<font point-size="10">tx_out_meta_2_tx_hdr_bth</font><br/><font point-size="10" color="#b71c1c">ap_uint&lt;24&gt;</font>>, penwidth=1.0];
-  "s_axis_sq_meta" -> "tx_req_wqe" [label=<<font point-size="10" color="#b71c1c">txMeta</font>>, penwidth=1.0];
+  "s_axis_sq_meta" -> "tx_req_gate" [label=<<font point-size="10" color="#b71c1c">txMeta</font>>, penwidth=1.0];
   "s_axis_mem_read_data" -> "tx_payload_split" [label=<<font point-size="10" color="#b71c1c">net_axis&lt;WIDTH&gt;</font>>, penwidth=2.4, color="#37474f"];
   "tx_out_data" -> "m_axis_tx_data" [label=<<font point-size="10" color="#b71c1c">net_axis&lt;WIDTH&gt;</font>>, penwidth=2.4, color="#37474f"];
   "tx_out_meta" -> "m_axis_tx_meta" [label=<<font point-size="10" color="#b71c1c">ipUdpMeta</font>>, penwidth=1.0];

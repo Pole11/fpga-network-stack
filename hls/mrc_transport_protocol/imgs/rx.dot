@@ -44,6 +44,7 @@ digraph rx {
   "ext_state_table__rx_req" [shape=box, style="rounded,filled,dashed", fillcolor="#fffde7", color="#78909c", fontcolor="#37474f", label=<<b><font point-size="15">state_table</font></b>>];
   "ext_state_table__rx_rsp" [shape=box, style="rounded,filled,dashed", fillcolor="#fffde7", color="#78909c", fontcolor="#37474f", label=<<b><font point-size="15">state_table</font></b>>];
   "ext_transport_timer__rx_req" [shape=box, style="rounded,filled,dashed", fillcolor="#fce4ec", color="#78909c", fontcolor="#37474f", label=<<b><font point-size="15">transport_timer</font></b>>];
+  "ext_tx_req_gate__rx_req" [shape=box, style="rounded,filled,dashed", fillcolor="#fff3e0", color="#78909c", fontcolor="#37474f", label=<<b><font point-size="15">tx_req_gate</font></b>>];
   "ext_tx_req_wqe__rx_req" [shape=box, style="rounded,filled,dashed", fillcolor="#fff3e0", color="#78909c", fontcolor="#37474f", label=<<b><font point-size="15">tx_req_wqe</font></b>>];
   "ext_tx_sched__rx_rsp" [shape=box, style="rounded,filled,dashed", fillcolor="#fff3e0", color="#78909c", fontcolor="#37474f", label=<<b><font point-size="15">tx_sched</font></b>>];
   "rx_rsp_parse_reth" -> "ext_mr_table__rx_rsp" [label=<<font point-size="10">rx_rsp_parse_reth_2_mr_table</font><br/><font point-size="10" color="#b71c1c">ap_uint&lt;16&gt;</font>>, penwidth=1.0];
@@ -70,6 +71,7 @@ digraph rx {
   "rx_req_fsm" -> "rx_req_out" [label=<<font point-size="10">rx_req_fsm_2_rx_req_out</font><br/><font point-size="10" color="#b71c1c">reqErrEvent</font>>, penwidth=1.0];
   "ext_tx_req_wqe__rx_req" -> "rx_req_fsm" [label=<<font point-size="10">tx_req_wqe_2_rx_req_fsm</font><br/><font point-size="10" color="#b71c1c">wqeErr</font>>, penwidth=1.0];
   "ext_tx_req_wqe__rx_req" -> "rx_req_out" [label=<<font point-size="10">tx_req_wqe_2_rx_req_out</font><br/><font point-size="10" color="#b71c1c">retransRdInit</font>>, penwidth=1.0];
+  "rx_req_fsm" -> "ext_tx_req_gate__rx_req" [label=<<font point-size="10">rx_req_fsm_2_tx_req_gate</font><br/><font point-size="10" color="#b71c1c">mprWindowUpd</font>>, penwidth=1.0];
   "rx_req_fsm" -> "ext_transport_timer__rx_req" [label=<<font point-size="10">rx_req_fsm_2_transport_timer</font><br/><font point-size="10" color="#b71c1c">rxTimerUpdate</font>>, penwidth=1.0];
   "ext_transport_timer__rx_req" -> "rx_req_fsm" [label=<<font point-size="10">transport_timer_2_rx_req_fsm</font><br/><font point-size="10" color="#b71c1c">ap_uint&lt;16&gt;</font>>, penwidth=1.0];
   "rx_req_fsm" -> "ext_retransmitter__rx_req" [label=<<font point-size="10">rx_req_fsm_2_retransmitter_upd</font><br/><font point-size="10" color="#b71c1c">retransUpdate</font>>, penwidth=1.0];

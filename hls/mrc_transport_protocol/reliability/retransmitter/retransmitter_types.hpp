@@ -66,14 +66,18 @@ struct retransmission
 {
 	ap_uint<16> qpn;
 	ap_uint<24> psn;
-	bool        single; // true: resend only psn (MRC NACK); false: go-back-N from psn (timer)
-	retransmission() : single(false) {}
+	bool        single; // true: resend only the PSNs selected by mask (MRC NACK, SACK loss detection); false: go-back-N from psn (timer)
+	ap_uint<64> mask;   // single only: bit i = resend PSN psn + i
+	retransmission() : single(false), mask(0) {}
 	retransmission(ap_uint<16> qpn)
-		:qpn(qpn), psn(0), single(false) {}
+		:qpn(qpn), psn(0), single(false), mask(0) {}
 	retransmission(ap_uint<16> qpn, ap_uint<24> psn)
-		:qpn(qpn), psn(psn), single(false) {}
+		:qpn(qpn), psn(psn), single(false), mask(0) {}
 	retransmission(ap_uint<16> qpn, ap_uint<24> psn, bool single)
-		:qpn(qpn), psn(psn), single(single) {}
+		:qpn(qpn), psn(psn), single(single), mask(1) {}
+	// selective: every PSN base + i with mask[i] set, in one walk of the QP's list
+	retransmission(ap_uint<16> qpn, ap_uint<24> base, ap_uint<64> mask)
+		:qpn(qpn), psn(base), single(true), mask(mask) {}
 };
 
 struct retransMeta
