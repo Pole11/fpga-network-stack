@@ -62,6 +62,7 @@ const uint64_t QP_CMD_MR_SET_KEY     = 0xBEEFC0DE; // memory region key = r_key
 const uint64_t QP_CMD_MR_SET_REGION  = 0xBEEFF00D; // memory region base = {remote_psn, local_psn}, length = r_key
 const uint64_t QP_CMD_LMR_SET_REGION = 0xBEEF10CA; // local source buffer base = {remote_psn, local_psn}, length = r_key
 const uint64_t QP_CMD_SET_ACK_TIMEOUT = 0xBEEF7140; // Local ACK Timeout (Table 7-1): r_key[4:0] timeout, r_key[7:5] linear, r_key[12:8] exponential retries
+const uint64_t QP_CMD_SET_DYNAMIC_MPR = 0xBEEFD1A9; // Dynamic MPR (7.5.4): r_key[0] = 1 if both peers support it, 0 otherwise. Off after a full setup
 
 // s_axis_qp_conn_interface: where the replies and requests of a QP go
 struct ifConnReq

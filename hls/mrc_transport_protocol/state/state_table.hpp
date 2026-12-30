@@ -61,6 +61,7 @@ struct stateTableEntry
 	ap_uint<3>  req_retries;    // NACK retries since req_old_unack last advanced
 	ap_uint<MRC_MPR> req_rtxmap; // bit i = PSN req_old_unack + i was already retransmitted after a SACK hole or a NACK (7.4.5)
 	ap_uint<16> req_mpr;        // max_psn_range in packets: PSNs >= unack_psn + req_mpr are held back (7.4.4, 7.5.4)
+	bool        dyn_mpr;        // Dynamic MPR negotiated (7.5.4): SACK.mpr is sent and used. Written only by qp_ctrl, false after a full setup
 	qpState     state;          // RESET until set up, READY_SEND (RTS) after a full setup, ERROR when the requestor gives up
 };
 
@@ -73,6 +74,8 @@ struct ifStateReq
 	bool 		selective_update_remote_psn;
 	bool		post_recv; // set resp_recvs_posted to recvs (the new total, computed by qp_ctrl)
 	ap_uint<16> recvs;
+	bool		set_dyn_mpr = false; // set only dyn_mpr (dynMpr())
+	bool		dyn_mpr = false;
 	bool		write;
 
 	ifStateReq() {}
@@ -84,6 +87,16 @@ struct ifStateReq
 		:qpn(qpn), remote_psn(rpsn), selective_update_remote_psn(selective_update_rpsn), post_recv(false), write(true) {}
 	ifStateReq(ap_uint<16> qpn, ap_uint<16> recvs)
 		:qpn(qpn), selective_update_remote_psn(false), post_recv(true), recvs(recvs), write(true) {}
+	// Dynamic MPR on or off, nothing else changes
+	static ifStateReq dynMpr(ap_uint<16> qpn, bool enable)
+	{
+	#pragma HLS inline
+		ifStateReq r(qpn, (ap_uint<16>) 0);
+		r.post_recv   = false;
+		r.set_dyn_mpr = true;
+		r.dyn_mpr     = enable;
+		return r;
+	}
 };
 
 struct rxStateRsp
@@ -106,6 +119,7 @@ struct rxStateRsp
 	ap_uint<16> rqmsn; // RQMSN of the oldest WriteIMM not completed yet: its ImmDt slot is the head of the ring (6.3.3)
 	ap_uint<16> recvsPosted;
 	ap_uint<16> recvsUsed;
+	bool dynMpr = false; // Dynamic MPR negotiated: the SACKs carry max_psn_range (7.5.4)
 	bool valid; // the QP exists and has been set up
 
 	rxStateRsp() {}
@@ -154,7 +168,7 @@ struct rxStateReq
 //   retries      = NACK retries since unack_psn last advanced (Table 7-3)
 //   rtxmap       = bit i: PSN unack_psn + i was already retransmitted after a SACK hole or a NACK, so SACK loss
 //                  detection never retransmits it again (7.4.5). Shifted with unack_psn
-//   mpr          = max_psn_range in packets (7.4.4): MRC_MPR after setup, then SACK.mpr * 128
+//   mpr          = max_psn_range in packets (7.4.4): MRC_MPR after setup, then SACK.mpr * 128 if Dynamic MPR is on
 //   error        = request only: move the QP to ERROR (Class B, Table 6-12)
 struct reqStateReq
 {
@@ -181,6 +195,7 @@ struct reqStateRsp
 	ap_uint<3>  retries;
 	ap_uint<MRC_MPR> rtxmap;
 	ap_uint<16> mpr;
+	bool        dynMpr = false; // Dynamic MPR negotiated: SACK.mpr is used (7.5.4)
 	bool        valid; // the QP is in READY_SEND (not RESET, not ERROR)
 	reqStateRsp() {}
 	reqStateRsp(ap_uint<24> unack, ap_uint<24> maxSent, ap_uint<3> retries, bool valid)
@@ -297,6 +312,7 @@ void state_table(
 				rsp.rqmsn = entry.resp_rqmsn;
 				rsp.recvsPosted       = entry.resp_recvs_posted;
 				rsp.recvsUsed         = entry.resp_recvs_used;
+				rsp.dynMpr            = entry.dyn_mpr;
 				rsp.valid             = entry.state == READY_SEND && rxRequest.qpn < MAX_QPS;
 				state_table_2_rx_rsp_check.write(rsp);
 			}
@@ -323,9 +339,10 @@ void state_table(
 		else if (!ctrlRequest.write)
 		{
 			stateTableEntry entry = state_table[ctrlRequest.qpn % MAX_QPS];
-			state_table_2_rx_req_fsm.write(reqStateRsp(entry.req_old_unack, entry.req_next_psn - 1, entry.req_retries,
-			                                        entry.req_rtxmap, entry.req_mpr,
-			                                        entry.state == READY_SEND && ctrlRequest.qpn < MAX_QPS));
+			reqStateRsp rsp(entry.req_old_unack, entry.req_next_psn - 1, entry.req_retries, entry.req_rtxmap, entry.req_mpr,
+			                entry.state == READY_SEND && ctrlRequest.qpn < MAX_QPS);
+			rsp.dynMpr = entry.dyn_mpr;
+			state_table_2_rx_req_fsm.write(rsp);
 		}
 	}
 	else if (!tx_hdr_bth_2_state_table.empty())
@@ -348,6 +365,8 @@ void state_table(
 			std::cout << std::hex << "[state_table " << INSTID << "]: setup new connection, psn " << ifRequest.remote_psn << std::endl;
 			if (ifRequest.post_recv) { // receive WQEs posted by software: recvs is the new total, qp_ctrl is the only writer
 				state_table[ifRequest.qpn].resp_recvs_posted = ifRequest.recvs;
+			} else if (ifRequest.set_dyn_mpr) {
+				state_table[ifRequest.qpn].dyn_mpr = ifRequest.dyn_mpr;
 			} else if (!ifRequest.selective_update_remote_psn) {
 				state_table[ifRequest.qpn].resp_epsn = ifRequest.local_psn;
 				state_table[ifRequest.qpn].resp_old_outstanding = ifRequest.local_psn;
@@ -356,7 +375,8 @@ void state_table(
 				state_table[ifRequest.qpn].req_old_valid = ifRequest.remote_psn;
 				state_table[ifRequest.qpn].req_retries = 0;
 				state_table[ifRequest.qpn].req_rtxmap  = 0;
-				state_table[ifRequest.qpn].req_mpr     = MRC_MPR; // until a SACK carries the responder's max_psn_range
+				state_table[ifRequest.qpn].req_mpr     = MRC_MPR; // with Dynamic MPR, until a SACK carries the responder's max_psn_range
+				state_table[ifRequest.qpn].dyn_mpr     = false;   // QP_CMD_SET_DYNAMIC_MPR after the setup turns it on
 				state_table[ifRequest.qpn].retryCounter = 0xF;
 
 				state_table[ifRequest.qpn].resp_bitmap  = 0;

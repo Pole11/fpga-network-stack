@@ -112,7 +112,7 @@ void tx_hdr_ext(
 				sackHeader.setPdcids(remoteQpn(15, 0), sev.qpn(15, 0)); // Table 7-15: spdcid = requestor QP, dpdcid = responder QP
 				sackHeader.setCackPsn(sev.cack);
 				sackHeader.setCc(MRC_CC_TYPE_DEFAULT, 0);
-				sackHeader.setMpr(MRC_MPR_FIELD);
+				sackHeader.setMpr(sev.mpr);
 				sackHeader.setSackOffset(sev.sackOffset);
 				sackHeader.setSackBitmap(sev.sackBitmap);
 				sackHeader.setCcState(sev.txTimestamp, sev.oooCount, false, 0, sev.rcvdBytes); // no responder flow control (7.5.1)

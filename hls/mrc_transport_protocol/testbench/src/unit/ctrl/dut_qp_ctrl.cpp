@@ -79,7 +79,7 @@ namespace
         e.resp_epsn = 0; e.resp_old_outstanding = 0; e.resp_bitmap = 0; e.resp_lastmap = 0; e.resp_immmap = 0;
         e.resp_prev_ar = false; e.resp_max_rcv_psn = 0; e.resp_lowest_unsacked_psn = 0; e.resp_rcvd_bytes = 0;
         e.resp_sack_trigger_cnt = 0; e.resp_rqmsn = 0; e.resp_recvs_posted = 0; e.resp_recvs_used = 0;
-        e.req_next_psn = 0; e.req_old_unack = 0; e.req_old_valid = 0; e.retryCounter = 0; e.req_retries = 0; e.state = RESET;
+        e.req_next_psn = 0; e.req_old_unack = 0; e.req_old_valid = 0; e.retryCounter = 0; e.req_retries = 0; e.dyn_mpr = false; e.state = RESET;
         return e;
     }
 
@@ -514,6 +514,7 @@ namespace
             {"st.req_old_valid", e.req_old_valid.to_string(16)},
             {"st.retryCounter", e.retryCounter.to_string(16)},
             {"st.req_retries", e.req_retries.to_string(16)},
+            {"st.dyn_mpr", std::to_string(e.dyn_mpr)},
             {"st.state", std::to_string((int) e.state)},
             {"rx valid", std::to_string(v.rxValid)},
             {"ctrl valid", std::to_string(v.ctrlValid)},
@@ -830,6 +831,39 @@ namespace
         return 0;
     }
 
+    // Dynamic MPR: only the bit of that QP changes (r_key[0]), both readers see it, a full setup turns it off
+    int pipeDynamicMpr(QpConfigTestBench& tb, const std::function<void(const std::string&)>& fail)
+    {
+        auto readers = [&](uint16_t q, bool exp, const std::string& label) {
+            tb.rx_rsp_check_2_state_table.write(rxStateReq(q, false));
+            tb.rx_req_fsm_2_state_table.write(reqStateReq(q));
+            tb.settle(4);
+            if (tb.state_table_2_rx_rsp_check.empty() || tb.state_table_2_rx_req_fsm.empty()) { fail(label + ": no answer"); return; }
+            if (tb.state_table_2_rx_rsp_check.read().dynMpr != exp) fail(label + ": wrong bit for the responder");
+            if (tb.state_table_2_rx_req_fsm.read().dynMpr != exp)   fail(label + ": wrong bit for the requestor");
+        };
+        std::vector<QpView> before;
+        for (uint16_t q : PIPE_QPS) before.push_back(readView(tb, q));
+        for (uint32_t key : {1u, 0xFFFFFFFEu, 0xFFFFFFFFu}) { // on, off, on: only bit 0 counts
+            tb.s_axis_qp_interface.write(qpContext(READY_RECV, QP_X, 0x123456, 0x654321, key, QP_CMD_SET_DYNAMIC_MPR));
+            tb.settle(20);
+            for (size_t i = 0; i < sizeof(PIPE_QPS) / sizeof(PIPE_QPS[0]); ++i) {
+                const uint16_t q = PIPE_QPS[i];
+                QpView exp = before[i];
+                if (q == QP_X) exp.st.dyn_mpr = key & 1;
+                expectView(fail, "QP " + std::to_string(q) + " r_key " + hex(key), readView(tb, q), exp);
+                readers(q, q == QP_X && (key & 1), "QP " + std::to_string(q) + " r_key " + hex(key));
+            }
+        }
+        expectEvents(fail, tb, {});
+        tb.s_axis_qp_interface.write(qpContext(READY_RECV, QP_X, 0x0F0F0F, 0x0E0E0E, 0xBB000007, 0x70000));
+        tb.settle(20);
+        expectEvents(fail, tb, {qpStateEvent(QP_X, false)});
+        readers(QP_X, false, "QP X after a full setup");
+        dirtyQp(tb, QP_X);
+        return 0;
+    }
+
     // MR commands: each reaches its own table only, the key alone does not register a region
     int pipeMrCommands(QpConfigTestBench& tb, const std::function<void(const std::string&)>& fail)
     {
@@ -939,6 +973,7 @@ namespace
         {.name = "QPCFG 08 MR commands reach one table each",      .run = pipeMrCommands},
         {.name = "QPCFG 09 setup from ERROR",                      .run = pipeSetupFromError},
         {.name = "QPCFG 10 every QP holds its own values",         .run = pipeAllQps},
+        {.name = "QPCFG 10b Dynamic MPR",                          .run = pipeDynamicMpr},
     };
 
     // qpn >= MAX_QPS from the host: no valid QP may change in any table, and no state event (run in a child process)

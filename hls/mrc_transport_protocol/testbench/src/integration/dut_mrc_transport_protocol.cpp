@@ -612,7 +612,7 @@ namespace
             if (h.getSpdcid() != remote)               fail("spdcid " + hex(h.getSpdcid().to_uint()) + " != remote (requestor) QPN " + hex(remote));
             if (bthPsn != h.getCackPsn())              fail("BTH psn " + hex(bthPsn) + " != cack_psn " + hex(h.getCackPsn().to_uint()));
             if (bthA)                                  fail("BTH a = 1 on a SACK");
-            if (h.getMpr() != MRC_MPR_FIELD)           fail("mpr " + hex(h.getMpr().to_uint()));
+            if (h.getMpr() != 0)                       fail("mpr " + hex(h.getMpr().to_uint()));
             if (h.getCcType() != MRC_CC_TYPE_DEFAULT)  fail("cc_type " + hex(h.getCcType().to_uint()));
             if (h.getCcFlags() != 0)                   fail("cc_fl " + hex(h.getCcFlags().to_uint()));
             if (h.getEntropy() != REMOTE_UDP_PORT)     fail("entropy " + hex(h.getEntropy().to_uint()) + " != UDP source port");

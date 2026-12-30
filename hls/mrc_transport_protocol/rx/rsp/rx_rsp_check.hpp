@@ -28,6 +28,7 @@ inline sackEvent mrcMakeSack(rxStateRsp& s, ap_uint<24> qpn, ap_uint<24> cack)
 	e.sackBitmap = map >> offset;
 	e.oooCount   = ooo;
 	e.rcvdBytes  = (s.rcvdBytes + 255) >> 8;
+	e.mpr        = s.dynMpr ? MRC_MPR_FIELD : (ap_uint<8>) 0; // MUST be 0 without Dynamic MPR (7.5.4)
 
 	s.lowestUnsackedPsn += 64;
 	s.sackTriggerCnt     = 0;

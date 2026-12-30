@@ -309,7 +309,8 @@ struct sackEvent
 	ap_uint<16> txTimestamp;  // reflected TSETH tx_timestamp, 0 if none
 	ap_uint<15> oooCount;     // rx_ooo_count
 	ap_uint<24> rcvdBytes;    // rx_rcvd_bytes in 256 B units, rounded up
-	sackEvent() : entropy(0), m(SACK_M_NONE), pr(false), rtx(false), txTimestamp(0) {}
+	ap_uint<8>  mpr;          // max_psn_range in units of 128 packets, 0 if Dynamic MPR is not negotiated (7.5.4)
+	sackEvent() : entropy(0), m(SACK_M_NONE), pr(false), rtx(false), txTimestamp(0), mpr(0) {}
 };
 
 // rx_rsp_check -> tx_sched -> tx_hdr_ext: one NACK, with its final field values (7.5.3)

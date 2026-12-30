@@ -107,7 +107,9 @@ ACK, NACK, SACK (from rx_rsp_check, rx_rsp_fsm) and WRITE (from tx_req_wqe)
   after a SACK or a NACK, so a packet is resent at most once by SACK loss detection. The lost PSNs of one SACK go to the
   retransmitter as one request (base PSN and 64-bit mask), resent in one walk of the QP's list with BTH.rtx set.
 - **MPR window** (`tx/tx_req_gate.hpp`, 7.4.4, 7.5.4): no new packet with PSN `>= unack_psn + max_psn_range` is sent.
-  `max_psn_range` is `MRC_MPR` after a full setup, then `128 * SACK.mpr` of a SACK that advances `cack_psn` (0 = keep).
+  `max_psn_range` is `MRC_MPR` after a full setup. Dynamic MPR (7.5.4) is a per-QP setting, off after a full setup and
+  changed with `QP_CMD_SET_DYNAMIC_MPR`. Off: the SACKs of the QP carry `mpr = 0` and a received `SACK.mpr` is ignored.
+  On: its SACKs carry `MRC_MPR / 128`, and `128 * SACK.mpr` of a SACK that advances `cack_psn` sets the window (0 = keep).
   The gate sits before `tx_req_wqe`, so ACK, SACK and NACK packets are never held behind a full window. It counts packets
   itself (`ceil(len / PMTU)`, at least 1, for every WRITE) and learns from `rx_req_fsm` how many were acknowledged.
   A full setup resets the window, ERROR opens it so that `tx_req_wqe` flushes what was held.
@@ -275,6 +277,7 @@ QP numbers of `MAX_QPS` or more are dropped. It sets how the QP behaves.
 | `0xBEEFF00D` | `QP_CMD_MR_SET_REGION` | memory region for received WRITEs: base = `{remote_psn, local_psn}`, length = `r_key` |
 | `0xBEEF10CA` | `QP_CMD_LMR_SET_REGION` | local source buffer for sent WRITEs: base = `{remote_psn, local_psn}`, length = `r_key` |
 | `0xBEEF7140` | `QP_CMD_SET_ACK_TIMEOUT` | Local ACK Timeout (Table 7-1): `r_key[4:0]` timeout (1.024 us * 2^timeout), `r_key[7:5]` linear retries (0-7), `r_key[12:8]` exponential retries (0-25, 25 = infinite). A full setup sets the defaults of `mrc_config.hpp` (2^10, 3, 9) |
+| `0xBEEFD1A9` | `QP_CMD_SET_DYNAMIC_MPR` | Dynamic MPR (7.5.4): `r_key[0]` = 1 only if both peers support it, else 0. Send it after the full setup (which turns it off) and before any traffic |
 
 `newState` is not used: a full setup always moves the QP to READY_SEND. Without a memory region, nothing is checked.
 
@@ -315,6 +318,8 @@ and `DBG_IBV` (debug streams).
   (`tx_req_gate` has one queue), per-QP queues belong to the QP scheduler of the congestion control.
 - Retransmissions are not held back when a smaller `max_psn_range` puts them outside the window (7.5.4), and a NACKed
   packet that a later SACK shows as received is still resent (7.4.4 SHOULD).
+- Dynamic MPR: the software negotiates it, the engine only applies the result. The responder's range is always `MRC_MPR`, it
+  never changes at run time, and a SACK with `mpr = 0` on a QP with Dynamic MPR is not reported to software (7.5.4 SHOULD).
 - `QP_CMD_SET_REMOTE_PSN` does not reset the MPR window of `tx_req_gate`.
 - EP requests and responses are only printed.
 - The flow label part of the entropy is 0, the SACK and NACK `spdcid` is not checked.

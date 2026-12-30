@@ -206,7 +206,8 @@ static unsigned pktBytes(const WirePkt& p)
 }
 
 // one scenario: QPs set up again (new PSNs), the work requests posted, dropNth-th request packet of node 0 dropped (0: none)
-int runLoopbackScenario(Node* nodes, int dropNth, ap_uint<24> psn0, ap_uint<24> psn1)
+// dynMpr: Dynamic MPR turned on in both nodes, the SACKs carry MRC_MPR / 128 instead of 0 (7.5.4)
+int runLoopbackScenario(Node* nodes, int dropNth, ap_uint<24> psn0, ap_uint<24> psn1, bool dynMpr)
 {
 	errors = 0;
 	Switch sw;
@@ -238,6 +239,11 @@ int runLoopbackScenario(Node* nodes, int dropNth, ap_uint<24> psn0, ap_uint<24> 
 	runAll(50);
 	// receive WQEs for the Writes with Immediate (6.3.3): r_key carries how many are posted
 	nodes[1].qpIf.write(qpContext(READY_SEND, qp1, 0, 0, 8, 0xCAFEBEEF));
+	if (dynMpr)
+	{
+		nodes[0].qpIf.write(qpContext(READY_SEND, qp0, 0, 0, 1, QP_CMD_SET_DYNAMIC_MPR));
+		nodes[1].qpIf.write(qpContext(READY_SEND, qp1, 0, 0, 1, QP_CMD_SET_DYNAMIC_MPR));
+	}
 	runAll(50);
 
 	// source data in node 0
@@ -305,6 +311,16 @@ int runLoopbackScenario(Node* nodes, int dropNth, ap_uint<24> psn0, ap_uint<24> 
 	CHECK(nodes[1].imms.size() == expImm.size(), "node 1 got " << nodes[1].imms.size() << " ImmDt, expected " << expImm.size());
 	for (size_t i = 0; i < expImm.size() && i < nodes[1].imms.size(); i++)
 		CHECK((uint32_t) nodes[1].imms[i].imm == expImm[i], "ImmDt " << i << " is " << std::hex << nodes[1].imms[i].imm << std::dec);
+
+	// SACKs of node 1: SETH.mpr (byte 17 after the BTH) only with Dynamic MPR
+	int sacks = 0;
+	for (auto& p : sw.log)
+	{
+		if (p.src != 1 || pktByte(p, 0) != MRC_SACK) continue;
+		sacks++;
+		CHECK(pktByte(p, 12 + 17) == (dynMpr ? MRC_MPR / 128 : 0), "SACK.mpr " << (int) pktByte(p, 12 + 17) << " with Dynamic MPR " << dynMpr);
+	}
+	CHECK(!sw.dropNth || sacks > 0, "no SACK on the wire: SACK.mpr not checked");
 
 	// wire format of the request packets
 	int reqPkts = 0, expPkts = 0;
@@ -384,8 +400,9 @@ int runMrcLoopbackTest()
 {
 	static Node nodes[2];
 	int failures = 0;
-	failures += runLoopbackScenario(nodes, 0, 0x100, 0x200) != 0;   // no loss
-	failures += runLoopbackScenario(nodes, 2, 0x1000, 0x2000) != 0; // MIDDLE of the 3-packet WRITE lost
-	failures += runLoopbackScenario(nodes, 6, 0x3000, 0x4000) != 0; // LAST_IMM lost
+	failures += runLoopbackScenario(nodes, 0, 0x100, 0x200, false) != 0;   // no loss
+	failures += runLoopbackScenario(nodes, 2, 0x1000, 0x2000, false) != 0; // MIDDLE of the 3-packet WRITE lost
+	failures += runLoopbackScenario(nodes, 6, 0x3000, 0x4000, true) != 0; // LAST_IMM lost, Dynamic MPR on
+	failures += runLoopbackScenario(nodes, 2, 0x5000, 0x6000, false) != 0; // set up again without it: off
 	return failures;
 }

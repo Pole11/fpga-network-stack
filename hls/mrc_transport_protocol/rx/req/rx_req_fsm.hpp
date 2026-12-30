@@ -371,8 +371,9 @@ void rx_req_fsm(
 			bool mprChanged = false;
 			if (isSack && !error)
 			{
-				// Dynamic MPR (7.4.4, 7.5.4): a non-zero max_psn_range of a SACK whose cack_psn advances sets the window
-				if (advanced && sackMpr != 0 && (ap_uint<16>) (sackMpr * 128) != mpr)
+				// Dynamic MPR (7.4.4, 7.5.4): a non-zero max_psn_range of a SACK whose cack_psn advances sets the window.
+				// Without it (qp.dynMpr = 0) the field MUST NOT be used
+				if (qp.dynMpr && advanced && sackMpr != 0 && (ap_uint<16>) (sackMpr * 128) != mpr)
 				{
 					mpr        = (ap_uint<16>) sackMpr * 128;
 					mprChanged = true;

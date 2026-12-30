@@ -555,6 +555,6 @@ public:
 
 // sackEvent already contains computed values, so that TX only has to serialize them (didn't want to add another port to state table in the end)
 
-// SETH.mpr is in units of 128 packets (7.5.2)
+// SETH.mpr is in units of 128 packets (7.5.2). Sent only by a QP with Dynamic MPR, the others send 0 (7.5.4)
 const ap_uint<8> MRC_MPR_FIELD = MRC_MPR / 128;
 static_assert(MRC_MPR % 128 == 0, "SETH.mpr cannot express MRC_MPR");

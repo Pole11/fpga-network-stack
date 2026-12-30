@@ -193,10 +193,16 @@ int runRxReqFsmSackTest()
     tb.sack(qpn, 0x130, 0x0B, 1, received(11, {4}));   // 0x131..0x13B received except 0x135
     check("S9 0x135 not resent again", tb.requests.empty());
 
-    // S10: max_psn_range from a SACK that advances cack_psn (2 * 128 packets), ignored without progress
+    // S10: without Dynamic MPR SACK.mpr is ignored (7.5.4). With it, max_psn_range comes from a SACK that advances cack_psn
+    // (2 * 128 packets), ignored without progress
+    tb.clear();
+    tb.sack(qpn, 0x131, 0, 1, 0, 2);
+    check("S10 mpr 2 ignored without Dynamic MPR", tb.windows.size() == 1 && tb.windows[0].mpr == MRC_MPR && tb.windows[0].acked == 1);
+    tb.qp_ctrl_2_state_table.write(ifStateReq::dynMpr(qpn, true));
+    tb.run(10);
     tb.clear();
     tb.sack(qpn, 0x132, 0, 1, 0, 2);
-    check("S10 mpr 256 reported with 2 acked", tb.windows.size() == 1 && tb.windows[0].mpr == 256 && tb.windows[0].acked == 2);
+    check("S10 mpr 256 reported with 1 acked", tb.windows.size() == 1 && tb.windows[0].mpr == 256 && tb.windows[0].acked == 1);
     tb.clear();
     tb.sack(qpn, 0x132, 0, 1, 0, 1);
     check("S10 mpr ignored without cack progress", tb.windows.empty());

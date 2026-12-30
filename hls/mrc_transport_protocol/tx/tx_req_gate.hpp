@@ -70,7 +70,7 @@ void tx_req_gate(
 		state_table_2_tx_req_gate.read(sev);
 		q = sev.qpn % MAX_QPS;
 		e.inflight = 0;
-		e.mpr      = MRC_MPR;     // rx_req_fsm reports the responder's max_psn_range with the first SACK that advances
+		e.mpr      = MRC_MPR;     // only a QP with Dynamic MPR changes it: rx_req_fsm reports the responder's max_psn_range
 		e.open     = sev.error;
 		wr = true;
 		tx_req_gate_2_tx_req_wqe_evt.write(sev);

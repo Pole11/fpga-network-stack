@@ -65,6 +65,8 @@ void qp_ctrl(
 #ifdef RETRANS_EN
 				qp_ctrl_2_transport_timer.write(timerCfgReq(context.qp_num, mrcAckTimeoutCfg::fromRkey(context.r_key), false));
 #endif
+			} else if (context.virtual_address == QP_CMD_SET_DYNAMIC_MPR) {
+				qp_ctrl_2_state_table.write(ifStateReq::dynMpr(context.qp_num, context.r_key[0]));
 			} else if (context.virtual_address == QP_CMD_POST_RECV) {
 				qp_ctrl_2_state_table.write(ifStateReq(context.qp_num, (ap_uint<16>)(state.resp_recvs_posted + context.r_key)));
 			} else {
