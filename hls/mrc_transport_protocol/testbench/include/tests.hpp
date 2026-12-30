@@ -3,6 +3,7 @@
 // integration
 int runMrcTransportProtocolTest();  // src/integration/dut_mrc_transport_protocol.cpp (DUT instance 0)
 int runRocev2Test();                // src/integration/dut_roce_v2.cpp (DUT instance 0, through rocev2_top)
+int runMrcLoopbackTest();           // src/integration/dut_mrc_loopback.cpp (DUT instances 0 and 1): two endpoints exchange WRITEs, TX wire format
 int runMrcScenariosTest();          // src/integration/dut_mrc_scenarios.cpp (DUT instance 1): concurrency and isolation scenarios
 
 // unit: rx

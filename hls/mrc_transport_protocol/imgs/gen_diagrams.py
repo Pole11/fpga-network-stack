@@ -44,7 +44,7 @@ GROUP = {
     "rx_rsp_drop": "rx_rsp", "rx_rsp_length": "rx_rsp", "rx_rsp_fsm": "rx_rsp", "rx_rsp_payload_split": "rx_rsp", "rx_shift_reth": "rx_rsp",
     "rx_shift_reth_imm": "rx_rsp", "rx_rsp_payload_merge": "rx_rsp", "rx_ack_merge": "rx_rsp",
     "rx_req_parse": "rx_req", "rx_req_dispatch": "rx_req", "rx_req_fsm": "rx_req", "rx_req_out": "rx_req",
-    "tx_req_wqe": "tx", "tx_req_mem_read": "tx", "tx_payload_split": "tx", "tx_shift_aeth": "tx", "tx_shift_reth": "tx",
+    "tx_req_wqe": "tx", "tx_req_mem_read": "tx", "tx_payload_split": "tx", "tx_shift_aeth": "tx", "tx_shift_reth": "tx", "tx_shift_reth_imm": "tx",
     "tx_sched": "tx", "tx_hdr_ext": "tx", "tx_payload_append": "tx", "tx_shift_bth": "tx", "tx_hdr_bth": "tx",
     "tx_out_data": "tx", "tx_out_meta": "tx",
     "retrans_insert_merge": "reliability", "transport_timer": "reliability", "retransmitter": "reliability",
@@ -53,7 +53,7 @@ GROUP = {
 # instances of templates that have no process name of their own: called function -> possible instance names
 GENERIC = {
     "rshiftWordByOffset": {"rx_shift_bth", "rx_shift_reth", "rx_shift_reth_imm"},
-    "lshiftWordByOctet": {"tx_shift_aeth", "tx_shift_reth", "tx_shift_bth"},
+    "lshiftWordByOctet": {"tx_shift_aeth", "tx_shift_reth", "tx_shift_reth_imm", "tx_shift_bth"},
     "stream_merger": {"rx_ack_merge"},
     "mr_table": {"mr_table", "lmr_table"},
 }
@@ -91,7 +91,8 @@ DESC = {
     "tx_req_mem_read": "Memory read command\nfor each payload",
     "tx_payload_split": "Read payload to the shifter\nthat makes room for its header",
     "tx_shift_aeth": "lshiftWordByOctet\nRoom for the AETH (4 B)",
-    "tx_shift_reth": "lshiftWordByOctet\nRoom for the RETH (16 B)",
+    "tx_shift_reth": "lshiftWordByOctet\nRoom for METH, TSETH, RETH (24 B)",
+    "tx_shift_reth_imm": "lshiftWordByOctet\nRoom for METH, TSETH, RETH, ImmDt (28 B)",
     "tx_sched": "Picks the next packet:\nACK, NACK, SACK or WRITE",
     "tx_hdr_ext": "Builds RETH / AETH / SACK / NACK,\ngives the UDP length",
     "tx_payload_append": "Joins header\nand payload",

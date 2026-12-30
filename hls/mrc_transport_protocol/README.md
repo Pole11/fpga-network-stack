@@ -40,7 +40,7 @@ Instances that have no process name of their own:
 | `rx_shift_bth` | `rshiftWordByOffset` that removes the BTH |
 | `rx_shift_reth`, `rx_shift_reth_imm` | `rshiftWordByOffset` that remove the RETH, or the RETH and ImmDt |
 | `rx_ack_merge` | `stream_merger` of the ACKs from `rx_rsp_fsm` and `rx_rsp_check` |
-| `tx_shift_aeth`, `tx_shift_reth`, `tx_shift_bth` | `lshiftWordByOctet` that make room for the AETH, RETH and BTH |
+| `tx_shift_aeth`, `tx_shift_reth`, `tx_shift_reth_imm`, `tx_shift_bth` | `lshiftWordByOctet` that make room for the AETH, the WRITE headers (METH, TSETH, RETH), the WRITE with immediate headers (METH, TSETH, RETH, ImmDt) and the BTH |
 | `mr_table`, `lmr_table` | `mr_table<INSTID, 0>` (remote regions, for `rx_rsp_parse_reth`) and `mr_table<INSTID, 1>` (local buffers, for `tx_req_wqe`). The ports of `mr_table` itself are `requester_2_mr_table`, `mr_table_2_requester` and `qp_ctrl_2_mr_table` |
 
 ## Where to look
@@ -78,6 +78,10 @@ s_axis_rx_data -> rx_parse_bth -> remove BTH -> rx_route_data
 ```
 
 TX: one packet per cycle is picked by `tx_sched`, its headers are built and joined with the payload.
+Every WRITE packet carries `METH, TSETH, RETH` (and `ImmDt` for LAST and ONLY with immediate), Table 6-2:
+the RETH VA is the `raddr` of the packet, the DMA length is the one of the whole work request, METH MSN counts the
+messages of the QP and METH RQMSN the WRITEs with immediate (both start from 1 at each full setup, kept in `tx_req_wqe`).
+`MRC_TX_TSETH` in `mrc_config.hpp` turns the TSETH off. A retransmission has the same headers, with BTH.rtx set.
 
 ```
 s_axis_sq_meta -> tx_req_wqe -> tx_req_mem_read -> m_axis_mem_read_cmd
@@ -174,7 +178,7 @@ One WRITE packet to send. Coyote (`rdma_req_parser`) splits each message into pa
 
 | Field | Meaning |
 |---|---|
-| `op_code` | RC opcode of the packet: WRITE FIRST, MIDDLE, LAST or ONLY. The engine adds the MRC class (`0xC0`) |
+| `op_code` | RC opcode of the packet: WRITE FIRST, MIDDLE, LAST, ONLY, LAST with immediate or ONLY with immediate. The engine adds the MRC class (`0xC0`) |
 | `qpn` | local QP |
 | `host` | 1: payload in host memory, 0: card memory |
 | `lst` | last packet of the work request, copied into its completion |
@@ -182,7 +186,7 @@ One WRITE packet to send. Coyote (`rdma_req_parser`) splits each message into pa
 | `laddr` | local source address: `[47:0]` address, `[51:48]` dst, `[53:52]` strm |
 | `raddr` | remote address, written in the RETH |
 | `len` | payload bytes of this packet |
-| `imm` | immediate data (not used: WRITE with immediate is not sent yet) |
+| `imm` | LAST or ONLY with immediate: the ImmDt. FIRST: the length in bytes of the whole work request, written in the RETH DMA length of every packet of it (a FIRST has no ImmDt). Not used otherwise |
 
 A work request that MRC does not support (READ, SEND, ...) or whose local buffer is outside the region set
 with `QP_CMD_LMR_SET_REGION` is not sent: the QP goes to ERROR and the request is completed with `err = 1`.
@@ -191,7 +195,6 @@ Work requests of a QP in ERROR are completed with `err = 1` without being sent.
 **`m_axis_rx_ack_meta`** (output, `ackMeta`)
 One completion per packet posted on `s_axis_sq_meta`, in posted order, once a transport ACK covers it or it is
 completed in error. A SACK advances the oldest unacknowledged PSN but does not complete work requests.
-Exception: a WRITE with immediate is dropped without a completion (see [Not implemented yet](#not-implemented-yet)).
 
 | Field | Meaning |
 |---|---|
@@ -284,7 +287,9 @@ and `DBG_IBV` (debug streams).
 
 ## Not implemented yet
 
-- TX WRITEs are sent as in RC: no METH or TSETH, RETH only on FIRST and ONLY. WRITE with immediate is not sent.
+- Coyote must put the length of the whole work request in `imm` of a WRITE FIRST (`dreq_rdma_parser_wr.sv`), otherwise
+  the RETH DMA length of multi-packet WRITEs is wrong and the responder NAKs them as a length error.
+- The TSETH tx_timestamp is taken in `tx_hdr_ext` from a cycle counter, not close to the wire, and is not used for RTT yet.
 - Probe responses are not matched, no fast loss detection from the SACK bitmap, no path skipping (entropy).
 - No congestion control, the SACK MPR field is not used to limit TX.
 - EP requests and responses are only printed.

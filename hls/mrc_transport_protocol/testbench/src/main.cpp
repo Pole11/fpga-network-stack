@@ -46,6 +46,7 @@ namespace
         {"qp config pipeline",      runQpConfigPipelineTest},
         {"tx_req_wqe",              runTxReqWqeTest},
         {"rocev2",                  runRocev2Test},
+        {"mrc_loopback",            runMrcLoopbackTest},
         {"mrc_scenarios",           runMrcScenariosTest},
     };
 }

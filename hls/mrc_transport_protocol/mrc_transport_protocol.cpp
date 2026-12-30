@@ -483,9 +483,11 @@ void mrc_transport_protocol(
 	static stream<pkgInfo>          tx_req_mem_read_2_tx_payload_split("tx_req_mem_read_2_tx_payload_split");
 	static stream<net_axis<WIDTH> > tx_payload_split_2_tx_shift_aeth("tx_payload_split_2_tx_shift_aeth");
 	static stream<net_axis<WIDTH> > tx_payload_split_2_tx_shift_reth("tx_payload_split_2_tx_shift_reth");
+	static stream<net_axis<WIDTH> > tx_payload_split_2_tx_shift_reth_imm("tx_payload_split_2_tx_shift_reth_imm");
 	static stream<net_axis<WIDTH> > tx_payload_split_2_tx_payload_append("tx_payload_split_2_tx_payload_append");
 	static stream<net_axis<WIDTH> > tx_shift_aeth_2_tx_payload_append("tx_shift_aeth_2_tx_payload_append");
 	static stream<net_axis<WIDTH> > tx_shift_reth_2_tx_payload_append("tx_shift_reth_2_tx_payload_append");
+	static stream<net_axis<WIDTH> > tx_shift_reth_imm_2_tx_payload_append("tx_shift_reth_imm_2_tx_payload_append");
 	static stream<ibhMeta>          tx_sched_2_tx_hdr_bth("tx_sched_2_tx_hdr_bth");
 	static stream<event>            tx_sched_2_tx_hdr_ext_meta("tx_sched_2_tx_hdr_ext_meta");
 	static stream<sackEvent>        tx_sched_2_tx_hdr_ext_sack("tx_sched_2_tx_hdr_ext_sack");
@@ -511,9 +513,11 @@ void mrc_transport_protocol(
 	#pragma HLS STREAM depth=128 variable=tx_req_mem_read_2_tx_payload_split
 	#pragma HLS STREAM depth=4 variable=tx_payload_split_2_tx_shift_aeth
 	#pragma HLS STREAM depth=4 variable=tx_payload_split_2_tx_shift_reth
+	#pragma HLS STREAM depth=4 variable=tx_payload_split_2_tx_shift_reth_imm
 	#pragma HLS STREAM depth=4 variable=tx_payload_split_2_tx_payload_append
 	#pragma HLS STREAM depth=2 variable=tx_shift_aeth_2_tx_payload_append
 	#pragma HLS STREAM depth=2 variable=tx_shift_reth_2_tx_payload_append
+	#pragma HLS STREAM depth=2 variable=tx_shift_reth_imm_2_tx_payload_append
 	#pragma HLS STREAM depth=8 variable=tx_sched_2_tx_hdr_bth
 	#pragma HLS STREAM depth=4 variable=tx_sched_2_tx_hdr_ext_meta
 	#pragma HLS STREAM depth=4 variable=tx_sched_2_tx_hdr_ext_sack
@@ -580,6 +584,7 @@ void mrc_transport_protocol(
 		s_axis_mem_read_data,
 		tx_payload_split_2_tx_shift_aeth,
 		tx_payload_split_2_tx_shift_reth,
+		tx_payload_split_2_tx_shift_reth_imm,
 		tx_payload_split_2_tx_payload_append
 	);
 
@@ -599,7 +604,9 @@ void mrc_transport_protocol(
 
 	// make room for the 4 byte AETH, or the 16 byte RETH, in front of the payload
 	lshiftWordByOctet<WIDTH, 12, ((AETH_SIZE%WIDTH)/8), INSTID>(tx_payload_split_2_tx_shift_aeth, tx_shift_aeth_2_tx_payload_append);
-	lshiftWordByOctet<WIDTH, 13, ((RETH_SIZE%WIDTH)/8), INSTID>(tx_payload_split_2_tx_shift_reth, tx_shift_reth_2_tx_payload_append);
+	// tx_shift_reth and tx_shift_reth_imm: room for METH [TSETH] RETH, and for METH [TSETH] RETH ImmDt
+	lshiftWordByOctet<WIDTH, 13, ((MRC_REQ_HDR_SIZE%WIDTH)/8), INSTID>(tx_payload_split_2_tx_shift_reth, tx_shift_reth_2_tx_payload_append);
+	lshiftWordByOctet<WIDTH, 15, ((MRC_REQ_IMM_HDR_SIZE%WIDTH)/8), INSTID>(tx_payload_split_2_tx_shift_reth_imm, tx_shift_reth_imm_2_tx_payload_append);
 
 	tx_hdr_ext<WIDTH, INSTID>(
 		tx_sched_2_tx_hdr_ext_meta,
@@ -617,7 +624,7 @@ void mrc_transport_protocol(
 		tx_hdr_ext_2_tx_payload_append_data
 	);
 
-	tx_payload_append<WIDTH, INSTID>(tx_hdr_ext_2_tx_payload_append_info, tx_hdr_ext_2_tx_payload_append_data, tx_shift_aeth_2_tx_payload_append, tx_shift_reth_2_tx_payload_append, tx_payload_split_2_tx_payload_append, tx_payload_append_2_tx_shift_bth);
+	tx_payload_append<WIDTH, INSTID>(tx_hdr_ext_2_tx_payload_append_info, tx_hdr_ext_2_tx_payload_append_data, tx_shift_aeth_2_tx_payload_append, tx_shift_reth_2_tx_payload_append, tx_shift_reth_imm_2_tx_payload_append, tx_payload_split_2_tx_payload_append, tx_payload_append_2_tx_shift_bth);
 
 	// make room for the 12 byte BTH
 	lshiftWordByOctet<WIDTH, 11, ((BTH_SIZE%WIDTH)/8), INSTID>(tx_payload_append_2_tx_shift_bth, tx_shift_bth_2_tx_out_data);

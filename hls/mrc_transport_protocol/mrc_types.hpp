@@ -73,8 +73,23 @@ struct memCmdInternal
 struct txPacketInfo
 {
 	bool isAETH;
+	bool isImm;		// WRITE with immediate: its header is MRC_REQ_IMM_HDR_SIZE, its payload comes from tx_shift_reth_imm
 	bool hasHeader;
 	bool hasPayload;
+	txPacketInfo() : isAETH(false), isImm(false), hasHeader(false), hasPayload(false) {}
+};
+
+// What a WRITE packet carries besides its address and length (6.2.2.2, 6.2.2.4). Set by tx_req_wqe when the packet is
+// first sent, kept by the retransmitter so that a retransmission has the same headers
+struct mrcReqInfo
+{
+	ap_uint<32> dmaLen;	// RETH DMA length: the whole work request
+	ap_uint<16> msn;	// METH MSN: number of the message, the first one is 1
+	ap_uint<16> rqmsn;	// METH RQMSN: RQMSN of the next WRITE with immediate, in every packet. The first one is 1
+	ap_uint<32> immDt;	// ImmDt of a LAST or ONLY with immediate
+	mrcReqInfo() : dmaLen(0), msn(0), rqmsn(0), immDt(0) {}
+	mrcReqInfo(ap_uint<32> dmaLen, ap_uint<16> msn, ap_uint<16> rqmsn, ap_uint<32> immDt)
+		: dmaLen(dmaLen), msn(msn), rqmsn(rqmsn), immDt(immDt) {}
 };
 
 // tx_req_wqe -> rx_req_fsm: a work request that is not sent (Table 6-11, Requestor Class B)
@@ -121,6 +136,7 @@ struct event
 	ap_uint<5>	nakCode;
 	bool		validMsn; // MRC_ACK only, see ackEvent
 	ap_uint<24>	msn;
+	mrcReqInfo	req;      // WRITE only: METH, RETH DMA length, ImmDt
 
 	event()
 		:op_code(MRC_ACK), validPsn(false), isNak(false), validMsn(false) {}
@@ -137,6 +153,11 @@ struct event
 		:op_code(op), qpn(qp), addr(0), length(len), psn(psn), validPsn(true), isNak(false), validMsn(false) {}
 	event(mrcOpCode op, ap_uint<24> qp, ap_uint<64> addr, ap_uint<32> len, ap_uint<24> psn)
 		:op_code(op), qpn(qp), addr(addr), length(len), psn(psn), validPsn(true), isNak(false), validMsn(false) {}
+	// WRITE: new (tx_hdr_bth gives the PSN) or retransmitted
+	event(mrcOpCode op, ap_uint<24> qp, ap_uint<64> addr, ap_uint<32> len, mrcReqInfo req)
+		:op_code(op), qpn(qp), addr(addr), length(len), psn(0), validPsn(false), isNak(false), validMsn(false), req(req) {}
+	event(mrcOpCode op, ap_uint<24> qp, ap_uint<64> addr, ap_uint<32> len, ap_uint<24> psn, mrcReqInfo req)
+		:op_code(op), qpn(qp), addr(addr), length(len), psn(psn), validPsn(true), isNak(false), validMsn(false), req(req) {}
 };
 
 // rx_rsp_fsm -> rx_rsp_payload_split: where the payload of a packet goes
@@ -181,12 +202,13 @@ struct retransEvent
 	ap_uint<24>	psn;
     ap_uint<1>  lst;
     ap_uint<4>  offs;
+	mrcReqInfo	req;
 	bool		validPsn;
 	bool		isNak;
 	retransEvent()
 		:op_code(MRC_ACK), validPsn(false), isNak(false) {}
-	retransEvent(mrcOpCode op, ap_uint<24> qp, ap_uint<64> laddr, ap_uint<64> raddr, ap_uint<32> len, ap_uint<24> psn, ap_uint<1> lst, ap_uint<4> offs)
-		:op_code(op), qpn(qp), localAddr(laddr), remoteAddr(raddr),length(len), psn(psn), lst(lst), offs(offs), validPsn(true), isNak(false) {}
+	retransEvent(mrcOpCode op, ap_uint<24> qp, ap_uint<64> laddr, ap_uint<64> raddr, ap_uint<32> len, ap_uint<24> psn, ap_uint<1> lst, ap_uint<4> offs, mrcReqInfo req = mrcReqInfo())
+		:op_code(op), qpn(qp), localAddr(laddr), remoteAddr(raddr),length(len), psn(psn), lst(lst), offs(offs), req(req), validPsn(true), isNak(false) {}
 };
 
 // rx_parse_bth -> rx_rsp_parse_meth

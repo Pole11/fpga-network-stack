@@ -238,7 +238,7 @@ void process_retransmissions(
 				{
 					std::cout << std::hex << "[process_retransmissions " << INSTID << "]: retransmitting psn " << meta.psn
 					          << (retrans.single ? " (single)" : "") << std::dec << std::endl;
-					retransmitter_2_tx_req_wqe.write(retransEvent(meta.opCode, retrans.qpn, meta.localAddr, meta.remoteAddr, meta.length, meta.psn, meta.lst, meta.offs));
+					retransmitter_2_tx_req_wqe.write(retransEvent(meta.opCode, retrans.qpn, meta.localAddr, meta.remoteAddr, meta.length, meta.psn, meta.lst, meta.offs, meta.req));
 					if (!retrans.single && !meta.isTail)
 					{
 						process_retransmissions_2_retrans_meta_table.write(retransMetaReq(meta.next));
@@ -273,7 +273,7 @@ void process_retransmissions(
 					rt_state = RETRANS_2;
 				}
 				std::cout << std::hex << "[process_retransmissions " << INSTID << "]: retransmitting psn " << meta.psn << std::endl;
-				retransmitter_2_tx_req_wqe.write(retransEvent(meta.opCode, retrans.qpn, meta.localAddr, meta.remoteAddr, meta.length, meta.psn, meta.lst, meta.offs));
+				retransmitter_2_tx_req_wqe.write(retransEvent(meta.opCode, retrans.qpn, meta.localAddr, meta.remoteAddr, meta.length, meta.psn, meta.lst, meta.offs, meta.req));
 			}
 		}
 		break;

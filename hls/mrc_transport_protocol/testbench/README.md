@@ -10,6 +10,7 @@
     - `integration/`
         - `dut_mrc_transport_protocol.cpp` is the integration test of the top module of the transport protocol
         - `dut_roce_v2.cpp` is the integration test of the whole RoCEv2 stack (`hls/rocev2`)
+        - `dut_mrc_loopback.cpp` connects instance 0 and instance 1 of the engine through a simulated switch: WRITEs and WRITEs with immediate sent by the TX path, checked on the wire and in memory, with lost packets
     - `unit/`
         - `rx/` (with `rx/rsp/` and `rx/req/`), `state/`, `ctrl/`, `tx/`: one `dut_<module>.cpp` file per module, in the same folder as the module in the engine
     - `top/`

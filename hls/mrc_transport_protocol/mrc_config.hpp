@@ -70,6 +70,16 @@ const uint32_t METH_SIZE = 32;   // on every MRC request, right after the BTH
 const uint32_t TSETH_SIZE = 32;  // only when BTH.ts = 1, right after the METH
 const uint32_t IMMDT_SIZE = 32;
 
+// Header stack of a sent MRC request (Table 6-2): [BTH] METH [TSETH] RETH [ImmDt] payload
+#define MRC_TX_TSETH 1	// 1: every request carries a TSETH (BTH.ts = 1), 0: none
+const uint32_t MRC_TX_TSETH_SIZE    = MRC_TX_TSETH ? TSETH_SIZE : 0;
+const uint32_t MRC_REQ_HDR_SIZE     = METH_SIZE + MRC_TX_TSETH_SIZE + RETH_SIZE;	// WRITE FIRST, MIDDLE, LAST, ONLY
+const uint32_t MRC_REQ_IMM_HDR_SIZE = MRC_REQ_HDR_SIZE + IMMDT_SIZE;				// WRITE LAST, ONLY with immediate
+// TSETH tx_timestamp = free running cycle counter >> MRC_TS_SHIFT. 5: 32 cycles = 128 ns at 250 MHz (4 ns clock), so tsr = 0
+// (6.2.2.3). Change both together with the clock: with another resolution tsr must be 1
+const int        MRC_TS_SHIFT = 5;
+const ap_uint<1> MRC_TS_TSR   = 0;
+
 // Local ACK timeout: retries of the transport timer
 const uint32_t RETRANS_RETRY_CNT = 12;
 const uint32_t RETRANS_S1 = 3;

@@ -341,6 +341,45 @@ template <int N> inline void mrcSet24(ap_uint<N>& h, int b, ap_uint<24> v) { h(8
 template <int N> inline void mrcSet32(ap_uint<N>& h, int b, ap_uint<32> v) { h(8*b+31, 8*b) = reverse(v); }
 template <int N> inline void mrcSet64(ap_uint<N>& h, int b, ap_uint<64> v) { h(8*b+63, 8*b) = reverse(v); }
 
+// Request headers (6.2.2): everything between the BTH and the payload of a WRITE. SIZE = MRC_REQ_HDR_SIZE or
+// MRC_REQ_IMM_HDR_SIZE
+//
+//  0-1  RQMSN              2-3 MSN                                       METH  (Table 6-9)
+//  4-5  tx_timestamp       6 tsr[7] ...   7 ...ftype[3:0]                TSETH (Table 6-7), only with MRC_TX_TSETH
+//  r+0  va (8)  r+8 r_key (4)  r+12 dmalen (4)                           RETH  (Table 6-5), r = 4 or 8
+//  r+16 ImmDt (4)                                                        only for *_IMM
+template <int W, int SIZE>
+class MrcReqExHeader : public packetHeader<W, SIZE>
+{
+	using packetHeader<W, SIZE>::header;
+	static const int RETH_B = (METH_SIZE + MRC_TX_TSETH_SIZE) / 8;
+
+public:
+	MrcReqExHeader() {}
+
+	// reserved fields are left at 0: call setRawHeader(0) first
+	void setMeth(ap_uint<16> rqmsn, ap_uint<16> msn) { mrcSet16(header, 0, rqmsn); mrcSet16(header, 2, msn); }
+	void setTseth(ap_uint<16> ts, ap_uint<1> tsr)
+	{
+#if MRC_TX_TSETH
+		mrcSet16(header, 4, ts);
+		mrcSet8 (header, 6, (tsr, ap_uint<7>(0)));
+		mrcSet8 (header, 7, (ap_uint<4>(0), MRC_FTYPE_TS));
+#endif
+	}
+	void setReth(ap_uint<64> va, ap_uint<32> rkey, ap_uint<32> dmaLen)
+	{
+		mrcSet64(header, RETH_B, va);
+		mrcSet32(header, RETH_B + 8, rkey);
+		mrcSet32(header, RETH_B + 12, dmaLen);
+	}
+	void setImmDt(ap_uint<32> imm)
+	{
+		if (SIZE >= (int) MRC_REQ_IMM_HDR_SIZE)
+			mrcSet32(header, RETH_B + 16, imm);
+	}
+};
+
 // SETH + CC_STATE (opcode 0xDC), 36 bytes
 //
 //  0-1  type[15:12] nh[11:7] m[6:5] r r r pr[1] r

@@ -289,5 +289,55 @@ int runTxReqWqeTest()
     expect(n + ": completions in error", tb.tx_req_wqe_2_rx_req_out.size(), 0);
     tb.drain();
 
+    // LRH 13: METH, RETH DMA length and ImmDt of each packet (6.2.2): a 3-packet WRITE (the FIRST carries the length of the
+    // whole work request in imm), a WRITE ONLY with immediate and a 2-packet WRITE with immediate, on QP 7. The retransmitter
+    // gets the same values. A full setup starts MSN and RQMSN again from 1
+    n = "WQE 13 METH, DMA length, ImmDt";
+    std::cout << "\n" << n << "\n" << std::endl;
+    setRegion(false, 0, 0);
+    tb.state_table_2_tx_req_wqe.write(qpStateEvent(7, false));
+    struct Pkt { int op; uint32_t len, imm; uint32_t expDma; uint16_t expMsn, expRqmsn; uint32_t expImm; };
+    const Pkt pkts[] = {
+        {0x06, PMTU, 2 * PMTU + 100, 2 * PMTU + 100, 1, 1, 0},  // FIRST: imm = length of the work request
+        {0x07, PMTU, 0,              2 * PMTU + 100, 1, 1, 0},  // MIDDLE
+        {0x08, 100,  0,              2 * PMTU + 100, 1, 1, 0},  // LAST
+        {0x0B, 64,   0xCAFE0001,     64,             2, 1, 0xCAFE0001}, // ONLY with immediate
+        {0x06, PMTU, PMTU + 8,       PMTU + 8,       3, 2, 0},  // FIRST of a WRITE with immediate: RQMSN of that WRITE
+        {0x09, 8,    0xCAFE0002,     PMTU + 8,       3, 2, 0xCAFE0002}, // LAST with immediate
+        {0x0A, 32,   0,              32,             4, 3, 0},  // ONLY
+    };
+    for (const Pkt& p : pkts)
+        tb.s_axis_sq_meta.write(txMeta((mrcOpCode) p.op, 7, 1, 0, 0, 0x10000, 0xA00000, p.len, p.imm));
+    for (int c = 0; c < 6 * 8; ++c) tb.tickOneCycle();
+    expectForwarded(7, false);
+    expect(n + ": tx meta",       tb.tx_req_wqe_2_tx_sched.size(), 7);
+    expect(n + ": retransmitter", tb.tx_req_wqe_2_retrans_insert_merge.size(), 7);
+    for (const Pkt& p : pkts) {
+        if (tb.tx_req_wqe_2_tx_sched.empty() || tb.tx_req_wqe_2_retrans_insert_merge.empty()) break;
+        const event ev = tb.tx_req_wqe_2_tx_sched.read();
+        const retransAddrLen ra = tb.tx_req_wqe_2_retrans_insert_merge.read();
+        expect(n + ": opcode",        ev.op_code,      0xC0 | p.op);
+        expect(n + ": dma length",    ev.req.dmaLen,   p.expDma);
+        expect(n + ": msn",           ev.req.msn,      p.expMsn);
+        expect(n + ": rqmsn",         ev.req.rqmsn,    p.expRqmsn);
+        expect(n + ": immdt",         ev.req.immDt,    p.expImm);
+        expect(n + ": retrans dma",   ra.req.dmaLen,   p.expDma);
+        expect(n + ": retrans msn",   ra.req.msn,      p.expMsn);
+        expect(n + ": retrans rqmsn", ra.req.rqmsn,    p.expRqmsn);
+        expect(n + ": retrans immdt", ra.req.immDt,    p.expImm);
+    }
+    expect(n + ": completions in error", tb.tx_req_wqe_2_rx_req_out.size(), 0);
+    tb.drain();
+    tb.state_table_2_tx_req_wqe.write(qpStateEvent(7, false));
+    tb.s_axis_sq_meta.write(txMeta(MRC_RDMA_WRITE_ONLY, 7, 1, 1, 0, 0x10000, 0xA00000, 0x40, 0));
+    for (int c = 0; c < 6; ++c) tb.tickOneCycle();
+    expectForwarded(7, false);
+    if (!tb.tx_req_wqe_2_tx_sched.empty()) {
+        const event ev = tb.tx_req_wqe_2_tx_sched.read();
+        expect(n + ": msn after setup",   ev.req.msn,   1);
+        expect(n + ": rqmsn after setup", ev.req.rqmsn, 1);
+    } else { std::cerr << "[FAIL " << n << "] nothing sent after the setup" << std::endl; ++failures; }
+    tb.drain();
+
     return failures;
 }

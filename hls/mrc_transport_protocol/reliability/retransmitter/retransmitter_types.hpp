@@ -94,9 +94,10 @@ struct retransAddrLen
     ap_uint<1>  lst;
     ap_uint<4>  offs;
     ap_uint<1>  host;
+	mrcReqInfo  req;
 	retransAddrLen() {}
-	retransAddrLen(ap_uint<64> laddr, ap_uint<64> raddr, ap_uint<32> len, ap_uint<1> lst, ap_uint<4> offs, ap_uint<1> host)
-		:localAddr(laddr), remoteAddr(raddr), length(len), lst(lst), offs(offs), host(host) {}
+	retransAddrLen(ap_uint<64> laddr, ap_uint<64> raddr, ap_uint<32> len, ap_uint<1> lst, ap_uint<4> offs, ap_uint<1> host, mrcReqInfo req)
+		:localAddr(laddr), remoteAddr(raddr), length(len), lst(lst), offs(offs), host(host), req(req) {}
 };
 
 struct retransEntry
@@ -110,11 +111,12 @@ struct retransEntry
     ap_uint<1>  lst;
     ap_uint<4>  offs;
     ap_uint<1>  host;
+	mrcReqInfo  req;
 	retransEntry() {}
-	retransEntry(ap_uint<16> qpn, ap_uint<24> psn, mrcOpCode op, ap_uint<64> laddr, ap_uint<64> raddr, ap_uint<32> len, ap_uint<1> lst, ap_uint<4> offs, ap_uint<1> host)
-		:qpn(qpn), psn(psn), opCode(op), localAddr(laddr), remoteAddr(raddr), length(len), lst(lst), offs(offs), host(host) {}
+	retransEntry(ap_uint<16> qpn, ap_uint<24> psn, mrcOpCode op, ap_uint<64> laddr, ap_uint<64> raddr, ap_uint<32> len, ap_uint<1> lst, ap_uint<4> offs, ap_uint<1> host, mrcReqInfo req)
+		:qpn(qpn), psn(psn), opCode(op), localAddr(laddr), remoteAddr(raddr), length(len), lst(lst), offs(offs), host(host), req(req) {}
 	retransEntry(retransMeta meta, retransAddrLen addrlen)
-		:qpn(meta.qpn), psn(meta.psn), opCode(meta.opCode), localAddr(addrlen.localAddr), remoteAddr(addrlen.remoteAddr), length(addrlen.length), lst(addrlen.lst), offs(addrlen.offs), host(addrlen.host) {}
+		:qpn(meta.qpn), psn(meta.psn), opCode(meta.opCode), localAddr(addrlen.localAddr), remoteAddr(addrlen.remoteAddr), length(addrlen.length), lst(addrlen.lst), offs(addrlen.offs), host(addrlen.host), req(addrlen.req) {}
 };
 
 struct retransPointerEntry
@@ -156,11 +158,12 @@ struct retransMetaEntry
     ap_uint<1>  lst;
     ap_uint<4>  offs;
     ap_uint<1>  host;
+	mrcReqInfo  req;
 	bool valid;
 	bool isTail;
 	retransMetaEntry() {}
 	retransMetaEntry(retransEntry& e)
-		:psn(e.psn), next(0), opCode(e.opCode), localAddr(e.localAddr), remoteAddr(e.remoteAddr), length(e.length), lst(e.lst), offs(e.offs), host(e.host), valid(true), isTail(true) {}
+		:psn(e.psn), next(0), opCode(e.opCode), localAddr(e.localAddr), remoteAddr(e.remoteAddr), length(e.length), lst(e.lst), offs(e.offs), host(e.host), req(e.req), valid(true), isTail(true) {}
 	retransMetaEntry(ap_uint<16> next)
 		:next(next) {}
 };

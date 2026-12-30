@@ -3,7 +3,21 @@
 #include "../mrc_transport_protocol.hpp"
 #include "../state/msn_table.hpp"
 
-// Builds the header that follows the BTH: RETH for a WRITE, AETH for an ACK, SACK or NACK header.
+// One word of a request header, keep trimmed on its last word. Returns true on the last word
+template <int WIDTH, int SIZE>
+inline bool mrcReqHeaderWord(MrcReqExHeader<WIDTH, SIZE>& h, net_axis<WIDTH>& w)
+{
+#pragma HLS inline
+	w.data = 0;
+	ap_uint<8> remaining = h.consumeWord(w.data);
+	w.last = (remaining == 0);
+	w.keep = ~0;
+	if (w.last && (SIZE % WIDTH) != 0)
+		w.keep = lenToKeep((SIZE % WIDTH) / 8);
+	return w.last;
+}
+
+// Builds the header that follows the BTH: METH, TSETH, RETH (and ImmDt) for a WRITE, AETH for an ACK, SACK or NACK header.
 // Also gives the UDP length of the packet to tx_out_meta
 template <int WIDTH, int INSTID = 0>
 void tx_hdr_ext(
@@ -32,6 +46,11 @@ void tx_hdr_ext(
 	static AckExHeader<WIDTH>  ackHeader;
 	static SackExHeader<WIDTH> sackHeader;
 	static NackExHeader<WIDTH> nackHeader;
+	static MrcReqExHeader<WIDTH, MRC_REQ_HDR_SIZE>     reqHeader;	// METH [TSETH] RETH
+	static MrcReqExHeader<WIDTH, MRC_REQ_IMM_HDR_SIZE> reqImmHeader;	// METH [TSETH] RETH ImmDt
+	// TSETH clock: counts the calls, one per cycle (6.2.2.3, resolution set by MRC_TS_SHIFT)
+	static ap_uint<16 + MRC_TS_SHIFT> tsCycles = 0;
+	tsCycles++;
 	static bool metaWritten;
 	static txMsnRsp msnMeta;
 	ap_uint<16> udpLen;
@@ -53,7 +72,7 @@ void tx_hdr_ext(
 			ge_state = GET_MSN;
 #ifdef RETRANS_EN
 			// start the retransmission timer of the QP
-			if (meta.op_code == MRC_RDMA_WRITE_ONLY || meta.op_code == MRC_RDMA_WRITE_FIRST || meta.op_code == MRC_RDMA_WRITE_MIDDLE || meta.op_code == MRC_RDMA_WRITE_LAST)
+			if (checkIfWrite(meta.op_code))
 			{
 				tx_hdr_ext_2_transport_timer.write(meta.qpn);
 			}
@@ -65,6 +84,22 @@ void tx_hdr_ext(
 		                                && (meta.op_code != MRC_NACK || (!tx_sched_2_tx_hdr_ext_nack.empty() && !conn_table_2_tx_hdr_ext.empty())))
 		{
 			msn_table_2_tx_hdr_ext.read(msnMeta);
+			if (checkIfWrite(meta.op_code))
+			{
+				// every WRITE packet: METH, TSETH, RETH with its own VA and the DMA length of the whole work request (6.2.2)
+				ap_uint<16> ts = tsCycles(16 + MRC_TS_SHIFT - 1, MRC_TS_SHIFT);
+				reqHeader.clear();
+				reqHeader.setRawHeader(0);
+				reqHeader.setMeth(meta.req.rqmsn, meta.req.msn);
+				reqHeader.setTseth(ts, MRC_TS_TSR);
+				reqHeader.setReth(meta.addr, msnMeta.r_key, meta.req.dmaLen);
+				reqImmHeader.clear();
+				reqImmHeader.setRawHeader(0);
+				reqImmHeader.setMeth(meta.req.rqmsn, meta.req.msn);
+				reqImmHeader.setTseth(ts, MRC_TS_TSR);
+				reqImmHeader.setReth(meta.addr, msnMeta.r_key, meta.req.dmaLen);
+				reqImmHeader.setImmDt(meta.req.immDt);
+			}
 			if (meta.op_code == MRC_SACK)
 			{
 				sackEvent sev = tx_sched_2_tx_hdr_ext_sack.read();
@@ -105,51 +140,36 @@ void tx_hdr_ext(
 			{
 			case MRC_RDMA_WRITE_ONLY:
 			case MRC_RDMA_WRITE_FIRST:
+			case MRC_RDMA_WRITE_MIDDLE:
+			case MRC_RDMA_WRITE_LAST:
+			case MRC_RDMA_WRITE_LAST_IMM:
+			case MRC_RDMA_WRITE_ONLY_IMM:
 			{
-				// [BTH][RETH][payload]
-				rdmaHeader.setVirtualAddress(meta.addr);
-				rdmaHeader.setLength(meta.length);
-				rdmaHeader.setRemoteKey(msnMeta.r_key);
-				ap_uint<8> remainingLength = rdmaHeader.consumeWord(sendWord.data);
-				sendWord.keep = ~0;
-				sendWord.last = (remainingLength == 0);
-				std::cout << "[tx_hdr_ext " << INSTID << "]: RDMA_WRITE_ONLY/FIRST" << std::endl;
-#ifdef DBG_FULL
-				print(std::cout, sendWord);
-				std::cout << std::endl;
-#endif
+				// [BTH][METH][TSETH][RETH][ImmDt][payload], Table 6-2
+				bool imm = checkIfImmDt(meta.op_code);
+				if (imm)
+					mrcReqHeaderWord<WIDTH, MRC_REQ_IMM_HDR_SIZE>(reqImmHeader, sendWord);
+				else
+					mrcReqHeaderWord<WIDTH, MRC_REQ_HDR_SIZE>(reqHeader, sendWord);
+				DBG_WORD("tx_hdr_ext WRITE", sendWord);
 				tx_hdr_ext_2_tx_payload_append_data.write(sendWord);
 				if (!metaWritten)
 				{
 					info.isAETH = false;
+					info.isImm = imm;
 					info.hasHeader = true;
 					info.hasPayload = (meta.length != 0);
 					tx_hdr_ext_2_tx_payload_append_info.write(info);
-
-					// BTH: 12, RETH: 16, payload, ICRC: 4
-					ap_uint<32> payloadLen = meta.length;
-					if (meta.op_code == MRC_RDMA_WRITE_FIRST)
-					{
-						payloadLen = PMTU;
-					}
-					udpLen = 12+16+payloadLen+4;
+					// BTH: 12, request headers: 24 or 28 (20 or 24 without TSETH), payload, ICRC: 4
+					udpLen = 12 + (imm ? MRC_REQ_IMM_HDR_SIZE : MRC_REQ_HDR_SIZE) / 8 + meta.length + 4;
 					tx_hdr_ext_2_tx_out_meta.write(udpLen);
+					std::cout << std::hex << "[tx_hdr_ext " << INSTID << "]: WRITE op 0x" << meta.op_code << " va " << meta.addr
+					          << " dmalen " << std::dec << meta.req.dmaLen << " msn " << meta.req.msn << " rqmsn " << meta.req.rqmsn
+					          << " len " << meta.length << std::endl;
 					metaWritten = true;
 				}
 				break;
 			}
-			case MRC_RDMA_WRITE_MIDDLE:
-			case MRC_RDMA_WRITE_LAST:
-				// [BTH][payload]
-				info.isAETH = false;
-				info.hasHeader = false;
-				info.hasPayload = (meta.length != 0);
-				tx_hdr_ext_2_tx_payload_append_info.write(info);
-				// BTH: 12, payload, ICRC: 4
-				udpLen = 12+meta.length+4;
-				tx_hdr_ext_2_tx_out_meta.write(udpLen);
-				ge_state = META;
-				break;
 			case MRC_ACK:
 			{
 				// [BTH][AETH]

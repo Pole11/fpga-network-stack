@@ -44,6 +44,7 @@ void tx_hdr_bth(
 			header.setPsn(meta.psn);
 			header.setDstQP(dstQp);
 			header.setRtx(meta.rtx);
+			header.setTs(MRC_TX_TSETH && checkIfMrcRequest(meta.op_code)); // tx_hdr_ext puts a TSETH in every WRITE
 			header.setAckReq(meta.ar); // false for ACK, SACK and NACK
 			if (meta.validPSN)
 			{

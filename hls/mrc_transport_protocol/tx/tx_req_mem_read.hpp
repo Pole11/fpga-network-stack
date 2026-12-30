@@ -22,25 +22,13 @@ void tx_req_mem_read(
 		std::cout << "[tx_req_mem_read " << INSTID << "]: reading local request, opcode - " << std::hex << cmd.op_code
 			<< ", sync - " << cmd.sync << ", offs - " << cmd.offs << ", vaddr - " << cmd.addr << ", len - " << cmd.len << std::endl;
 
-		if(cmd.op_code == MRC_RDMA_WRITE_ONLY)
+		// every WRITE packet has a RETH (6.2.2): its payload is shifted by the request header, with or without ImmDt.
+		// A zero-length WRITE reads nothing
+		ap_uint<1> lst = (cmd.op_code == MRC_RDMA_WRITE_ONLY || cmd.op_code == MRC_RDMA_WRITE_LAST || checkIfImmDt(cmd.op_code)) ? PKG_F : PKG_NF;
+		if (checkIfWrite(cmd.op_code) && cmd.len != 0)
 		{
-			m_axis_mem_read_cmd.write(memCmd(cmd.op_code, cmd.qpn, PKG_F, cmd.addr, cmd.len, cmd.sync, 0, cmd.offs));
-			tx_req_mem_read_2_tx_payload_split.write(pkgInfo(RETH, ((cmd.len+(WIDTH/8)-1)/(WIDTH/8))));
-		}
-		if(cmd.op_code == MRC_RDMA_WRITE_FIRST)
-		{
-			m_axis_mem_read_cmd.write(memCmd(cmd.op_code, cmd.qpn, PKG_NF, cmd.addr, cmd.len, cmd.sync, 0, cmd.offs));
-			tx_req_mem_read_2_tx_payload_split.write(pkgInfo(RETH, ((cmd.len+(WIDTH/8)-1)/(WIDTH/8))));
-		}
-		if(cmd.op_code == MRC_RDMA_WRITE_MIDDLE)
-		{
-			m_axis_mem_read_cmd.write(memCmd(cmd.op_code, cmd.qpn, PKG_NF, cmd.addr, cmd.len, cmd.sync, 0, cmd.offs));
-			tx_req_mem_read_2_tx_payload_split.write(pkgInfo(RAW, ((cmd.len+(WIDTH/8)-1)/(WIDTH/8))));
-		}
-		if(cmd.op_code == MRC_RDMA_WRITE_LAST)
-		{
-			m_axis_mem_read_cmd.write(memCmd(cmd.op_code, cmd.qpn, PKG_F, cmd.addr, cmd.len, cmd.sync, 0, cmd.offs));
-			tx_req_mem_read_2_tx_payload_split.write(pkgInfo(RAW, ((cmd.len+(WIDTH/8)-1)/(WIDTH/8))));
+			m_axis_mem_read_cmd.write(memCmd(cmd.op_code, cmd.qpn, lst, cmd.addr, cmd.len, cmd.sync, 0, cmd.offs));
+			tx_req_mem_read_2_tx_payload_split.write(pkgInfo(checkIfImmDt(cmd.op_code) ? IMMED : RETH, ((cmd.len+(WIDTH/8)-1)/(WIDTH/8))));
 		}
 	}
 }

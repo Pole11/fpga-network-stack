@@ -4,6 +4,14 @@
 #include "../reliability/retransmitter/retransmitter_types.hpp"
 #include "../state/mr_table.hpp"
 
+// Per QP state of the work request being sent, see tx_req_wqe
+struct txWrState
+{
+	ap_uint<32> dmaLen;	// RETH DMA length of the work request being sent
+	ap_uint<16> msgs;	// messages started before it: its MSN is msgs + 1
+	ap_uint<16> imms;	// WRITEs with immediate sent: the next one has RQMSN imms + 1
+};
+
 // Takes the work requests of the host (s_axis_sq_meta) and the retransmissions of the retransmitter.
 // For each WRITE it starts the memory read of the payload and sends the packet meta to tx_sched.
 // Work requests of a QP in ERROR, or that MRC does not support, are completed in error and not sent
@@ -58,6 +66,23 @@ void tx_req_wqe(
 	ap_uint<1>  errVal;
 	qpStateEvent sev;
 
+	// Per QP state of the work request being sent (6.2.2.2, 6.2.2.4). Coyote posts one txMeta per packet, so the METH
+	// counters and the DMA length of the whole work request (known only on its FIRST packet) are kept here.
+	// Same scheme as qpErr: one write per call (wrsWr), the last two writes forwarded to the read
+	static txWrState wrState[MAX_QPS];
+#pragma HLS DEPENDENCE variable=wrState inter false
+	static bool        lastWrsValid[2] = {false, false};
+	static ap_uint<16> lastWrsQpn[2];
+	static txWrState   lastWrsVal[2];
+#pragma HLS ARRAY_PARTITION variable=lastWrsValid type=complete
+#pragma HLS ARRAY_PARTITION variable=lastWrsQpn type=complete
+#pragma HLS ARRAY_PARTITION variable=lastWrsVal type=complete
+	static mrcReqInfo  req;		// METH, RETH DMA length and ImmDt of meta, set when meta is read
+	static txWrState   wrsNext;	// wrState of meta.qpn once meta is sent
+	bool        wrsWr = false;
+	ap_uint<16> wrsQpn;
+	txWrState   wrsVal;
+
 	if (checking)
 	{
 		if (!lmrHave)
@@ -79,11 +104,12 @@ void tx_req_wqe(
 			bool        inside = !lmrValid || meta.len == 0 || (start >= lmrBase && end <= lmrEnd);
 			if (inside)
 			{
-				tx_req_wqe_2_tx_sched.write(event(meta.op_code, meta.qpn, meta.raddr, meta.len));
+				tx_req_wqe_2_tx_sched.write(event(meta.op_code, meta.qpn, meta.raddr, meta.len, req));
 				tx_req_wqe_2_tx_req_mem_read.write(memCmdInternal(meta.op_code, meta.qpn, meta.laddr, meta.len, meta.host, PKG_NR, meta.offs));
 #ifdef RETRANS_EN
-				tx_req_wqe_2_retrans_insert_merge.write(retransAddrLen(meta.laddr, meta.raddr, meta.len, meta.lst, meta.offs, meta.host));
+				tx_req_wqe_2_retrans_insert_merge.write(retransAddrLen(meta.laddr, meta.raddr, meta.len, meta.lst, meta.offs, meta.host, req));
 #endif
+				wrsWr = true; wrsQpn = meta.qpn % MAX_QPS; wrsVal = wrsNext;
 			}
 			else // Local Memory Protection Error, Class B (Table 6-11): no read, nothing sent
 			{
@@ -103,6 +129,11 @@ void tx_req_wqe(
 		errWr = true; 
 		errQpn = sev.qpn % MAX_QPS; 
 		errVal = sev.error;
+		if (!sev.error) // full setup: MSN and RQMSN start again from 1
+		{
+			wrsWr = true; wrsQpn = sev.qpn % MAX_QPS;
+			wrsVal.dmaLen = 0; wrsVal.msgs = 0; wrsVal.imms = 0;
+		}
 #ifdef RETRANS_EN
 		tx_req_wqe_2_retransmitter.write(sev); // after this point no new work request of a QP in ERROR reaches the retransmitter
 #endif
@@ -113,7 +144,7 @@ void tx_req_wqe(
 	else if (!retransmitter_2_tx_req_wqe.empty())
 	{
 		retransmitter_2_tx_req_wqe.read(rev);
-		tx_req_wqe_2_tx_sched.write(event(rev.op_code, rev.qpn, rev.remoteAddr, rev.length, rev.psn));
+		tx_req_wqe_2_tx_sched.write(event(rev.op_code, rev.qpn, rev.remoteAddr, rev.length, rev.psn, rev.req)); // same headers as the first time
 
 		retransCount++;
 		regRetransCount = retransCount;
@@ -142,15 +173,24 @@ void tx_req_wqe(
 			          << std::dec << std::endl;
 			tx_req_wqe_2_rx_req_out.write(retransRdInit(meta.qpn, 0, meta.laddr, meta.lst, meta.host, 1, isRead));
 		}
-		else if(meta.op_code == MRC_RDMA_WRITE_MIDDLE || meta.op_code == MRC_RDMA_WRITE_FIRST ||
-			meta.op_code == MRC_RDMA_WRITE_LAST || meta.op_code == MRC_RDMA_WRITE_ONLY)
+		else if (checkIfWrite(meta.op_code)) // WRITE FIRST, MIDDLE, LAST, ONLY, LAST and ONLY with immediate
 		{
+			txWrState ws = (lastWrsValid[0] && lastWrsQpn[0] == q) ? lastWrsVal[0] :
+			               (lastWrsValid[1] && lastWrsQpn[1] == q) ? lastWrsVal[1] : wrState[q];
+			bool first = meta.op_code == MRC_RDMA_WRITE_FIRST;
+			bool only  = meta.op_code == MRC_RDMA_WRITE_ONLY || meta.op_code == MRC_RDMA_WRITE_ONLY_IMM;
+			bool imm   = checkIfImmDt(meta.op_code);
+			// DMA length of the whole work request (6.2.2.2): an ONLY is all of it, a FIRST carries it in txMeta.imm
+			// (a FIRST has no ImmDt), MIDDLE and LAST take it from their FIRST
+			ap_uint<32> dmaLen = only ? meta.len : first ? meta.imm : ws.dmaLen;
+			req = mrcReqInfo(dmaLen, ws.msgs + 1, ws.imms + 1, imm ? meta.imm : (ap_uint<32>) 0);
+			wrsNext.dmaLen = dmaLen;
+			wrsNext.msgs   = ws.msgs + (meta.op_code == MRC_RDMA_WRITE_LAST || only || imm); // the message ends with this packet
+			wrsNext.imms   = ws.imms + imm;
 			// sent once the local source buffer is checked
 			tx_req_wqe_2_lmr_table.write(meta.qpn);
 			checking = true;
 		}
-		else if (checkIfWrite(meta.op_code)) // WriteIMM: not implemented on the TX path yet
-			std::cout << "[tx_req_wqe " << INSTID << "]: WriteIMM not supported by TX yet, dropped" << std::endl;
 		else // MRC only supports RDMA Write (6.2.2): READ, SEND, ... are a Local Operation Error - WQE, Class B
 		{
 			std::cout << "[tx_req_wqe " << INSTID << "]: unsupported opcode " << meta.op_code << " -> QP error" << std::endl;
@@ -159,6 +199,11 @@ void tx_req_wqe(
 			errWr = true; errQpn = q; errVal = 1;
 		}
 	}
+
+	if (wrsWr)
+		wrState[wrsQpn] = wrsVal;
+	lastWrsValid[1] = lastWrsValid[0]; lastWrsQpn[1] = lastWrsQpn[0]; lastWrsVal[1] = lastWrsVal[0];
+	lastWrsValid[0] = wrsWr;           lastWrsQpn[0] = wrsQpn;        lastWrsVal[0] = wrsVal;
 
 	if (errWr)
 		qpErr[errQpn] = errVal;
