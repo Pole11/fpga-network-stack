@@ -49,6 +49,8 @@ namespace
         {"tx_req_gate",             runTxReqGateTest},
         {"transport_timer",         runTransportTimerTest},
         {"retransmitter",           runRetransmitterTest},
+        {"shell coyote",            runCoyoteTest},
+        {"shell wiring",            runShellWiringTest},
         {"rocev2",                  runRocev2Test},
         {"mrc_loopback",            runMrcLoopbackTest},
         {"mrc_scenarios",           runMrcScenariosTest},

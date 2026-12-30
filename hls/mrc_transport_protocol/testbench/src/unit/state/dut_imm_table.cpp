@@ -12,7 +12,7 @@
 // 1. a request with hasImmDt stores immDt at slot rqmsn % MRC_MAX_WIMM, in whatever order the WriteIMMs arrive
 // 2. a request with immInc != 0 outputs immInc immMeta {qpn, imm} on m_axis_rx_imm_meta, read from head, head + 1, ...
 //    one per cycle, after the request has been read (store first, so a request can complete its own WriteIMM)
-// 3. every completion of a request carries the request's noData as nodata: a zero-length packet has no memCmd, so the shell
+// 3. every completion of a request carries the request's noData as nodata: a zero-length packet has no memWriteCmd, so the shell
 //    must not wait for a write completion for the ImmDts it releases
 // head and immInc come from rx_rsp_fsm (msn_table), so a row can use any head
 

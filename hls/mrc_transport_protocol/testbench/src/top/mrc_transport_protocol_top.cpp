@@ -26,7 +26,7 @@ void mrc_transport_protocol_top(
 	ap_uint<32>& regIbvCountTx)
 {
 #pragma HLS DATAFLOW disable_start_propagation
-	mrc_transport_protocol<DATA_WIDTH, 0>(
+	mrc_coyote<DATA_WIDTH, 0>(
 		s_axis_rx_meta, s_axis_rx_data,
 		m_axis_tx_meta, m_axis_tx_data,
 		s_axis_sq_meta,

@@ -23,10 +23,10 @@ namespace
 
     struct TxReqGateTestBench
     {
-        hls::stream<txMeta>       s_axis_sq_meta;
+        hls::stream<workReq>      s_axis_sq_meta;
         hls::stream<mprWindowUpd> rx_req_fsm_2_tx_req_gate;
         hls::stream<qpStateEvent> state_table_2_tx_req_gate;
-        hls::stream<txMeta>       tx_req_gate_2_tx_req_wqe_meta;
+        hls::stream<workReq>      tx_req_gate_2_tx_req_wqe_meta;
         hls::stream<qpStateEvent> tx_req_gate_2_tx_req_wqe_evt;
 
         void tickOneCycle()
@@ -37,8 +37,8 @@ namespace
         void run(int n) { for (int i = 0; i < n; i++) tickOneCycle(); }
     };
 
-    // 5-bit RC opcode as Coyote posts it: 0x0A WRITE ONLY, 0x0B WRITE ONLY with immediate, 0x04 SEND
-    txMeta wr(int qpn, uint32_t len, uint8_t op = 0x0A) { return txMeta((mrcOpCode) op, qpn, 0, 1, 0, 0x1000, 0x2000, len, 0); }
+    // 0xCA WRITE ONLY, 0xCB WRITE ONLY with immediate, 0xC4 SEND
+    workReq wr(int qpn, uint32_t len, uint8_t op = 0xCA) { return workReq((mrcOpCode) op, qpn, 1, 0x1000, 0x2000, len, len, 0, 0); }
 }
 
 int runTxReqGateTest()
@@ -81,8 +81,8 @@ int runTxReqGateTest()
     tb.rx_req_fsm_2_tx_req_gate.write(mprWindowUpd(qpn, 0, 6));
     tb.run(10);
     tb.s_axis_sq_meta.write(wr(qpn, 3 * PMTU + 1));
-    tb.s_axis_sq_meta.write(wr(qpn, 16, 0x04));
-    tb.s_axis_sq_meta.write(wr(qpn, PMTU, 0x0B));
+    tb.s_axis_sq_meta.write(wr(qpn, 16, 0xC4));
+    tb.s_axis_sq_meta.write(wr(qpn, PMTU, 0xCB));
     tb.s_axis_sq_meta.write(wr(qpn, PMTU));
     tb.s_axis_sq_meta.write(wr(qpn, 0));
     tb.run(40);

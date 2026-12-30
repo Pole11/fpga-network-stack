@@ -11,7 +11,7 @@ struct rxImmReq
 	ap_uint<32> immDt;
 	ap_uint<16> head;     // RQMSN of the oldest WriteIMM not completed yet
 	ap_uint<8>  immInc;   // how many WriteIMMs completed with this packet, starting from head
-	bool        noData;   // zero-length packet: it has no memCmd, its completions must not wait for a write completion
+	bool        noData;   // zero-length packet: it has no memWriteCmd, its completions must not wait for a write completion
 	rxImmReq() :immInc(0) {}
 	rxImmReq(ap_uint<16> qpn, bool hasImmDt, ap_uint<16> rqmsn, ap_uint<32> immDt, ap_uint<16> head, ap_uint<8> immInc, bool noData)
 		:qpn(qpn), hasImmDt(hasImmDt), rqmsn(rqmsn), immDt(immDt), head(head), immInc(immInc), noData(noData) {}
@@ -38,7 +38,7 @@ void imm_table(
 	if (req.immInc != 0)
 	{
 		ap_uint<32> imm = imm_table[req.qpn % MAX_QPS][req.head(MRC_MAX_WIMM_BITS - 1, 0)];
-		// last = 1 only for the last completion of the packet: it belongs to the memCmd with lst = 1
+		// last = 1 only for the last completion of the packet: it belongs to the memWriteCmd with lst = 1
 		m_axis_rx_imm_meta.write(immMeta(req.qpn, imm, req.immInc == 1, req.noData));
 		std::cout << std::hex << "[imm_table " << INSTID << "]: completion qp " << req.qpn << " rqmsn " << req.head
 		          << " imm " << imm << std::dec << std::endl;

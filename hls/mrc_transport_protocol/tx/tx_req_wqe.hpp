@@ -17,7 +17,7 @@ struct txWrState
 // Work requests of a QP in ERROR, or that MRC does not support, are completed in error and not sent
 template <int INSTID = 0>
 void tx_req_wqe(
-	stream<txMeta>& tx_req_gate_2_tx_req_wqe_meta,
+	stream<workReq>& tx_req_gate_2_tx_req_wqe_meta,
 #ifdef RETRANS_EN
 	stream<retransEvent>& retransmitter_2_tx_req_wqe,
 	stream<retransAddrLen>& tx_req_wqe_2_retrans_insert_merge,
@@ -37,7 +37,7 @@ void tx_req_wqe(
 #pragma HLS inline off
 #pragma HLS pipeline II=1
 
-	static txMeta meta;
+	static workReq meta;
 
 	event ev;
 	retransEvent rev;
@@ -66,7 +66,7 @@ void tx_req_wqe(
 	ap_uint<1>  errVal;
 	qpStateEvent sev;
 
-	// Per QP state of the work request being sent (6.2.2.2, 6.2.2.4). Coyote posts one txMeta per packet, so the METH
+	// Per QP state of the work request being sent (6.2.2.2, 6.2.2.4). One workReq is one packet, so the METH
 	// counters and the DMA length of the whole work request (known only on its FIRST packet) are kept here.
 	// Same scheme as qpErr: one write per call (wrsWr), the last two writes forwarded to the read
 	static txWrState wrState[MAX_QPS];
@@ -98,16 +98,16 @@ void tx_req_wqe(
 		}
 		else
 		{
-			// laddr[63:48] carries Coyote routing (dst, strm), the address is [47:0]. A zero-length Write reads nothing
-			ap_uint<64> start  = meta.laddr(47, 0);
-			ap_uint<64> end    = start + meta.len;
+			// a zero-length Write reads nothing
+			ap_uint<64> start  = meta.laddr;
+			ap_uint<65> end    = (ap_uint<65>) start + meta.len;
 			bool        inside = !lmrValid || meta.len == 0 || (start >= lmrBase && end <= lmrEnd);
 			if (inside)
 			{
 				tx_req_wqe_2_tx_sched.write(event(meta.op_code, meta.qpn, meta.raddr, meta.len, req));
-				tx_req_wqe_2_tx_req_mem_read.write(memCmdInternal(meta.op_code, meta.qpn, meta.laddr, meta.len, meta.host, PKG_NR, meta.offs));
+				tx_req_wqe_2_tx_req_mem_read.write(memCmdInternal(meta.op_code, meta.qpn, meta.laddr, meta.len, false, meta.user));
 #ifdef RETRANS_EN
-				tx_req_wqe_2_retrans_insert_merge.write(retransAddrLen(meta.laddr, meta.raddr, meta.len, meta.lst, meta.offs, meta.host, req));
+				tx_req_wqe_2_retrans_insert_merge.write(retransAddrLen(meta.laddr, meta.raddr, meta.len, meta.lst, meta.user, req));
 #endif
 				wrsWr = true; wrsQpn = meta.qpn % MAX_QPS; wrsVal = wrsNext;
 			}
@@ -116,7 +116,7 @@ void tx_req_wqe(
 				std::cout << std::hex << "[tx_req_wqe " << INSTID << "]: local buffer " << start << " + " << meta.len
 				          << " outside the region of qp " << meta.qpn << " -> QP error" << std::dec << std::endl;
 				tx_req_wqe_2_rx_req_fsm.write(wqeErr(meta.qpn, true));
-				tx_req_wqe_2_rx_req_out.write(retransRdInit(meta.qpn, 0, meta.laddr, meta.lst, meta.host, 1, 0));
+				tx_req_wqe_2_rx_req_out.write(retransRdInit(meta.qpn, 0, meta.lst, 1, meta.user));
 				errWr = true; errQpn = meta.qpn % MAX_QPS; errVal = 1; // the rest of this work request and the next ones are flushed
 			}
 			checking = false;
@@ -151,18 +151,16 @@ void tx_req_wqe(
 
 		std::cout << std::dec << "[tx_req_wqe " << INSTID << "]: retransmission: length: " << rev.length << ", local addr: " << std::hex << rev.localAddr << ", remote address: " << rev.remoteAddr << ", psn: " << rev.psn << ", op code: " << rev.op_code << ", qpn: " << rev.qpn << std::endl;
 
-		tx_req_wqe_2_tx_req_mem_read.write(memCmdInternal(rev.op_code, rev.qpn, rev.localAddr, rev.length, PKG_INT, PKG_R, rev.offs));
+		tx_req_wqe_2_tx_req_mem_read.write(memCmdInternal(rev.op_code, rev.qpn, rev.localAddr, rev.length, true, rev.user));
 	}
 #endif
 	else if (!tx_req_gate_2_tx_req_wqe_meta.empty())
 	{
 		tx_req_gate_2_tx_req_wqe_meta.read(meta);
-		meta.op_code = (mrcOpCode) (meta.op_code | 0xC0); // Coyote posts the 5-bit RC operation code (as for ib_transport_protocol): add the MRC transport class
 
 		std::cout << std::dec << "[tx_req_wqe " << INSTID << "]: opcode: " << meta.op_code <<
 			", transmission: length: " << std::dec << meta.len << ", local addr: " << std::hex << meta.laddr << ", remote address: " << meta.raddr << ", last: " << meta.lst << std::endl;
 
-		bool isRead = (meta.op_code & 0x1F) == 0x0C; // RC_RDMA_READ_REQUEST
 		ap_uint<16> q = meta.qpn % MAX_QPS;
 		ap_uint<1>  inErr = (lastErrValid[0] && lastErrQpn[0] == q) ? lastErrVal[0] :
 		                    (lastErrValid[1] && lastErrQpn[1] == q) ? lastErrVal[1] : qpErr[q];
@@ -171,7 +169,7 @@ void tx_req_wqe(
 			// QP in ERROR: not sent, completed in error ("flushed in error")
 			std::cout << std::hex << "[tx_req_wqe " << INSTID << "]: qp " << meta.qpn << " in ERROR, work request flushed"
 			          << std::dec << std::endl;
-			tx_req_wqe_2_rx_req_out.write(retransRdInit(meta.qpn, 0, meta.laddr, meta.lst, meta.host, 1, isRead));
+			tx_req_wqe_2_rx_req_out.write(retransRdInit(meta.qpn, 0, meta.lst, 1, meta.user));
 		}
 		else if (checkIfWrite(meta.op_code)) // WRITE FIRST, MIDDLE, LAST, ONLY, LAST and ONLY with immediate
 		{
@@ -180,9 +178,9 @@ void tx_req_wqe(
 			bool first = meta.op_code == MRC_RDMA_WRITE_FIRST;
 			bool only  = meta.op_code == MRC_RDMA_WRITE_ONLY || meta.op_code == MRC_RDMA_WRITE_ONLY_IMM;
 			bool imm   = checkIfImmDt(meta.op_code);
-			// DMA length of the whole work request (6.2.2.2): an ONLY is all of it, a FIRST carries it in txMeta.imm
-			// (a FIRST has no ImmDt), MIDDLE and LAST take it from their FIRST
-			ap_uint<32> dmaLen = only ? meta.len : first ? meta.imm : ws.dmaLen;
+			// DMA length of the whole work request (6.2.2.2): an ONLY is all of it, a FIRST carries it in msgLen,
+			// MIDDLE and LAST take it from their FIRST
+			ap_uint<32> dmaLen = only ? meta.len : first ? meta.msgLen : ws.dmaLen;
 			req = mrcReqInfo(dmaLen, ws.msgs + 1, ws.imms + 1, imm ? meta.imm : (ap_uint<32>) 0);
 			wrsNext.dmaLen = dmaLen;
 			wrsNext.msgs   = ws.msgs + (meta.op_code == MRC_RDMA_WRITE_LAST || only || imm); // the message ends with this packet
@@ -195,7 +193,7 @@ void tx_req_wqe(
 		{
 			std::cout << "[tx_req_wqe " << INSTID << "]: unsupported opcode " << meta.op_code << " -> QP error" << std::endl;
 			tx_req_wqe_2_rx_req_fsm.write(wqeErr(meta.qpn, false));
-			tx_req_wqe_2_rx_req_out.write(retransRdInit(meta.qpn, 0, meta.laddr, meta.lst, meta.host, 1, isRead));
+			tx_req_wqe_2_rx_req_out.write(retransRdInit(meta.qpn, 0, meta.lst, 1, meta.user));
 			errWr = true; errQpn = q; errVal = 1;
 		}
 	}

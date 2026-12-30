@@ -4,8 +4,14 @@ The RDMA transport of the RoCE stack when it is built with `ROCE_TRANSPORT=mrc`.
 It implements RDMA WRITE over MRC (OCP MRC 1.0): received WRITEs are written to memory and
 acknowledged, WRITEs posted by the host are sent and retransmitted until they are acknowledged.
 
-It sits between the UDP layer and Coyote. `rocev2.cpp` instantiates it in place of
-`ib_transport_protocol`, with the same ports plus `m_axis_rx_imm_meta` and `m_axis_qp_state`.
+The engine sits between the UDP layer and a porting layer, and does not know which shell (Coyote, RecoNIC, Corundum, ...)
+it runs in. Everything that belongs to one shell is in its own folder in [`shells/`](shells/README.md). Coyote is the only
+one that works today. RecoNIC, Corundum / Taxi and OpenNIC have the ports and the wiring, their processes are to be written.
+
+![Porting layers](imgs/shells.png)
+
+`rocev2.cpp` instantiates `mrc_coyote`, the engine inside the Coyote porting layer, in place of `ib_transport_protocol`,
+with the same ports plus `m_axis_rx_imm_meta` and `m_axis_qp_state`.
 
 ## Folder layout
 
@@ -14,7 +20,7 @@ mrc_transport_protocol.hpp   declaration of the engine, includes the four header
 mrc_transport_protocol.cpp   the engine: every internal stream and every process
 mrc_config.hpp               constants and limits (MPR, header sizes, retries, DSCP values)
 mrc_headers.hpp / .cpp       wire headers: BTH, RETH, AETH, METH, TSETH, SACK, NACK, PROBE, EP
-mrc_interface.hpp            types of the engine ports
+mrc_interface.hpp            types of the engine ports, the same for every shell
 mrc_types.hpp                types of the internal streams
 
 ctrl/                        qp_ctrl: QP commands of the host
@@ -24,6 +30,12 @@ rx/rsp/                      responder: WRITEs and PROBEs received from the peer
 rx/req/                      requestor: ACK, SACK, NACK received for the WRITEs this node sent, and EP packets
 tx/                          everything that builds and sends packets
 reliability/                 Local ACK timer and retransmitter
+shells/                      porting layers, one folder per shell
+shells/shell_port.hpp        the roles every porting layer has, and the types they share
+shells/coyote/               Coyote: its formats, translated to and from the types of mrc_interface.hpp
+shells/reconic/              RecoNIC: wired, processes to write
+shells/corundum/             Corundum and Taxi: wired, processes to write
+shells/opennic/              OpenNIC: the RecoNIC layer, needs access to host memory in the shell
 testbench/                   C simulation tests
 ```
 
@@ -60,6 +72,8 @@ Instances that have no process name of their own:
 | MPR window: new work requests held past unack_psn + max_psn_range | `tx/tx_req_gate.hpp` |
 | Work requests from the host, local buffer check | `tx/tx_req_wqe.hpp` |
 | QP commands from the host | `ctrl/qp_ctrl.hpp` |
+| Formats of Coyote (`txMeta`, `ackMeta`, `memCmd`, `qpContext`) and how they are translated | `shells/coyote/` |
+| How to port the engine to another shell | `shells/README.md` |
 | Retransmission and timeouts (Local ACK Timeout, Table 7-1) | `reliability/` |
 | IP TOS, DSCP values, limits | `mrc_config.hpp` |
 
@@ -108,7 +122,7 @@ ACK, NACK, SACK (from rx_rsp_check, rx_rsp_fsm) and WRITE (from tx_req_wqe)
   retransmitter as one request (base PSN and 64-bit mask), resent in one walk of the QP's list with BTH.rtx set.
 - **MPR window** (`tx/tx_req_gate.hpp`, 7.4.4, 7.5.4): no new packet with PSN `>= unack_psn + max_psn_range` is sent.
   `max_psn_range` is `MRC_MPR` after a full setup. Dynamic MPR (7.5.4) is a per-QP setting, off after a full setup and
-  changed with `QP_CMD_SET_DYNAMIC_MPR`. Off: the SACKs of the QP carry `mpr = 0` and a received `SACK.mpr` is ignored.
+  changed with `QP_SET_DYNAMIC_MPR`. Off: the SACKs of the QP carry `mpr = 0` and a received `SACK.mpr` is ignored.
   On: its SACKs carry `MRC_MPR / 128`, and `128 * SACK.mpr` of a SACK that advances `cack_psn` sets the window (0 = keep).
   The gate sits before `tx_req_wqe`, so ACK, SACK and NACK packets are never held behind a full window. It counts packets
   itself (`ceil(len / PMTU)`, at least 1, for every WRITE) and learns from `rx_req_fsm` how many were acknowledged.
@@ -125,7 +139,7 @@ How to read them:
   On top of the arrow is the name of the stream, under it (in red) the type it carries.
 - Thick arrows carry packet data (`net_axis`), thin arrows carry meta.
 - Colored arrow-shaped boxes are the ports of the engine: blue to the network (crc / udp),
-  green to the host (Coyote), brown to memory (DMA).
+  green to the host and brown to memory, both through the porting layer.
 - Dashed boxes are processes of another diagram, in the color of their part, drawn only to show where a stream goes.
 - The `rx_shift_*` and `tx_shift_*` boxes are the shifters of the top file: on RX they remove a header,
   on TX they make room for one. `rx_ack_merge` and `lmr_table` are instance names too (see the table above).
@@ -155,6 +169,9 @@ picture and renders it with Graphviz. After a change in the wiring, run `python3
 A process that is added must also be given a group and a description in the tables at the top of the script.
 
 ## Interface streams
+
+These are the ports of `mrc_transport_protocol`, with the types of `mrc_interface.hpp`. A porting layer connects them to
+its shell. What Coyote sees is described in [`shells/coyote/README.md`](shells/coyote/README.md).
 
 `W` is the data bus width (`DATA_WIDTH`, 512 bits in Coyote). Every stream is an `hls::stream`, so an AXI4-Stream
 with `TVALID` and `TREADY` in hardware. Struct fields are packed in declaration order, the first field in the low bits.
@@ -194,33 +211,32 @@ One per sent packet, in the same order as the data.
 
 ### Host: work requests and completions
 
-**`s_axis_sq_meta`** (input, `txMeta`)
-One WRITE packet to send. Coyote (`rdma_req_parser`) splits each message into packets of at most PMTU bytes.
+**`s_axis_sq_meta`** (input, `workReq`)
+One WRITE packet to send. Messages must already be split into packets of at most `PMTU` bytes.
 
 | Field | Meaning |
 |---|---|
-| `op_code` | RC opcode of the packet: WRITE FIRST, MIDDLE, LAST, ONLY, LAST with immediate or ONLY with immediate. The engine adds the MRC class (`0xC0`) |
+| `op_code` | `MRC_RDMA_WRITE_*`: FIRST, MIDDLE, LAST, ONLY, LAST with immediate or ONLY with immediate |
 | `qpn` | local QP |
-| `host` | 1: payload in host memory, 0: card memory |
-| `lst` | last packet of the work request, copied into its completion |
-| `offs` | Coyote offset, passed to the memory read |
-| `laddr` | local source address: `[47:0]` address, `[51:48]` dst, `[53:52]` strm |
+| `lst` | last packet of the message, copied into its completion |
+| `laddr` | local address of the payload |
 | `raddr` | remote address, written in the RETH |
 | `len` | payload bytes of this packet |
-| `imm` | LAST or ONLY with immediate: the ImmDt. FIRST: the length in bytes of the whole work request, written in the RETH DMA length of every packet of it (a FIRST has no ImmDt). Not used otherwise |
+| `msgLen` | length in bytes of the whole message, written in the RETH DMA length of every packet of it. Read only on a FIRST |
+| `imm` | the ImmDt. Read only on a LAST or ONLY with immediate |
+| `user` | 16 bits of the porting layer, copied into the completion and into the memory read commands |
 
 A work request that MRC does not support (READ, SEND, ...) or whose local buffer is outside the region set
-with `QP_CMD_LMR_SET_REGION` is not sent: the QP goes to ERROR and the request is completed with `err = 1`.
+with `QP_LMR_SET_REGION` is not sent: the QP goes to ERROR and the request is completed with `err = 1`.
 Work requests of a QP in ERROR are completed with `err = 1` without being sent.
 
-**`m_axis_rx_ack_meta`** (output, `ackMeta`)
+**`m_axis_rx_ack_meta`** (output, `workCpl`)
 One completion per packet posted on `s_axis_sq_meta`, in posted order, once a transport ACK covers it or it is
 completed in error. A SACK advances the oldest unacknowledged PSN but does not complete work requests.
 
 | Field | Meaning |
 |---|---|
-| `op_code`, `qpn`, `host`, `lst` | copied from the work request |
-| `dst`, `strm` | Coyote routing, from `laddr` |
+| `qpn`, `lst`, `user` | copied from the work request |
 | `err` | 1: completed in error (failed, or flushed because the QP is in ERROR) |
 
 **`m_axis_rx_imm_meta`** (output, `immMeta`)
@@ -238,54 +254,56 @@ One per received WRITE with immediate that is complete, in order (RQMSN) for eac
 
 ### Memory
 
-**`m_axis_mem_write_cmd`** (output, `memCmd`)
+**`m_axis_mem_write_cmd`** (output, `memWriteCmd`)
 One per accepted WRITE packet that has payload.
 
 | Field | Meaning |
 |---|---|
-| `addr` | address from the RETH, `[47:0]`. `dst` and `strm` come from bits `[51:48]` and `[53:52]` |
-| `len` | payload bytes of this packet |
-| `lst` | 1 (`PKG_F`) when the packet completes WRITEs with immediate |
-| `host` | 1 (host memory) |
-| `actv` | 1 |
-| `offs` | 0 |
 | `op_code`, `qpn` | opcode of the packet, local QP |
+| `lst` | 1 when the packet completes WRITEs with immediate |
+| `addr` | address from the RETH |
+| `len` | payload bytes of this packet |
 
 **`m_axis_mem_write_data`** (output, `net_axis<W>`)
 The payload of each write command, in the same order, with every header removed. `last` on the last word of each packet.
 
-**`m_axis_mem_read_cmd`** (output, `memCmd`)
-One per packet to send, new or retransmitted: `addr` and `len` of its payload, `lst = 1` for ONLY and LAST,
-`actv = 1` for a first transmission and 0 for a retransmission, `host = 0`, `offs` from the work request.
+**`m_axis_mem_read_cmd`** (output, `memReadCmd`)
+One per packet to send, new or retransmitted.
+
+| Field | Meaning |
+|---|---|
+| `op_code`, `qpn` | opcode of the packet, local QP |
+| `lst` | 1 for LAST and ONLY |
+| `addr`, `len` | the payload of the packet |
+| `retrans` | true when the packet is sent again |
+| `user` | copied from the work request |
 
 **`s_axis_mem_read_data`** (input, `net_axis<W>`)
 The data of each read command, in the same order, `last` on the last word of each command.
 
 ### Host: QP configuration
 
-**`s_axis_qp_interface`** (input, `qpContext`)
-One QP command. `virtual_address` selects the command, the other fields are its arguments.
+**`s_axis_qp_interface`** (input, `qpCmd`)
+One QP command: `type` selects it, `qpn` is the local QP, the other fields are its arguments (only those listed are read).
 QP numbers of `MAX_QPS` or more are dropped. It sets how the QP behaves.
 
-| `virtual_address` | Name (`mrc_interface.hpp`) | Effect |
+| `type` | Arguments | Effect |
 |---|---|---|
-| any other value | full setup | QP to READY_SEND, `local_psn` = first PSN expected from the peer, `remote_psn` = first PSN sent, `r_key` = remote R_Key written in the RETH of every WRITE sent. Clears both memory regions |
-| `0xDEADBEEF` | `QP_CMD_SET_RKEY` | remote R_Key = `r_key` |
-| `0xFEEDBEEF` | `QP_CMD_SET_REMOTE_PSN` | next PSN sent = `remote_psn` |
-| `0xCAFEBEEF` | `QP_CMD_POST_RECV` | `r_key` more receive WQEs (one is used by every WRITE with immediate) |
-| `0xBEEFC0DE` | `QP_CMD_MR_SET_KEY` | key the peer must put in the RETH = `r_key` |
-| `0xBEEFF00D` | `QP_CMD_MR_SET_REGION` | memory region for received WRITEs: base = `{remote_psn, local_psn}`, length = `r_key` |
-| `0xBEEF10CA` | `QP_CMD_LMR_SET_REGION` | local source buffer for sent WRITEs: base = `{remote_psn, local_psn}`, length = `r_key` |
-| `0xBEEF7140` | `QP_CMD_SET_ACK_TIMEOUT` | Local ACK Timeout (Table 7-1): `r_key[4:0]` timeout (1.024 us * 2^timeout), `r_key[7:5]` linear retries (0-7), `r_key[12:8]` exponential retries (0-25, 25 = infinite). A full setup sets the defaults of `mrc_config.hpp` (2^10, 3, 9) |
-| `0xBEEFD1A9` | `QP_CMD_SET_DYNAMIC_MPR` | Dynamic MPR (7.5.4): `r_key[0]` = 1 only if both peers support it, else 0. Send it after the full setup (which turns it off) and before any traffic |
+| `QP_SETUP` | `remote_psn`, `local_psn`, `key` | QP to READY_SEND, `local_psn` = first PSN expected from the peer, `remote_psn` = first PSN sent, `key` = remote R_Key written in the RETH of every WRITE sent. Clears both memory regions |
+| `QP_SET_RKEY` | `key` | remote R_Key |
+| `QP_SET_REMOTE_PSN` | `remote_psn` | next PSN sent |
+| `QP_POST_RECV` | `count` | `count` more receive WQEs (one is used by every WRITE with immediate) |
+| `QP_MR_SET_KEY` | `key` | key the peer must put in the RETH |
+| `QP_MR_SET_REGION` | `base`, `len` | memory region for received WRITEs |
+| `QP_LMR_SET_REGION` | `base`, `len` | local source buffer for sent WRITEs |
+| `QP_SET_ACK_TIMEOUT` | `ackTimeout`, `linearRetries`, `expRetries` | Local ACK Timeout (Table 7-1): 1.024 us * 2^`ackTimeout`, linear retries (0-7), exponential retries (0-25, 25 = infinite). `QP_SETUP` sets the defaults of `mrc_config.hpp` (2^10, 3, 9) |
+| `QP_SET_DYNAMIC_MPR` | `dynMpr` | Dynamic MPR (7.5.4): true only if both peers support it. Send it after `QP_SETUP` (which turns it off) and before any traffic |
 
-`newState` is not used: a full setup always moves the QP to READY_SEND. Without a memory region, nothing is checked.
+Without a memory region, nothing is checked.
 
 **`s_axis_qp_conn_interface`** (input, `ifConnReq`)
 Where the packets of a QP go: `qpn` (local QP), `remote_qpn` (written in BTH.dqp), `remote_ip_address`,
 `remote_udp_port` (UDP source port of the packets sent).
-
-Having `s_axis_qp_interface` and `s_axis_qp_conn_interface` separated was an original idea from the original Coyote' `ib_transport_protocol`.
 
 ### Registers and debug
 
@@ -320,6 +338,6 @@ and `DBG_IBV` (debug streams).
   packet that a later SACK shows as received is still resent (7.4.4 SHOULD).
 - Dynamic MPR: the software negotiates it, the engine only applies the result. The responder's range is always `MRC_MPR`, it
   never changes at run time, and a SACK with `mpr = 0` on a QP with Dynamic MPR is not reported to software (7.5.4 SHOULD).
-- `QP_CMD_SET_REMOTE_PSN` does not reset the MPR window of `tx_req_gate`.
+- `QP_SET_REMOTE_PSN` does not reset the MPR window of `tx_req_gate`.
 - EP requests and responses are only printed.
 - The flow label part of the entropy is 0, the SACK and NACK `spdcid` is not checked.

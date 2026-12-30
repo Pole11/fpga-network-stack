@@ -32,9 +32,9 @@ digraph rx {
     "rx_req_fsm" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">rx_req_fsm</font></b><br/><font point-size="11" color="#424242">Requestor reliability:<br/>ACK, SACK, NACK, timeouts</font>>];
     "rx_req_out" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">rx_req_out</font></b><br/><font point-size="11" color="#424242">Completions<br/>for the host</font>>];
   }
-  "m_axis_mem_write_cmd" [shape=cds, style=filled, fillcolor="#6d4c41", color="#6d4c41", fontcolor=white, margin="0.15,0.02", label=<<b><font point-size="15">m_axis_mem_write_cmd</font></b><br/><font point-size="10">memory (DMA)</font>>];
-  "m_axis_mem_write_data" [shape=cds, style=filled, fillcolor="#6d4c41", color="#6d4c41", fontcolor=white, margin="0.15,0.02", label=<<b><font point-size="15">m_axis_mem_write_data</font></b><br/><font point-size="10">memory (DMA)</font>>];
-  "m_axis_rx_ack_meta" [shape=cds, style=filled, fillcolor="#2e7d32", color="#2e7d32", fontcolor=white, margin="0.15,0.02", label=<<b><font point-size="15">m_axis_rx_ack_meta</font></b><br/><font point-size="10">host (Coyote)</font>>];
+  "m_axis_mem_write_cmd" [shape=cds, style=filled, fillcolor="#6d4c41", color="#6d4c41", fontcolor=white, margin="0.15,0.02", label=<<b><font point-size="15">m_axis_mem_write_cmd</font></b><br/><font point-size="10">memory (porting layer)</font>>];
+  "m_axis_mem_write_data" [shape=cds, style=filled, fillcolor="#6d4c41", color="#6d4c41", fontcolor=white, margin="0.15,0.02", label=<<b><font point-size="15">m_axis_mem_write_data</font></b><br/><font point-size="10">memory (porting layer)</font>>];
+  "m_axis_rx_ack_meta" [shape=cds, style=filled, fillcolor="#2e7d32", color="#2e7d32", fontcolor=white, margin="0.15,0.02", label=<<b><font point-size="15">m_axis_rx_ack_meta</font></b><br/><font point-size="10">host (porting layer)</font>>];
   "s_axis_rx_data" [shape=cds, style=filled, fillcolor="#1565c0", color="#1565c0", fontcolor=white, margin="0.15,0.02", label=<<b><font point-size="15">s_axis_rx_data</font></b><br/><font point-size="10">network (crc / udp)</font>>];
   "s_axis_rx_meta" [shape=cds, style=filled, fillcolor="#1565c0", color="#1565c0", fontcolor=white, margin="0.15,0.02", label=<<b><font point-size="15">s_axis_rx_meta</font></b><br/><font point-size="10">network (crc / udp)</font>>];
   "ext_imm_table__rx_rsp" [shape=box, style="rounded,filled,dashed", fillcolor="#fffde7", color="#78909c", fontcolor="#37474f", label=<<b><font point-size="15">imm_table</font></b>>];
@@ -108,7 +108,7 @@ digraph rx {
   "rx_shift_reth_imm" -> "rx_rsp_payload_merge" [label=<<font point-size="10">rx_shift_reth_imm_2_rx_rsp_payload_merge</font><br/><font point-size="10" color="#b71c1c">net_axis&lt;WIDTH&gt;</font>>, penwidth=2.4, color="#37474f"];
   "s_axis_rx_data" -> "rx_parse_bth" [label=<<font point-size="10" color="#b71c1c">net_axis&lt;WIDTH&gt;</font>>, penwidth=2.4, color="#37474f"];
   "s_axis_rx_meta" -> "rx_route_meta" [label=<<font point-size="10" color="#b71c1c">ipUdpMeta</font>>, penwidth=1.0];
-  "rx_req_out" -> "m_axis_rx_ack_meta" [label=<<font point-size="10" color="#b71c1c">ackMeta</font>>, penwidth=1.0];
-  "rx_rsp_fsm" -> "m_axis_mem_write_cmd" [label=<<font point-size="10" color="#b71c1c">memCmd</font>>, penwidth=1.0];
+  "rx_req_out" -> "m_axis_rx_ack_meta" [label=<<font point-size="10" color="#b71c1c">workCpl</font>>, penwidth=1.0];
+  "rx_rsp_fsm" -> "m_axis_mem_write_cmd" [label=<<font point-size="10" color="#b71c1c">memWriteCmd</font>>, penwidth=1.0];
   "rx_rsp_payload_merge" -> "m_axis_mem_write_data" [label=<<font point-size="10" color="#b71c1c">net_axis&lt;WIDTH&gt;</font>>, penwidth=2.4, color="#37474f"];
 }

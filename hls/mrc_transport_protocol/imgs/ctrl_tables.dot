@@ -16,10 +16,10 @@ digraph ctrl_tables {
     "conn_table" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">conn_table</font></b><br/><font point-size="11" color="#424242">Per QP remote IP,<br/>UDP port and remote QPN</font>>];
     "imm_table" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">imm_table</font></b><br/><font point-size="11" color="#424242">Orders WriteIMM completions<br/>for the host</font>>];
   }
-  "m_axis_qp_state" [shape=cds, style=filled, fillcolor="#2e7d32", color="#2e7d32", fontcolor=white, margin="0.15,0.02", label=<<b><font point-size="15">m_axis_qp_state</font></b><br/><font point-size="10">host (Coyote)</font>>];
-  "m_axis_rx_imm_meta" [shape=cds, style=filled, fillcolor="#2e7d32", color="#2e7d32", fontcolor=white, margin="0.15,0.02", label=<<b><font point-size="15">m_axis_rx_imm_meta</font></b><br/><font point-size="10">host (Coyote)</font>>];
-  "s_axis_qp_conn_interface" [shape=cds, style=filled, fillcolor="#2e7d32", color="#2e7d32", fontcolor=white, margin="0.15,0.02", label=<<b><font point-size="15">s_axis_qp_conn_interface</font></b><br/><font point-size="10">host (Coyote)</font>>];
-  "s_axis_qp_interface" [shape=cds, style=filled, fillcolor="#2e7d32", color="#2e7d32", fontcolor=white, margin="0.15,0.02", label=<<b><font point-size="15">s_axis_qp_interface</font></b><br/><font point-size="10">host (Coyote)</font>>];
+  "m_axis_qp_state" [shape=cds, style=filled, fillcolor="#2e7d32", color="#2e7d32", fontcolor=white, margin="0.15,0.02", label=<<b><font point-size="15">m_axis_qp_state</font></b><br/><font point-size="10">host (porting layer)</font>>];
+  "m_axis_rx_imm_meta" [shape=cds, style=filled, fillcolor="#2e7d32", color="#2e7d32", fontcolor=white, margin="0.15,0.02", label=<<b><font point-size="15">m_axis_rx_imm_meta</font></b><br/><font point-size="10">host (porting layer)</font>>];
+  "s_axis_qp_conn_interface" [shape=cds, style=filled, fillcolor="#2e7d32", color="#2e7d32", fontcolor=white, margin="0.15,0.02", label=<<b><font point-size="15">s_axis_qp_conn_interface</font></b><br/><font point-size="10">host (porting layer)</font>>];
+  "s_axis_qp_interface" [shape=cds, style=filled, fillcolor="#2e7d32", color="#2e7d32", fontcolor=white, margin="0.15,0.02", label=<<b><font point-size="15">s_axis_qp_interface</font></b><br/><font point-size="10">host (porting layer)</font>>];
   "ext_rx_req_fsm__state_table" [shape=box, style="rounded,filled,dashed", fillcolor="#e8f5e9", color="#78909c", fontcolor="#37474f", label=<<b><font point-size="15">rx_req_fsm</font></b>>];
   "ext_rx_rsp_check__state_table" [shape=box, style="rounded,filled,dashed", fillcolor="#e3f2fd", color="#78909c", fontcolor="#37474f", label=<<b><font point-size="15">rx_rsp_check</font></b>>];
   "ext_rx_rsp_fsm__imm_table" [shape=box, style="rounded,filled,dashed", fillcolor="#e3f2fd", color="#78909c", fontcolor="#37474f", label=<<b><font point-size="15">rx_rsp_fsm</font></b>>];
@@ -59,7 +59,7 @@ digraph ctrl_tables {
   "ext_tx_hdr_bth__state_table" -> "state_table" [label=<<font point-size="10">tx_hdr_bth_2_state_table</font><br/><font point-size="10" color="#b71c1c">txStateReq</font>>, penwidth=1.0];
   "state_table" -> "ext_tx_hdr_bth__state_table" [label=<<font point-size="10">state_table_2_tx_hdr_bth</font><br/><font point-size="10" color="#b71c1c">stateTableEntry</font>>, penwidth=1.0];
   "conn_table" -> "ext_tx_out_meta__conn_table" [label=<<font point-size="10">conn_table_2_tx_out_meta</font><br/><font point-size="10" color="#b71c1c">connTableEntry</font>>, penwidth=1.0];
-  "s_axis_qp_interface" -> "qp_ctrl" [label=<<font point-size="10" color="#b71c1c">qpContext</font>>, penwidth=1.0];
+  "s_axis_qp_interface" -> "qp_ctrl" [label=<<font point-size="10" color="#b71c1c">qpCmd</font>>, penwidth=1.0];
   "s_axis_qp_conn_interface" -> "conn_table" [label=<<font point-size="10" color="#b71c1c">ifConnReq</font>>, penwidth=1.0];
   "state_table" -> "m_axis_qp_state" [label=<<font point-size="10" color="#b71c1c">qpStateEvent</font>>, penwidth=1.0];
   "imm_table" -> "m_axis_rx_imm_meta" [label=<<font point-size="10" color="#b71c1c">immMeta</font>>, penwidth=1.0];

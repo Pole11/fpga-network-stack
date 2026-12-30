@@ -24,7 +24,7 @@
 #include "util.hpp"
 
 #include "axi_utils.hpp"
-#include "mrc_transport_protocol/mrc_transport_protocol.hpp"
+#include "mrc_transport_protocol/shells/coyote/mrc_coyote.hpp"
 
 namespace
 {
@@ -223,7 +223,7 @@ namespace
                 }
             }
 
-            mrc_transport_protocol<DATA_WIDTH, 1>(
+            mrc_coyote<DATA_WIDTH, 1>(
                 s_axis_rx_meta, s_axis_rx_data, m_axis_tx_meta, m_axis_tx_data, s_axis_sq_meta, m_axis_rx_ack_meta, m_axis_rx_imm_meta, m_axis_qp_state,
                 m_axis_mem_write_cmd, m_axis_mem_read_cmd, m_axis_mem_write_data, s_axis_mem_read_data, s_axis_qp_interface, s_axis_qp_conn_interface,
 #ifdef DBG_IBV

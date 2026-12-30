@@ -2,7 +2,7 @@
 
 #include <vector>
 #include "util.hpp"
-#include "mrc_transport_protocol/mrc_transport_protocol.hpp"
+#include "mrc_transport_protocol/shells/coyote/mrc_coyote.hpp"
 
 namespace 
 {

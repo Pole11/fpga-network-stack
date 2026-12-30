@@ -13,6 +13,7 @@
         - `dut_mrc_loopback.cpp` connects instance 0 and instance 1 of the engine through a simulated switch: WRITEs and WRITEs with immediate sent by the TX path, checked on the wire and in memory, with lost packets
     - `unit/`
         - `rx/` (with `rx/rsp/` and `rx/req/`), `state/`, `ctrl/`, `tx/`: one `dut_<module>.cpp` file per module, in the same folder as the module in the engine
+        - `shells/`: one folder per porting layer, `dut_coyote.cpp` tests the processes of `shells/coyote`. `dut_shell_wiring.cpp` only checks that the layers still to be written compile
     - `top/`
         - `mrc_transport_protocol_top.cpp` is the non-template top for Vitis HLS
     - `hdl/`

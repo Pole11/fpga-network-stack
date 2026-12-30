@@ -57,16 +57,11 @@ struct memCmdInternal
 	ap_uint<16> qpn;
 	ap_uint<64> addr;
 	ap_uint<32> len;
-	ap_uint<1>  host;
-    ap_uint<1>  sync;
-    ap_uint<6>  offs;
+	bool        retrans;
+	userTag     user;
 	memCmdInternal() {}
-	memCmdInternal(mrcOpCode op, ap_uint<16> qpn, ap_uint<64> addr, ap_uint<32> len, ap_uint<1> host)
-		: op_code(op), qpn(qpn), addr(addr), len(len), host(host), sync(1), offs(0) {}
-    memCmdInternal(mrcOpCode op, ap_uint<16> qpn, ap_uint<64> addr, ap_uint<32> len, ap_uint<1> host, ap_uint<1> sync, ap_uint<6> offs)
-		: op_code(op), qpn(qpn), addr(addr), len(len), host(host), sync(sync), offs(offs) {}
-    memCmdInternal(ap_uint<16> qpn, ap_uint<64> addr, ap_uint<32> len)
-        : qpn(qpn), addr(addr), len(len), host(1), sync(1) {}
+	memCmdInternal(mrcOpCode op, ap_uint<16> qpn, ap_uint<64> addr, ap_uint<32> len, bool retrans, userTag user)
+		: op_code(op), qpn(qpn), addr(addr), len(len), retrans(retrans), user(user) {}
 };
 
 // tx_hdr_ext -> tx_payload_append: what the packet carries after the BTH
@@ -201,14 +196,14 @@ struct retransEvent
 	ap_uint<32> length;
 	ap_uint<24>	psn;
     ap_uint<1>  lst;
-    ap_uint<4>  offs;
+	userTag     user;
 	mrcReqInfo	req;
 	bool		validPsn;
 	bool		isNak;
 	retransEvent()
 		:op_code(MRC_ACK), validPsn(false), isNak(false) {}
-	retransEvent(mrcOpCode op, ap_uint<24> qp, ap_uint<64> laddr, ap_uint<64> raddr, ap_uint<32> len, ap_uint<24> psn, ap_uint<1> lst, ap_uint<4> offs, mrcReqInfo req = mrcReqInfo())
-		:op_code(op), qpn(qp), localAddr(laddr), remoteAddr(raddr),length(len), psn(psn), lst(lst), offs(offs), req(req), validPsn(true), isNak(false) {}
+	retransEvent(mrcOpCode op, ap_uint<24> qp, ap_uint<64> laddr, ap_uint<64> raddr, ap_uint<32> len, ap_uint<24> psn, ap_uint<1> lst, userTag user, mrcReqInfo req = mrcReqInfo())
+		:op_code(op), qpn(qp), localAddr(laddr), remoteAddr(raddr),length(len), psn(psn), lst(lst), user(user), req(req), validPsn(true), isNak(false) {}
 };
 
 // rx_parse_bth -> rx_rsp_parse_meth

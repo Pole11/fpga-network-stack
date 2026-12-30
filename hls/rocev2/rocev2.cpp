@@ -173,7 +173,7 @@ void rocev2(
 
 	// here is the instantiation of the transport, chosen by ROCE_TRANSPORT
 #ifdef ROCE_TRANSPORT_mrc
-	mrc_transport_protocol<WIDTH, 0>(
+	mrc_coyote<WIDTH, 0>(  // the MRC engine with the ports of Coyote
 #else
 	ib_transport_protocol<WIDTH, 0>(
 #endif

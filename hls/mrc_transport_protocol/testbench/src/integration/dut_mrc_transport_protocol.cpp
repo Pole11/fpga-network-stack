@@ -15,7 +15,7 @@
 #include "mrc_transport_protocol_integration_test_cases.hpp"
 
 #include "axi_utils.hpp"
-#include "mrc_transport_protocol/mrc_transport_protocol.hpp"
+#include "mrc_transport_protocol/shells/coyote/mrc_coyote.hpp"
 // todo: also add send queues and receive queues
 
 namespace

@@ -69,11 +69,6 @@ struct mrcAckTimeoutCfg
 		: timeout(MRC_DEFAULT_ACK_TIMEOUT), linear(MRC_DEFAULT_LINEAR_RETRIES), exponential(MRC_DEFAULT_EXP_RETRIES) {}
 	mrcAckTimeoutCfg(ap_uint<5> t, ap_uint<3> l, ap_uint<5> e)
 		: timeout(t), linear(l), exponential(e > MRC_EXP_RETRIES_INFINITE ? (ap_uint<5>) MRC_EXP_RETRIES_INFINITE : e) {}
-	// QP_CMD_SET_ACK_TIMEOUT: r_key[4:0] timeout, r_key[7:5] linear, r_key[12:8] exponential
-	static mrcAckTimeoutCfg fromRkey(ap_uint<32> r)
-	{
-		return mrcAckTimeoutCfg(r(4, 0), r(7, 5), r(12, 8));
-	}
 };
 
 // qp_ctrl -> transport_timer: a full setup (reset = true: default configuration, timer stopped, retries cleared)
@@ -133,7 +128,7 @@ template <int INSTID = 0>
 void transport_timer(	
     stream<rxTimerUpdate>&	rx_req_fsm_2_transport_timer,
 	stream<ap_uint<24> >&	tx_hdr_ext_2_transport_timer,
-	stream<timerCfgReq>&	qp_ctrl_2_transport_timer,     // full setup / QP_CMD_SET_ACK_TIMEOUT (qp_ctrl)
+	stream<timerCfgReq>&	qp_ctrl_2_transport_timer,     // full setup / QP_SET_ACK_TIMEOUT (qp_ctrl)
 	stream<retransmission>&	transport_timer_2_retransmitter,
 	stream<ap_uint<16> >&	transport_timer_2_rx_req_fsm   // QPs whose Local ACK Timeout retry limit is exceeded
 ) {

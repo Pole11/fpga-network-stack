@@ -79,19 +79,19 @@ void mrc_transport_protocol(
 	stream<net_axis<WIDTH> >& m_axis_tx_data,
 
 	// host: work requests and completions
-	stream<txMeta>& s_axis_sq_meta,
-	stream<ackMeta>& m_axis_rx_ack_meta,
+	stream<workReq>& s_axis_sq_meta,
+	stream<workCpl>& m_axis_rx_ack_meta,
 	stream<immMeta>& m_axis_rx_imm_meta,
 	stream<qpStateEvent>& m_axis_qp_state,
 
 	// memory
-	stream<memCmd>& m_axis_mem_write_cmd,
-	stream<memCmd>& m_axis_mem_read_cmd,
+	stream<memWriteCmd>& m_axis_mem_write_cmd,
+	stream<memReadCmd>& m_axis_mem_read_cmd,
 	stream<net_axis<WIDTH> >& m_axis_mem_write_data,
 	stream<net_axis<WIDTH> >& s_axis_mem_read_data,
 
 	// host: QP configuration
-	stream<qpContext>& s_axis_qp_interface,
+	stream<qpCmd>& s_axis_qp_interface,
 	stream<ifConnReq>& s_axis_qp_conn_interface,
 
 	// debug
@@ -237,7 +237,7 @@ void mrc_transport_protocol(
 	static stream<retransRdInit>       tx_req_wqe_2_rx_req_out("tx_req_wqe_2_rx_req_out");
 	static stream<qpStateEvent>        state_table_2_tx_req_gate("state_table_2_tx_req_gate");
 	static stream<qpStateEvent>        tx_req_gate_2_tx_req_wqe_evt("tx_req_gate_2_tx_req_wqe_evt");
-	static stream<txMeta>              tx_req_gate_2_tx_req_wqe_meta("tx_req_gate_2_tx_req_wqe_meta");
+	static stream<workReq>              tx_req_gate_2_tx_req_wqe_meta("tx_req_gate_2_tx_req_wqe_meta");
 	static stream<mprWindowUpd>        rx_req_fsm_2_tx_req_gate("rx_req_fsm_2_tx_req_gate");
 	#pragma HLS STREAM depth=2 variable=rx_req_parse_2_rx_req_dispatch
 	#pragma HLS STREAM depth=8 variable=rx_req_dispatch_2_rx_req_fsm
@@ -730,15 +730,15 @@ template void mrc_transport_protocol<DATA_WIDTH, ninst>(        \
 	stream<net_axis<DATA_WIDTH> >& s_axis_rx_data,              \
 	stream<ipUdpMeta>& m_axis_tx_meta,                          \
 	stream<net_axis<DATA_WIDTH> >& m_axis_tx_data,              \
-	stream<txMeta>& s_axis_sq_meta,                             \
-	stream<ackMeta>& m_axis_rx_ack_meta,                        \
+	stream<workReq>& s_axis_sq_meta,                            \
+	stream<workCpl>& m_axis_rx_ack_meta,                        \
 	stream<immMeta>& m_axis_rx_imm_meta,                        \
 	stream<qpStateEvent>& m_axis_qp_state,                      \
-	stream<memCmd>& m_axis_mem_write_cmd,                       \
-	stream<memCmd>& m_axis_mem_read_cmd,                        \
+	stream<memWriteCmd>& m_axis_mem_write_cmd,                  \
+	stream<memReadCmd>& m_axis_mem_read_cmd,                    \
 	stream<net_axis<DATA_WIDTH> >& m_axis_mem_write_data,       \
 	stream<net_axis<DATA_WIDTH> >& s_axis_mem_read_data,        \
-	stream<qpContext>& s_axis_qp_interface,                     \
+	stream<qpCmd>& s_axis_qp_interface,                         \
 	stream<ifConnReq>& s_axis_qp_conn_interface,                \
 	stream<psnPkg>& m_axis_dbg_0,                               \
 	stream<psnPkg>& m_axis_dbg_1,                               \
@@ -755,15 +755,15 @@ template void mrc_transport_protocol<DATA_WIDTH, ninst>(        \
 	stream<net_axis<DATA_WIDTH> >& s_axis_rx_data,              \
 	stream<ipUdpMeta>& m_axis_tx_meta,                          \
 	stream<net_axis<DATA_WIDTH> >& m_axis_tx_data,              \
-	stream<txMeta>& s_axis_sq_meta,                             \
-	stream<ackMeta>& m_axis_rx_ack_meta,                        \
+	stream<workReq>& s_axis_sq_meta,                            \
+	stream<workCpl>& m_axis_rx_ack_meta,                        \
 	stream<immMeta>& m_axis_rx_imm_meta,                        \
 	stream<qpStateEvent>& m_axis_qp_state,                      \
-	stream<memCmd>& m_axis_mem_write_cmd,                       \
-	stream<memCmd>& m_axis_mem_read_cmd,                        \
+	stream<memWriteCmd>& m_axis_mem_write_cmd,                  \
+	stream<memReadCmd>& m_axis_mem_read_cmd,                    \
 	stream<net_axis<DATA_WIDTH> >& m_axis_mem_write_data,       \
 	stream<net_axis<DATA_WIDTH> >& s_axis_mem_read_data,        \
-	stream<qpContext>& s_axis_qp_interface,                     \
+	stream<qpCmd>& s_axis_qp_interface,                         \
 	stream<ifConnReq>& s_axis_qp_conn_interface,                \
 	ap_uint<32>& regInvalidPsnDropCount,                        \
 	ap_uint<32>& regRetransCount,                               \

@@ -134,7 +134,7 @@ namespace
         hls::stream<ap_uint<16> >         rx_rsp_length_2_rx_rsp_fsm_len;
         hls::stream<dmaState>             msn_table_2_rx_rsp_fsm;
         hls::stream<ExHeader<DATA_WIDTH> > rx_rsp_length_2_rx_rsp_fsm_hdr;
-        hls::stream<memCmd>               m_axis_mem_write_cmd;
+        hls::stream<memWriteCmd>          m_axis_mem_write_cmd;
         hls::stream<rxMsnReq>             rx_rsp_fsm_2_msn_table;
         hls::stream<rxImmReq>             rx_rsp_fsm_2_imm_table;
         hls::stream<ackEvent>             rx_rsp_fsm_2_rx_ack_merge;
@@ -175,7 +175,7 @@ namespace
         const int cycles = lastPush + (int) n * (6 + s.rspLatency) + 20;
 
         size_t metas = 0, headers = 0, lens = 0, rsps = 0;
-        std::vector<memCmd> cmds;
+        std::vector<memWriteCmd> cmds;
         std::vector<rxImmReq> imms;
         std::vector<ackEvent> acks;
         std::vector<pkgSplit> splits;
@@ -249,10 +249,10 @@ namespace
             const std::string pk = "pkt " + std::to_string(k) + " ";
             if (p.exp_len != 0) {
                 if (ci < cmds.size()) {
-                    const memCmd& m = cmds[ci];
+                    const memWriteCmd& m = cmds[ci];
                     expect(pk + "memCmd op",   m.op_code, p.op);
                     expect(pk + "memCmd qpn",  m.qpn,     p.qpn & 0xFFFF);
-                    expect(pk + "memCmd addr", m.addr,    p.va & 0xFFFFFFFFFFFFull);
+                    expect(pk + "memCmd addr", m.addr,    p.va);
                     expect(pk + "memCmd len",  m.len,     p.exp_len);
                     expect(pk + "memCmd lst",  m.lst,     p.immInc != 0);
                 }
@@ -423,7 +423,7 @@ namespace
         hls::stream<ibhMeta>              rx_rsp_check_2_rx_rsp_fsm;
         hls::stream<ap_uint<16> >         rx_rsp_length_2_rx_rsp_fsm_len;
         hls::stream<ExHeader<DATA_WIDTH> > rx_rsp_length_2_rx_rsp_fsm_hdr;
-        hls::stream<memCmd>               m_axis_mem_write_cmd;
+        hls::stream<memWriteCmd>          m_axis_mem_write_cmd;
         hls::stream<ackEvent>             rx_rsp_fsm_2_rx_ack_merge;
         hls::stream<pkgSplit>             rx_rsp_fsm_2_rx_rsp_payload_split;
         hls::stream<pkgShift>             rx_rsp_fsm_2_rx_rsp_payload_merge;
@@ -516,7 +516,7 @@ namespace
         tb.qp_ctrl_2_msn_table.write(ifMsnReq(128, 0x000000BB, false));
         tb.qp_ctrl_2_msn_table.write(ifMsnReq(7,   0x00000007, true));
 
-        std::vector<memCmd> cmds;
+        std::vector<memWriteCmd> cmds;
         std::vector<ackEvent> acks;
         std::vector<pkgSplit> splits;
         std::vector<pkgShift> shifts;

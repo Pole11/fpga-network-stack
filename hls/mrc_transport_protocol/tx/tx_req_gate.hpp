@@ -35,10 +35,10 @@ inline ap_uint<17> txReqGatePackets(ap_uint<32> len)
  */
 template <int INSTID = 0>
 void tx_req_gate(
-	stream<txMeta>&        s_axis_sq_meta,
+	stream<workReq>&       s_axis_sq_meta,
 	stream<mprWindowUpd>&  rx_req_fsm_2_tx_req_gate,
 	stream<qpStateEvent>&  state_table_2_tx_req_gate,
-	stream<txMeta>&        tx_req_gate_2_tx_req_wqe_meta,
+	stream<workReq>&       tx_req_gate_2_tx_req_wqe_meta,
 	stream<qpStateEvent>&  tx_req_gate_2_tx_req_wqe_evt
 ) {
 #pragma HLS inline off
@@ -54,9 +54,9 @@ void tx_req_gate(
 #pragma HLS ARRAY_PARTITION variable=lastQpn type=complete
 #pragma HLS ARRAY_PARTITION variable=lastEntry type=complete
 
-	static bool   holding = false;
-	static bool   reported = false;  // the hold of the current work request was logged
-	static txMeta held;
+	static bool    holding = false;
+	static bool    reported = false;  // the hold of the current work request was logged
+	static workReq held;
 
 	bool         wr = false;
 	ap_uint<16>  q  = 0;
@@ -90,8 +90,7 @@ void tx_req_gate(
 	{
 		q = held.qpn % MAX_QPS;
 		e = (lastValid[0] && lastQpn[0] == q) ? lastEntry[0] : (lastValid[1] && lastQpn[1] == q) ? lastEntry[1] : table[q];
-		mrcOpCode   op    = (mrcOpCode) (held.op_code | 0xC0);   // as tx_req_wqe: Coyote posts the RC operation code
-		bool        sends = checkIfWrite(op);                     // what tx_req_wqe does not send uses no PSN
+		bool        sends = checkIfWrite(held.op_code);           // what tx_req_wqe does not send uses no PSN
 		ap_uint<17> n     = txReqGatePackets(held.len);
 		// a work request larger than the whole window goes alone once everything before it is acknowledged
 		if (!sends || e.open || e.inflight == 0 || (ap_uint<18>) (e.inflight + n) <= e.mpr)

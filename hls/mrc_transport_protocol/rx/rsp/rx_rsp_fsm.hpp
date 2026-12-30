@@ -15,7 +15,7 @@ void rx_rsp_fsm(
 	stream<ap_uint<16> >& rx_rsp_length_2_rx_rsp_fsm_len,
 	stream<dmaState>& msn_table_2_rx_rsp_fsm,
 	stream<ExHeader<WIDTH> >& rx_rsp_length_2_rx_rsp_fsm_hdr,
-	stream<memCmd>& m_axis_mem_write_cmd,
+	stream<memWriteCmd>& m_axis_mem_write_cmd,
 	stream<rxMsnReq>& rx_rsp_fsm_2_msn_table,
 	stream<rxImmReq>& rx_rsp_fsm_2_imm_table,
 	stream<ackEvent>& rx_rsp_fsm_2_rx_ack_merge,
@@ -86,8 +86,8 @@ void rx_rsp_fsm(
 			// packets before it, and its ImmDt (immMeta.last = 1 on the last one) can be delivered
 			// a zero-length Write accesses no memory (6.2.2.2): no command, its words are dropped by rx_rsp_payload_split
 			if (payLoadLength != 0)
-				m_axis_mem_write_cmd.write(memCmd(meta.op_code, meta.dest_qp, (meta.immInc != 0) ? PKG_F : PKG_NF,
-				                            rdmaHeader.getVirtualAddress(), payLoadLength, PKG_NR, PKG_HOST, 0));
+				m_axis_mem_write_cmd.write(memWriteCmd(meta.op_code, meta.dest_qp, (meta.immInc != 0) ? 1 : 0,
+				                            rdmaHeader.getVirtualAddress(), payLoadLength));
 
 			if (immPkt || meta.immInc != 0)
 				rx_rsp_fsm_2_imm_table.write(rxImmReq(meta.dest_qp, immPkt, exHeader.mrc.rqmsn, exHeader.mrc.immDt, meta.rqmsnHead, meta.immInc, payLoadLength == 0));

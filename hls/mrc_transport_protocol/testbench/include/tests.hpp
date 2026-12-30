@@ -54,3 +54,7 @@ int runTxReqGateTest();             // src/unit/tx/dut_tx_req_gate.cpp
 // unit: reliability
 int runTransportTimerTest();        // src/unit/reliability/dut_transport_timer.cpp
 int runRetransmitterTest();         // src/unit/reliability/dut_retransmitter.cpp
+
+// unit: shells
+int runShellWiringTest();           // src/unit/shells/dut_shell_wiring.cpp: the layers to be written compile
+int runCoyoteTest();                // src/unit/shells/coyote/dut_coyote.cpp: the Coyote porting layer

@@ -36,7 +36,7 @@
 #include "rocev2_config.hpp"
 
 #ifdef ROCE_TRANSPORT_mrc
-#include "../mrc_transport_protocol/mrc_transport_protocol.hpp"
+#include "../mrc_transport_protocol/shells/coyote/mrc_coyote.hpp"
 #else
 #include "../ib_transport_protocol/ib_transport_protocol.hpp"
 // ib_transport_protocol has no WriteIMM completions: same type as MRC's immMeta, so that rocev2 has the same ports in both

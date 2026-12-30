@@ -24,8 +24,8 @@ struct reqErrEvent
 };
 
 // Completions for the host (m_axis_rx_ack_meta).
-// Every retransmitter entry released by an ACK becomes one ackMeta, in posted order, with the lst of its packet.
-// Completions in error (ackMeta.err): when a QP enters ERROR the retransmitter flushes every outstanding entry,
+// Every retransmitter entry released by an ACK becomes one workCpl, in posted order, with the lst of its packet.
+// Completions in error (workCpl.err): when a QP enters ERROR the retransmitter flushes every outstanding entry,
 // and tx_req_wqe completes every later work request without sending it. They still count as completions,
 // so the host is never left waiting. A separate process, so that a slow host never stalls rx_req_fsm
 template <int INSTID = 0>
@@ -35,14 +35,13 @@ void rx_req_out(
 #endif
 	stream<retransRdInit>& tx_req_wqe_2_rx_req_out,       // from tx_req_wqe
 	stream<reqErrEvent>&   rx_req_fsm_2_rx_req_out,
-	stream<ackMeta>&       m_axis_rx_ack_meta
+	stream<workCpl>&       m_axis_rx_ack_meta
 ) {
 #pragma HLS inline off
 #pragma HLS pipeline II=1
 
 	bool done = false;
 	bool have = false;
-	bool isRead = false;
 	retransRdInit init;
 
 #ifdef RETRANS_EN
@@ -56,18 +55,15 @@ void rx_req_out(
 	if (!tx_req_wqe_2_rx_req_out.empty())
 	{
 		tx_req_wqe_2_rx_req_out.read(init);          // not sent: completed in error by tx_req_wqe
-		isRead = init.rd;
 		have = true;
 	}
 
 	if (have)
 	{
-		ap_uint<4> dst  = init.host ? (ap_uint<4>) init.laddr(51, 48) : (ap_uint<4>) 0;
-		ap_uint<2> strm = init.host ? (ap_uint<2>) init.laddr(53, 52) : (ap_uint<2>) 0;
-		m_axis_rx_ack_meta.write(ackMeta(isRead ? MRC_READ_CPL : MRC_ACK, init.qpn, init.host, dst, strm, init.lst, init.err));
+		m_axis_rx_ack_meta.write(workCpl(init.qpn, init.lst, init.err, init.user));
 
 		std::cout << std::hex << "[rx_req_out " << INSTID << "]: completion qp " << init.qpn
-		          << " psn " << init.psn << " lst " << init.lst << (isRead ? " READ" : "")
+		          << " psn " << init.psn << " lst " << init.lst
 		          << (init.err ? " in error" : "") << std::dec << std::endl;
 		done = true;
 	}

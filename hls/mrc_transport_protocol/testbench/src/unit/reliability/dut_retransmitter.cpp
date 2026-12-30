@@ -57,7 +57,7 @@ int runRetransmitterTest()
     const int qpn = 4;
     for (uint32_t p = 0x100; p < 0x128; p++)
     {
-        tb.retrans_insert_merge_2_retransmitter.write(retransEntry(qpn, p, MRC_RDMA_WRITE_ONLY, 0x1000 + p, 0x2000 + p, 64, 1, 0, 0, mrcReqInfo()));
+        tb.retrans_insert_merge_2_retransmitter.write(retransEntry(qpn, p, MRC_RDMA_WRITE_ONLY, 0x1000 + p, 0x2000 + p, 64, 1, 0, mrcReqInfo()));
         tb.run(6);
     }
     tb.run(50);

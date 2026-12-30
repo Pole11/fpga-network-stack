@@ -1,4 +1,4 @@
-// Loopback of two MRC endpoints: instance 0 (requestor) and instance 1 (responder) of mrc_transport_protocol, connected by a
+// Loopback of two MRC endpoints: instance 0 (requestor) and instance 1 (responder) of the engine, connected by a
 // simulated switch. Unlike the other integration tests, the requestor packets are built by the TX path and checked on the wire.
 //
 // Node 0 writes buffers into node 1:
@@ -22,11 +22,11 @@
 #include "rocev2_config.hpp"
 #include "tests.hpp"
 #include "axi_utils.hpp"
-#include "mrc_transport_protocol/mrc_transport_protocol.hpp"
+#include "mrc_transport_protocol/shells/coyote/mrc_coyote.hpp"
 
 using namespace hls;
 
-// RC opcodes as Coyote posts them (mrc_transport_protocol adds the MRC class bits)
+// RC opcodes as Coyote posts them (shells/coyote adds the MRC class bits)
 enum { RC_WRITE_FIRST = 0x06, RC_WRITE_MIDDLE = 0x07, RC_WRITE_LAST = 0x08, RC_WRITE_LAST_IMM = 0x09,
        RC_WRITE_ONLY = 0x0A, RC_WRITE_ONLY_IMM = 0x0B };
 
@@ -122,7 +122,7 @@ struct Node
 template <int ID>
 void run(Node& n)
 {
-	mrc_transport_protocol<DATA_WIDTH, ID>(n.rxMeta, n.rxData, n.txMeta, n.txData, n.sq, n.ack, n.imm, n.qpState,
+	mrc_coyote<DATA_WIDTH, ID>(n.rxMeta, n.rxData, n.txMeta, n.txData, n.sq, n.ack, n.imm, n.qpState,
 	                                       n.wrCmd, n.rdCmd, n.wrData, n.rdData, n.qpIf, n.connIf,
 	                                       n.dbg0, n.dbg1, n.dbg2, n.regDrop, n.regRetrans, n.regRx, n.regTx);
 }

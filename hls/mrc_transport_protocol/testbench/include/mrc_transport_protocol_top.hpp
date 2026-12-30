@@ -1,10 +1,10 @@
 #pragma once
 
 #include "axi_utils.hpp"
-#include "mrc_transport_protocol/mrc_transport_protocol.hpp"
+#include "mrc_transport_protocol/shells/coyote/mrc_coyote.hpp"
 #include "rocev2_config.hpp"
 
-// non-template top for Vitis HLS (a template cannot be the top): it is mrc_transport_protocol<DATA_WIDTH, 0>
+// non-template top for Vitis HLS (a template cannot be the top): the engine with its Coyote porting layer, mrc_coyote<DATA_WIDTH, 0>
 void mrc_transport_protocol_top(
 hls::stream<ipUdpMeta>&	s_axis_rx_meta,
 	hls::stream<net_axis<DATA_WIDTH> >& s_axis_rx_data,

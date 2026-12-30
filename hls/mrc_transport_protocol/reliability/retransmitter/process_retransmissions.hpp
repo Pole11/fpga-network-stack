@@ -110,7 +110,7 @@ void process_retransmissions(
 			if (qpFlushed[insert.qpn % MAX_QPS])
 			{
 				// the QP went to ERROR while this work request was on its way: complete it in error, never keep it
-				retransmitter_2_rx_req_out.write(retransRdInit(insert.qpn, insert.psn, insert.localAddr, insert.lst, insert.host, 1));
+				retransmitter_2_rx_req_out.write(retransRdInit(insert.qpn, insert.psn, insert.lst, 1, insert.user));
 				process_retransmissions_2_freelist_handler.write(newMetaIdx);
 				std::cout << std::hex << "[process_retransmissions " << INSTID << "]: qp " << insert.qpn << " in ERROR, psn "
 				          << insert.psn << " flushed" << std::dec << std::endl;
@@ -190,7 +190,7 @@ void process_retransmissions(
 		// Release every entry with psn <= cack_psn (every entry when flushing), reporting each one (posted order) as a completion
 		if (meta.valid && (update.flush || mrcPsnLE(meta.psn, update.latest_acked_req)))
 		{
-			retransmitter_2_rx_req_out.write(retransRdInit(update.qpn, meta.psn, meta.localAddr, meta.lst, meta.host, update.flush));
+			retransmitter_2_rx_req_out.write(retransRdInit(update.qpn, meta.psn, meta.lst, update.flush, meta.user));
 			std::cout << std::hex << "[process_retransmissions " << INSTID << "]: " << (update.flush ? "flushed" : "released") << " psn " << meta.psn
 			          << " (cack " << update.latest_acked_req << "), last " << meta.lst << std::dec << std::endl;
 
@@ -242,7 +242,7 @@ void process_retransmissions(
 				{
 					std::cout << std::hex << "[process_retransmissions " << INSTID << "]: retransmitting psn " << meta.psn
 					          << (retrans.single ? " (selective)" : "") << std::dec << std::endl;
-					retransmitter_2_tx_req_wqe.write(retransEvent(meta.opCode, retrans.qpn, meta.localAddr, meta.remoteAddr, meta.length, meta.psn, meta.lst, meta.offs, meta.req));
+					retransmitter_2_tx_req_wqe.write(retransEvent(meta.opCode, retrans.qpn, meta.localAddr, meta.remoteAddr, meta.length, meta.psn, meta.lst, meta.user, meta.req));
 					if (retrans.single)
 						retrans.mask[rel(5, 0)] = 0;
 				}
@@ -286,7 +286,7 @@ void process_retransmissions(
 					rt_state = RETRANS_2;
 				}
 				std::cout << std::hex << "[process_retransmissions " << INSTID << "]: retransmitting psn " << meta.psn << std::endl;
-				retransmitter_2_tx_req_wqe.write(retransEvent(meta.opCode, retrans.qpn, meta.localAddr, meta.remoteAddr, meta.length, meta.psn, meta.lst, meta.offs, meta.req));
+				retransmitter_2_tx_req_wqe.write(retransEvent(meta.opCode, retrans.qpn, meta.localAddr, meta.remoteAddr, meta.length, meta.psn, meta.lst, meta.user, meta.req));
 			}
 		}
 		break;

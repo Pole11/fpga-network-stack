@@ -37,7 +37,7 @@ EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 using namespace hls;
 
-// DBG_IBV adds the three debug streams m_axis_dbg_0/1/2 to the engine (Coyote connects them)
+// DBG_IBV adds the three debug streams m_axis_dbg_0/1/2 to the engine
 #define DBG_IBV
 // DBG_FULL prints every bus word in C simulation
 #define DBG_FULL
@@ -80,7 +80,7 @@ const uint32_t MRC_REQ_IMM_HDR_SIZE = MRC_REQ_HDR_SIZE + IMMDT_SIZE;				// WRITE
 const int        MRC_TS_SHIFT = 5;
 const ap_uint<1> MRC_TS_TSR   = 0;
 
-// Local ACK Timeout (7.4.1, 7.4.2, Table 7-1), per QP. Set by a full setup, changed with QP_CMD_SET_ACK_TIMEOUT.
+// Local ACK Timeout (7.4.1, 7.4.2, Table 7-1), per QP. Set by a full setup, changed with QP_SET_ACK_TIMEOUT.
 //   linear_ack_to = 1.024 us * 2^timeout, used for the first transmission and the first `linear` retries
 //   then `exponential` retries, retry i (from 0) waits min(linear_ack_to * 2^(i+1), 1.024 us * 2^24)
 //   after linear + exponential retries without progress the QP enters ERROR, unless exponential == 25 (infinite)
@@ -110,7 +110,7 @@ const ap_uint<1> MRC_TS_TSR   = 0;
 // Requestor NACK retry limit (Table 7-3). Reset whenever the oldest unacked PSN advances
 const ap_uint<3> MRC_REQ_MAX_RETRIES = 7;
 
-// Default RoCE UDP port (4791). Coyote sets the real port at run time through local_udp_port
+// Default RoCE UDP port (4791). the shell sets the real port at run time through local_udp_port
 const ap_uint<16> RDMA_DEFAULT_PORT = 0x12B7;
 
 // DSCP code points (Table 7-7). They must match the switch configuration

@@ -46,7 +46,7 @@ typedef enum {
 	MRC_SACK                = 0xDC,
 	MRC_NACK                = 0xDD,
 	MRC_PROBE_REQ           = 0xDE,
-	MRC_READ_CPL            = 0xD0, // never on the wire: ackMeta opcode of a flushed READ
+	MRC_READ_CPL            = 0xD0, // never on the wire: completion opcode of a flushed READ in Coyote
 } mrcOpCode;
 
 // Opcode classes, in mrc_headers.cpp

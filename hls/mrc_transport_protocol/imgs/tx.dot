@@ -26,11 +26,11 @@ digraph tx {
     "transport_timer" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">transport_timer</font></b><br/><font point-size="11" color="#424242">Local ACK timer per QP</font>>];
     "retransmitter" [shape=box, style="rounded,filled", fillcolor=white, label=<<b><font point-size="15">retransmitter</font></b><br/><font point-size="11" color="#424242">Keeps sent WRITEs until ACK,<br/>resends on NACK or timeout</font>>];
   }
-  "m_axis_mem_read_cmd" [shape=cds, style=filled, fillcolor="#6d4c41", color="#6d4c41", fontcolor=white, margin="0.15,0.02", label=<<b><font point-size="15">m_axis_mem_read_cmd</font></b><br/><font point-size="10">memory (DMA)</font>>];
+  "m_axis_mem_read_cmd" [shape=cds, style=filled, fillcolor="#6d4c41", color="#6d4c41", fontcolor=white, margin="0.15,0.02", label=<<b><font point-size="15">m_axis_mem_read_cmd</font></b><br/><font point-size="10">memory (porting layer)</font>>];
   "m_axis_tx_data" [shape=cds, style=filled, fillcolor="#1565c0", color="#1565c0", fontcolor=white, margin="0.15,0.02", label=<<b><font point-size="15">m_axis_tx_data</font></b><br/><font point-size="10">network (crc / udp)</font>>];
   "m_axis_tx_meta" [shape=cds, style=filled, fillcolor="#1565c0", color="#1565c0", fontcolor=white, margin="0.15,0.02", label=<<b><font point-size="15">m_axis_tx_meta</font></b><br/><font point-size="10">network (crc / udp)</font>>];
-  "s_axis_mem_read_data" [shape=cds, style=filled, fillcolor="#6d4c41", color="#6d4c41", fontcolor=white, margin="0.15,0.02", label=<<b><font point-size="15">s_axis_mem_read_data</font></b><br/><font point-size="10">memory (DMA)</font>>];
-  "s_axis_sq_meta" [shape=cds, style=filled, fillcolor="#2e7d32", color="#2e7d32", fontcolor=white, margin="0.15,0.02", label=<<b><font point-size="15">s_axis_sq_meta</font></b><br/><font point-size="10">host (Coyote)</font>>];
+  "s_axis_mem_read_data" [shape=cds, style=filled, fillcolor="#6d4c41", color="#6d4c41", fontcolor=white, margin="0.15,0.02", label=<<b><font point-size="15">s_axis_mem_read_data</font></b><br/><font point-size="10">memory (porting layer)</font>>];
+  "s_axis_sq_meta" [shape=cds, style=filled, fillcolor="#2e7d32", color="#2e7d32", fontcolor=white, margin="0.15,0.02", label=<<b><font point-size="15">s_axis_sq_meta</font></b><br/><font point-size="10">host (porting layer)</font>>];
   "ext_conn_table__tx" [shape=box, style="rounded,filled,dashed", fillcolor="#fffde7", color="#78909c", fontcolor="#37474f", label=<<b><font point-size="15">conn_table</font></b>>];
   "ext_lmr_table__tx" [shape=box, style="rounded,filled,dashed", fillcolor="#fffde7", color="#78909c", fontcolor="#37474f", label=<<b><font point-size="15">lmr_table</font></b>>];
   "ext_msn_table__tx" [shape=box, style="rounded,filled,dashed", fillcolor="#fffde7", color="#78909c", fontcolor="#37474f", label=<<b><font point-size="15">msn_table</font></b>>];
@@ -49,7 +49,7 @@ digraph tx {
   "tx_req_wqe" -> "ext_rx_req_out__tx" [label=<<font point-size="10">tx_req_wqe_2_rx_req_out</font><br/><font point-size="10" color="#b71c1c">retransRdInit</font>>, penwidth=1.0];
   "ext_state_table__tx" -> "tx_req_gate" [label=<<font point-size="10">state_table_2_tx_req_gate</font><br/><font point-size="10" color="#b71c1c">qpStateEvent</font>>, penwidth=1.0];
   "tx_req_gate" -> "tx_req_wqe" [label=<<font point-size="10">tx_req_gate_2_tx_req_wqe_evt</font><br/><font point-size="10" color="#b71c1c">qpStateEvent</font>>, penwidth=1.0];
-  "tx_req_gate" -> "tx_req_wqe" [label=<<font point-size="10">tx_req_gate_2_tx_req_wqe_meta</font><br/><font point-size="10" color="#b71c1c">txMeta</font>>, penwidth=1.0];
+  "tx_req_gate" -> "tx_req_wqe" [label=<<font point-size="10">tx_req_gate_2_tx_req_wqe_meta</font><br/><font point-size="10" color="#b71c1c">workReq</font>>, penwidth=1.0];
   "ext_rx_req_fsm__tx" -> "tx_req_gate" [label=<<font point-size="10">rx_req_fsm_2_tx_req_gate</font><br/><font point-size="10" color="#b71c1c">mprWindowUpd</font>>, penwidth=1.0];
   "ext_rx_req_fsm__reliability" -> "transport_timer" [label=<<font point-size="10">rx_req_fsm_2_transport_timer</font><br/><font point-size="10" color="#b71c1c">rxTimerUpdate</font>>, penwidth=1.0];
   "tx_hdr_ext" -> "transport_timer" [label=<<font point-size="10">tx_hdr_ext_2_transport_timer</font><br/><font point-size="10" color="#b71c1c">ap_uint&lt;24&gt;</font>>, penwidth=1.0];
@@ -96,9 +96,9 @@ digraph tx {
   "tx_hdr_bth" -> "tx_out_data" [label=<<font point-size="10">tx_hdr_bth_2_tx_out_data</font><br/><font point-size="10" color="#b71c1c">BaseTransportHeader&lt;WIDTH&gt;</font>>, penwidth=1.0];
   "ext_conn_table__tx" -> "tx_out_meta" [label=<<font point-size="10">conn_table_2_tx_out_meta</font><br/><font point-size="10" color="#b71c1c">connTableEntry</font>>, penwidth=1.0];
   "tx_out_meta" -> "tx_hdr_bth" [label=<<font point-size="10">tx_out_meta_2_tx_hdr_bth</font><br/><font point-size="10" color="#b71c1c">ap_uint&lt;24&gt;</font>>, penwidth=1.0];
-  "s_axis_sq_meta" -> "tx_req_gate" [label=<<font point-size="10" color="#b71c1c">txMeta</font>>, penwidth=1.0];
+  "s_axis_sq_meta" -> "tx_req_gate" [label=<<font point-size="10" color="#b71c1c">workReq</font>>, penwidth=1.0];
   "s_axis_mem_read_data" -> "tx_payload_split" [label=<<font point-size="10" color="#b71c1c">net_axis&lt;WIDTH&gt;</font>>, penwidth=2.4, color="#37474f"];
   "tx_out_data" -> "m_axis_tx_data" [label=<<font point-size="10" color="#b71c1c">net_axis&lt;WIDTH&gt;</font>>, penwidth=2.4, color="#37474f"];
   "tx_out_meta" -> "m_axis_tx_meta" [label=<<font point-size="10" color="#b71c1c">ipUdpMeta</font>>, penwidth=1.0];
-  "tx_req_mem_read" -> "m_axis_mem_read_cmd" [label=<<font point-size="10" color="#b71c1c">memCmd</font>>, penwidth=1.0];
+  "tx_req_mem_read" -> "m_axis_mem_read_cmd" [label=<<font point-size="10" color="#b71c1c">memReadCmd</font>>, penwidth=1.0];
 }

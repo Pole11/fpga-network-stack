@@ -16,15 +16,17 @@
 #include "axi_utils.hpp"
 #include "mrc_transport_protocol/ctrl/qp_ctrl.hpp"
 
-// qp_ctrl: one host command (qpContext) per transaction, selected by virtual_address:
-//   QP_CMD_SET_RKEY        r_key update only            -> qp_ctrl_2_msn_table (qpn, r_key, init = false)
-//   QP_CMD_SET_REMOTE_PSN  remote PSN only              -> qp_ctrl_2_state_table selective (requestor PSNs reset, responder kept)
-//   QP_CMD_MR_SET_KEY      local memory region key      -> qp_ctrl_2_mr_table  (MR_SET_KEY, value = r_key)
-//   QP_CMD_MR_SET_REGION   local memory region          -> qp_ctrl_2_mr_table  (MR_SET_REGION, base = {remote_psn, local_psn}, len = r_key)
-//   QP_CMD_LMR_SET_REGION  local source buffer          -> qp_ctrl_2_lmr_table (MR_SET_REGION, base = {remote_psn, local_psn}, len = r_key)
-//   QP_CMD_POST_RECV       post r_key receive WQEs      -> qp_ctrl_2_state_table post_recv, recvs = posted (from the state read) + r_key, 16 bits
-//   anything else          full setup (new connection)  -> state (newState, remote_psn, local_psn), MSN init (r_key, init = true),
-//                                                          MR_CLEAR on both MR tables
+// qp_ctrl: one QP command (qpCmd) per transaction, selected by its type:
+//   QP_SET_RKEY         r_key update only            -> qp_ctrl_2_msn_table (qpn, key, init = false)
+//   QP_SET_REMOTE_PSN   remote PSN only              -> qp_ctrl_2_state_table selective (requestor PSNs reset, responder kept)
+//   QP_MR_SET_KEY       local memory region key      -> qp_ctrl_2_mr_table  (MR_SET_KEY, value = key)
+//   QP_MR_SET_REGION    local memory region          -> qp_ctrl_2_mr_table  (MR_SET_REGION, base, len)
+//   QP_LMR_SET_REGION   local source buffer          -> qp_ctrl_2_lmr_table (MR_SET_REGION, base, len)
+//   QP_POST_RECV        post count receive WQEs      -> qp_ctrl_2_state_table post_recv, recvs = posted (from the state read) + count, 16 bits
+//   QP_SET_ACK_TIMEOUT  Local ACK Timeout            -> qp_ctrl_2_transport_timer (reset = false)
+//   QP_SET_DYNAMIC_MPR  Dynamic MPR on or off        -> qp_ctrl_2_state_table (set_dyn_mpr, dyn_mpr = dynMpr)
+//   QP_SETUP            full setup (new connection)  -> state (READY_SEND, remote_psn, local_psn), MSN init (key, init = true),
+//                                                       MR_CLEAR on both MR tables, default timer configuration (reset = true)
 // Every command first reads the state of its QP (one read on qp_ctrl_2_state_table, answered on state_table_2_qp_ctrl)
 // and produces its outputs once the answer is there. Nothing else is produced.
 //
@@ -85,32 +87,44 @@ namespace
 
     // runQpCtrlTest
 
-    enum QpiCmd { CMD_SETUP, CMD_RKEY, CMD_RPSN, CMD_MR_KEY, CMD_MR_REGION, CMD_LMR_REGION, CMD_POST };
+    // value is the argument of the command: key, number of receives or region length. The base of a region is
+    // {remote_psn, local_psn}. The fields a command does not use hold values that must not come out
+    qpCmd command(qpCmdType type, uint32_t qpn, uint32_t remote_psn, uint32_t local_psn, uint32_t value)
+    {
+        const bool region = type == QP_MR_SET_REGION || type == QP_LMR_SET_REGION;
+        const bool key    = type == QP_SETUP || type == QP_SET_RKEY || type == QP_MR_SET_KEY;
+        qpCmd c(type, qpn);
+        c.remote_psn = remote_psn;
+        c.local_psn  = local_psn;
+        c.key        = key ? value : 0xBAD00001;
+        c.count      = type == QP_POST_RECV ? value : 0xBAD00002;
+        c.len        = region ? value : 0xBAD00003;
+        c.base       = region ? ((uint64_t) remote_psn << 24) | local_psn : 0xBAD00004;
+        return c;
+    }
 
     struct QpiTestCase
     {
         const char* name;
 
-        // input: host command
-        qpState  newState;
+        // input: the command, see command()
+        qpCmdType cmd;
         uint32_t qpn;
         uint32_t remote_psn;
         uint32_t local_psn;
-        uint32_t r_key;
-        uint64_t vaddr;
+        uint32_t value;
 
         // input: resp_recvs_posted in the state the table answers with (the other fields are noise)
         uint16_t posted;
 
-        // expected: the command the virtual address selects and its derived values
-        QpiCmd   cmd;
+        // expected
         uint64_t exp_base;  // MR / LMR region: {remote_psn, local_psn}, 48 bits
-        uint16_t exp_recvs; // post: posted + r_key, 16 bits
+        uint16_t exp_recvs; // post: posted + value, 16 bits
     };
 
     struct QpiTestBench
     {
-        hls::stream<qpContext>       s_axis_qp_interface;
+        hls::stream<qpCmd>           s_axis_qp_interface;
         hls::stream<stateTableEntry> state_table_2_qp_ctrl;
         hls::stream<ifStateReq>      qp_ctrl_2_state_table;
         hls::stream<ifMsnReq>        qp_ctrl_2_msn_table;
@@ -136,6 +150,7 @@ namespace
             while (!qp_ctrl_2_msn_table.empty()) qp_ctrl_2_msn_table.read();
             while (!qp_ctrl_2_mr_table.empty()) qp_ctrl_2_mr_table.read();
             while (!qp_ctrl_2_lmr_table.empty()) qp_ctrl_2_lmr_table.read();
+            while (!qp_ctrl_2_transport_timer.empty()) qp_ctrl_2_transport_timer.read();
         }
     };
 
@@ -153,52 +168,43 @@ namespace
 
     // a row: one command, the table keeps no state across rows (qp_ctrl has no table), rows are independent
     const QpiTestCase qpiTestCases[] = {
-        // full setup: any virtual address that is not a command, newState / PSNs / r_key forwarded unchanged
-        {.name = "QP CTRL 01 setup QP1",                  .newState = READY_RECV, .qpn = 1,   .remote_psn = 0x000A00, .local_psn = 0x000100, .r_key = 0x00001234, .vaddr = 0x70000,          .posted = 0,      .cmd = CMD_SETUP},
-        {.name = "QP CTRL 02 setup max values",           .newState = READY_SEND, .qpn = 255, .remote_psn = 0xFFFFFF, .local_psn = 0xFFFFFF, .r_key = 0xFFFFFFFF, .vaddr = 0xFFFFFFFFFFFFULL, .posted = 0xFFFF, .cmd = CMD_SETUP},
-        {.name = "QP CTRL 03 setup zero values QP0",      .newState = RESET,      .qpn = 0,   .remote_psn = 0,        .local_psn = 0,        .r_key = 0,          .vaddr = 0,                .posted = 7,      .cmd = CMD_SETUP},
-        // only the exact 48-bit value selects a command: neighbours and the same low 32 bits with upper bits set are a setup
-        {.name = "QP CTRL 04 setup vaddr 0xDEADBEEE",     .newState = READY_RECV, .qpn = 2,   .remote_psn = 0x000B00, .local_psn = 0x000200, .r_key = 0x00002345, .vaddr = 0xDEADBEEEULL,    .posted = 0,      .cmd = CMD_SETUP},
-        {.name = "QP CTRL 05 setup vaddr 0x1DEADBEEF",    .newState = READY_RECV, .qpn = 2,   .remote_psn = 0x000B00, .local_psn = 0x000200, .r_key = 0x00002345, .vaddr = 0x1DEADBEEFULL,   .posted = 0,      .cmd = CMD_SETUP},
-        {.name = "QP CTRL 06 setup vaddr 0xFEEDBEF0",     .newState = READY_RECV, .qpn = 2,   .remote_psn = 0x000B00, .local_psn = 0x000200, .r_key = 0x00002345, .vaddr = 0xFEEDBEF0ULL,    .posted = 0,      .cmd = CMD_SETUP},
-        {.name = "QP CTRL 07 setup vaddr 0xCAFEBEEE",     .newState = READY_RECV, .qpn = 2,   .remote_psn = 0x000B00, .local_psn = 0x000200, .r_key = 0x00002345, .vaddr = 0xCAFEBEEEULL,    .posted = 0,      .cmd = CMD_SETUP},
-        {.name = "QP CTRL 08 setup vaddr 0x8000CAFEBEEF", .newState = READY_RECV, .qpn = 2,   .remote_psn = 0x000B00, .local_psn = 0x000200, .r_key = 0x00002345, .vaddr = 0x8000CAFEBEEFULL, .posted = 0,      .cmd = CMD_SETUP},
-        {.name = "QP CTRL 09 setup vaddr 0xBEEFC0DF",     .newState = READY_RECV, .qpn = 2,   .remote_psn = 0x000B00, .local_psn = 0x000200, .r_key = 0x00002345, .vaddr = 0xBEEFC0DFULL,    .posted = 0,      .cmd = CMD_SETUP},
-        {.name = "QP CTRL 10 setup vaddr 0xBEEFF00C",     .newState = READY_RECV, .qpn = 2,   .remote_psn = 0x000B00, .local_psn = 0x000200, .r_key = 0x00002345, .vaddr = 0xBEEFF00CULL,    .posted = 0,      .cmd = CMD_SETUP},
-        {.name = "QP CTRL 11 setup vaddr 0x1BEEF10CA",    .newState = READY_RECV, .qpn = 2,   .remote_psn = 0x000B00, .local_psn = 0x000200, .r_key = 0x00002345, .vaddr = 0x1BEEF10CAULL,   .posted = 0,      .cmd = CMD_SETUP},
+        // full setup: PSNs and r_key forwarded unchanged
+        {.name = "QP CTRL 01 setup QP1",                  .cmd = QP_SETUP,          .qpn = 1,   .remote_psn = 0x000A00, .local_psn = 0x000100, .value = 0x00001234, .posted = 0},
+        {.name = "QP CTRL 02 setup max values",           .cmd = QP_SETUP,          .qpn = 255, .remote_psn = 0xFFFFFF, .local_psn = 0xFFFFFF, .value = 0xFFFFFFFF, .posted = 0xFFFF},
+        {.name = "QP CTRL 03 setup zero values QP0",      .cmd = QP_SETUP,          .qpn = 0,   .remote_psn = 0,        .local_psn = 0,        .value = 0,          .posted = 7},
 
         // r_key update only: MSN kept (init = false), nothing to the state or MR tables
-        {.name = "QP CTRL 12 r_key update",               .newState = READY_RECV, .qpn = 3,   .remote_psn = 0x123456, .local_psn = 0x654321, .r_key = 0x89ABCDEF, .vaddr = 0xDEADBEEFULL,    .posted = 0,      .cmd = CMD_RKEY},
-        {.name = "QP CTRL 13 r_key update 0",             .newState = READY_RECV, .qpn = 0,   .remote_psn = 0,        .local_psn = 0,        .r_key = 0,          .vaddr = 0xDEADBEEFULL,    .posted = 0,      .cmd = CMD_RKEY},
-        {.name = "QP CTRL 14 r_key update max QP255",     .newState = READY_RECV, .qpn = 255, .remote_psn = 0,        .local_psn = 0,        .r_key = 0xFFFFFFFF, .vaddr = 0xDEADBEEFULL,    .posted = 0,      .cmd = CMD_RKEY},
+        {.name = "QP CTRL 12 r_key update",               .cmd = QP_SET_RKEY,       .qpn = 3,   .remote_psn = 0x123456, .local_psn = 0x654321, .value = 0x89ABCDEF, .posted = 0},
+        {.name = "QP CTRL 13 r_key update 0",             .cmd = QP_SET_RKEY,       .qpn = 0,   .remote_psn = 0,        .local_psn = 0,        .value = 0,          .posted = 0},
+        {.name = "QP CTRL 14 r_key update max QP255",     .cmd = QP_SET_RKEY,       .qpn = 255, .remote_psn = 0,        .local_psn = 0,        .value = 0xFFFFFFFF, .posted = 0},
 
         // remote PSN only (never executed by any other test): one selective state write with remote_psn
-        {.name = "QP CTRL 15 remote psn",                 .newState = READY_RECV, .qpn = 4,   .remote_psn = 0x123456, .local_psn = 0x654321, .r_key = 0x0BADF00D, .vaddr = 0xFEEDBEEFULL,    .posted = 0,      .cmd = CMD_RPSN},
-        {.name = "QP CTRL 16 remote psn 0",               .newState = READY_RECV, .qpn = 0,   .remote_psn = 0,        .local_psn = 0xFFFFFF, .r_key = 0,          .vaddr = 0xFEEDBEEFULL,    .posted = 0,      .cmd = CMD_RPSN},
-        {.name = "QP CTRL 17 remote psn max QP255",       .newState = READY_RECV, .qpn = 255, .remote_psn = 0xFFFFFF, .local_psn = 0,        .r_key = 0,          .vaddr = 0xFEEDBEEFULL,    .posted = 0,      .cmd = CMD_RPSN},
+        {.name = "QP CTRL 15 remote psn",                 .cmd = QP_SET_REMOTE_PSN, .qpn = 4,   .remote_psn = 0x123456, .local_psn = 0x654321, .value = 0x0BADF00D, .posted = 0},
+        {.name = "QP CTRL 16 remote psn 0",               .cmd = QP_SET_REMOTE_PSN, .qpn = 0,   .remote_psn = 0,        .local_psn = 0xFFFFFF, .value = 0,          .posted = 0},
+        {.name = "QP CTRL 17 remote psn max QP255",       .cmd = QP_SET_REMOTE_PSN, .qpn = 255, .remote_psn = 0xFFFFFF, .local_psn = 0,        .value = 0,          .posted = 0},
 
         // memory region key / region, local source buffer region
-        {.name = "QP CTRL 18 MR key",                     .newState = READY_RECV, .qpn = 5,   .remote_psn = 0x111111, .local_psn = 0x222222, .r_key = 0xAAAA5555, .vaddr = QP_CMD_MR_SET_KEY,    .posted = 0,     .cmd = CMD_MR_KEY},
-        {.name = "QP CTRL 19 MR key 0",                   .newState = READY_RECV, .qpn = 5,   .remote_psn = 0,        .local_psn = 0,        .r_key = 0,          .vaddr = QP_CMD_MR_SET_KEY,    .posted = 0,     .cmd = CMD_MR_KEY},
-        {.name = "QP CTRL 20 MR key max",                 .newState = READY_RECV, .qpn = 255, .remote_psn = 0,        .local_psn = 0,        .r_key = 0xFFFFFFFF, .vaddr = QP_CMD_MR_SET_KEY,    .posted = 0,     .cmd = CMD_MR_KEY},
-        {.name = "QP CTRL 21 MR region",                  .newState = READY_RECV, .qpn = 6,   .remote_psn = 0xFEDCBA, .local_psn = 0x987654, .r_key = 0x00100000, .vaddr = QP_CMD_MR_SET_REGION, .posted = 0,     .cmd = CMD_MR_REGION, .exp_base = REGION_BASE},
-        {.name = "QP CTRL 22 MR region remote psn high",  .newState = READY_RECV, .qpn = 6,   .remote_psn = 0x000001, .local_psn = 0,        .r_key = 1,          .vaddr = QP_CMD_MR_SET_REGION, .posted = 0,     .cmd = CMD_MR_REGION, .exp_base = 0x000001000000ULL},
-        {.name = "QP CTRL 23 MR region local psn low",    .newState = READY_RECV, .qpn = 6,   .remote_psn = 0,        .local_psn = 0x000001, .r_key = 1,          .vaddr = QP_CMD_MR_SET_REGION, .posted = 0,     .cmd = CMD_MR_REGION, .exp_base = 0x000000000001ULL},
-        {.name = "QP CTRL 24 MR region max",              .newState = READY_RECV, .qpn = 255, .remote_psn = 0xFFFFFF, .local_psn = 0xFFFFFF, .r_key = 0xFFFFFFFF, .vaddr = QP_CMD_MR_SET_REGION, .posted = 0,     .cmd = CMD_MR_REGION, .exp_base = 0xFFFFFFFFFFFFULL},
-        {.name = "QP CTRL 25 MR region zero",             .newState = READY_RECV, .qpn = 0,   .remote_psn = 0,        .local_psn = 0,        .r_key = 0,          .vaddr = QP_CMD_MR_SET_REGION, .posted = 0,     .cmd = CMD_MR_REGION, .exp_base = 0},
-        {.name = "QP CTRL 26 LMR region",                 .newState = READY_RECV, .qpn = 7,   .remote_psn = 0xFEDCBA, .local_psn = 0x987654, .r_key = 0x00002000, .vaddr = QP_CMD_LMR_SET_REGION, .posted = 0,    .cmd = CMD_LMR_REGION, .exp_base = REGION_BASE},
-        {.name = "QP CTRL 27 LMR region max",             .newState = READY_RECV, .qpn = 255, .remote_psn = 0xFFFFFF, .local_psn = 0xFFFFFF, .r_key = 0xFFFFFFFF, .vaddr = QP_CMD_LMR_SET_REGION, .posted = 0,    .cmd = CMD_LMR_REGION, .exp_base = 0xFFFFFFFFFFFFULL},
-        {.name = "QP CTRL 28 LMR region zero",            .newState = READY_RECV, .qpn = 0,   .remote_psn = 0,        .local_psn = 0,        .r_key = 0,          .vaddr = QP_CMD_LMR_SET_REGION, .posted = 0,    .cmd = CMD_LMR_REGION, .exp_base = 0},
+        {.name = "QP CTRL 18 MR key",                     .cmd = QP_MR_SET_KEY,     .qpn = 5,   .remote_psn = 0x111111, .local_psn = 0x222222, .value = 0xAAAA5555, .posted = 0},
+        {.name = "QP CTRL 19 MR key 0",                   .cmd = QP_MR_SET_KEY,     .qpn = 5,   .remote_psn = 0,        .local_psn = 0,        .value = 0,          .posted = 0},
+        {.name = "QP CTRL 20 MR key max",                 .cmd = QP_MR_SET_KEY,     .qpn = 255, .remote_psn = 0,        .local_psn = 0,        .value = 0xFFFFFFFF, .posted = 0},
+        {.name = "QP CTRL 21 MR region",                  .cmd = QP_MR_SET_REGION,  .qpn = 6,   .remote_psn = 0xFEDCBA, .local_psn = 0x987654, .value = 0x00100000, .posted = 0, .exp_base = REGION_BASE},
+        {.name = "QP CTRL 22 MR region remote psn high",  .cmd = QP_MR_SET_REGION,  .qpn = 6,   .remote_psn = 0x000001, .local_psn = 0,        .value = 1,          .posted = 0, .exp_base = 0x000001000000ULL},
+        {.name = "QP CTRL 23 MR region local psn low",    .cmd = QP_MR_SET_REGION,  .qpn = 6,   .remote_psn = 0,        .local_psn = 0x000001, .value = 1,          .posted = 0, .exp_base = 0x000000000001ULL},
+        {.name = "QP CTRL 24 MR region max",              .cmd = QP_MR_SET_REGION,  .qpn = 255, .remote_psn = 0xFFFFFF, .local_psn = 0xFFFFFF, .value = 0xFFFFFFFF, .posted = 0, .exp_base = 0xFFFFFFFFFFFFULL},
+        {.name = "QP CTRL 25 MR region zero",             .cmd = QP_MR_SET_REGION,  .qpn = 0,   .remote_psn = 0,        .local_psn = 0,        .value = 0,          .posted = 0, .exp_base = 0},
+        {.name = "QP CTRL 26 LMR region",                 .cmd = QP_LMR_SET_REGION, .qpn = 7,   .remote_psn = 0xFEDCBA, .local_psn = 0x987654, .value = 0x00002000, .posted = 0, .exp_base = REGION_BASE},
+        {.name = "QP CTRL 27 LMR region max",             .cmd = QP_LMR_SET_REGION, .qpn = 255, .remote_psn = 0xFFFFFF, .local_psn = 0xFFFFFF, .value = 0xFFFFFFFF, .posted = 0, .exp_base = 0xFFFFFFFFFFFFULL},
+        {.name = "QP CTRL 28 LMR region zero",            .cmd = QP_LMR_SET_REGION, .qpn = 0,   .remote_psn = 0,        .local_psn = 0,        .value = 0,          .posted = 0, .exp_base = 0},
 
         // post receives: the new total is the posted count of the state read + r_key, in 16 bits
-        {.name = "QP CTRL 29 post 3 on 5",                .newState = READY_RECV, .qpn = 8,   .remote_psn = 0,        .local_psn = 0,        .r_key = 3,          .vaddr = 0xCAFEBEEFULL,    .posted = 5,      .cmd = CMD_POST, .exp_base = 0, .exp_recvs = 8},
-        {.name = "QP CTRL 30 post 0 on 0",                .newState = READY_RECV, .qpn = 8,   .remote_psn = 0,        .local_psn = 0,        .r_key = 0,          .vaddr = 0xCAFEBEEFULL,    .posted = 0,      .cmd = CMD_POST, .exp_base = 0, .exp_recvs = 0},
-        {.name = "QP CTRL 31 post 0 keeps total",         .newState = READY_RECV, .qpn = 8,   .remote_psn = 0,        .local_psn = 0,        .r_key = 0,          .vaddr = 0xCAFEBEEFULL,    .posted = 0x1234, .cmd = CMD_POST, .exp_base = 0, .exp_recvs = 0x1234},
-        {.name = "QP CTRL 32 post wraps 0xFFFF + 1",      .newState = READY_RECV, .qpn = 8,   .remote_psn = 0,        .local_psn = 0,        .r_key = 1,          .vaddr = 0xCAFEBEEFULL,    .posted = 0xFFFF, .cmd = CMD_POST, .exp_base = 0, .exp_recvs = 0},
-        {.name = "QP CTRL 33 post wraps 0xFFF0 + 0x20",   .newState = READY_RECV, .qpn = 8,   .remote_psn = 0,        .local_psn = 0,        .r_key = 0x20,       .vaddr = 0xCAFEBEEFULL,    .posted = 0xFFF0, .cmd = CMD_POST, .exp_base = 0, .exp_recvs = 0x10},
-        {.name = "QP CTRL 34 post r_key above 16 bits",   .newState = READY_RECV, .qpn = 8,   .remote_psn = 0,        .local_psn = 0,        .r_key = 0x00010005, .vaddr = 0xCAFEBEEFULL,    .posted = 3,      .cmd = CMD_POST, .exp_base = 0, .exp_recvs = 8},
-        {.name = "QP CTRL 35 post max r_key",             .newState = READY_RECV, .qpn = 255, .remote_psn = 0,        .local_psn = 0,        .r_key = 0xFFFFFFFF, .vaddr = 0xCAFEBEEFULL,    .posted = 0,      .cmd = CMD_POST, .exp_base = 0, .exp_recvs = 0xFFFF},
-        {.name = "QP CTRL 36 post on QP0",                .newState = READY_RECV, .qpn = 0,   .remote_psn = 0,        .local_psn = 0,        .r_key = 16,         .vaddr = 0xCAFEBEEFULL,    .posted = 2,      .cmd = CMD_POST, .exp_base = 0, .exp_recvs = 18},
+        {.name = "QP CTRL 29 post 3 on 5",                .cmd = QP_POST_RECV,      .qpn = 8,   .remote_psn = 0,        .local_psn = 0,        .value = 3,          .posted = 5, .exp_base = 0, .exp_recvs = 8},
+        {.name = "QP CTRL 30 post 0 on 0",                .cmd = QP_POST_RECV,      .qpn = 8,   .remote_psn = 0,        .local_psn = 0,        .value = 0,          .posted = 0, .exp_base = 0, .exp_recvs = 0},
+        {.name = "QP CTRL 31 post 0 keeps total",         .cmd = QP_POST_RECV,      .qpn = 8,   .remote_psn = 0,        .local_psn = 0,        .value = 0,          .posted = 0x1234, .exp_base = 0, .exp_recvs = 0x1234},
+        {.name = "QP CTRL 32 post wraps 0xFFFF + 1",      .cmd = QP_POST_RECV,      .qpn = 8,   .remote_psn = 0,        .local_psn = 0,        .value = 1,          .posted = 0xFFFF, .exp_base = 0, .exp_recvs = 0},
+        {.name = "QP CTRL 33 post wraps 0xFFF0 + 0x20",   .cmd = QP_POST_RECV,      .qpn = 8,   .remote_psn = 0,        .local_psn = 0,        .value = 0x20,       .posted = 0xFFF0, .exp_base = 0, .exp_recvs = 0x10},
+        {.name = "QP CTRL 34 post r_key above 16 bits",   .cmd = QP_POST_RECV,      .qpn = 8,   .remote_psn = 0,        .local_psn = 0,        .value = 0x00010005, .posted = 3, .exp_base = 0, .exp_recvs = 8},
+        {.name = "QP CTRL 35 post max r_key",             .cmd = QP_POST_RECV,      .qpn = 255, .remote_psn = 0,        .local_psn = 0,        .value = 0xFFFFFFFF, .posted = 0, .exp_base = 0, .exp_recvs = 0xFFFF},
+        {.name = "QP CTRL 36 post on QP0",                .cmd = QP_POST_RECV,      .qpn = 0,   .remote_psn = 0,        .local_psn = 0,        .value = 16,         .posted = 2, .exp_base = 0, .exp_recvs = 18},
     };
 
     int runQpiRow(QpiTestBench& tb, const QpiTestCase& tc)
@@ -214,7 +220,7 @@ namespace
         std::cout << "\n" << tc.name << "\n" << std::endl;
 
         // 1. the command is taken and the state of its QP is read, nothing else yet
-        tb.s_axis_qp_interface.write(qpContext(tc.newState, tc.qpn, tc.remote_psn, tc.local_psn, tc.r_key, tc.vaddr));
+        tb.s_axis_qp_interface.write(command(tc.cmd, tc.qpn, tc.remote_psn, tc.local_psn, tc.value));
         tb.tickOneCycle();
         expect("command consumed", tb.s_axis_qp_interface.empty(), true);
         expect("state reads", tb.qp_ctrl_2_state_table.size(), 1);
@@ -235,10 +241,10 @@ namespace
         tb.tickOneCycle();
         expect("state answer consumed", tb.state_table_2_qp_ctrl.empty(), true);
 
-        const bool expState = tc.cmd == CMD_SETUP || tc.cmd == CMD_RPSN || tc.cmd == CMD_POST;
-        const bool expMsn   = tc.cmd == CMD_SETUP || tc.cmd == CMD_RKEY;
-        const bool expMr    = tc.cmd == CMD_SETUP || tc.cmd == CMD_MR_KEY || tc.cmd == CMD_MR_REGION;
-        const bool expLmr   = tc.cmd == CMD_SETUP || tc.cmd == CMD_LMR_REGION;
+        const bool expState = tc.cmd == QP_SETUP || tc.cmd == QP_SET_REMOTE_PSN || tc.cmd == QP_POST_RECV;
+        const bool expMsn   = tc.cmd == QP_SETUP || tc.cmd == QP_SET_RKEY;
+        const bool expMr    = tc.cmd == QP_SETUP || tc.cmd == QP_MR_SET_KEY || tc.cmd == QP_MR_SET_REGION;
+        const bool expLmr   = tc.cmd == QP_SETUP || tc.cmd == QP_LMR_SET_REGION;
         expect("state writes", tb.qp_ctrl_2_state_table.size(), expState);
         expect("msn requests", tb.qp_ctrl_2_msn_table.size(), expMsn);
         expect("mr requests", tb.qp_ctrl_2_mr_table.size(), expMr);
@@ -248,14 +254,14 @@ namespace
             const ifStateReq r = tb.qp_ctrl_2_state_table.read();
             expect("state: qpn", r.qpn, tc.qpn);
             expect("state: write", r.write, true);
-            expect("state: post_recv", r.post_recv, tc.cmd == CMD_POST);
-            if (tc.cmd == CMD_POST) {
+            expect("state: post_recv", r.post_recv, tc.cmd == QP_POST_RECV);
+            if (tc.cmd == QP_POST_RECV) {
                 expect("state: recvs (new total)", r.recvs, tc.exp_recvs);
             } else {
-                expect("state: selective", r.selective_update_remote_psn, tc.cmd == CMD_RPSN);
+                expect("state: selective", r.selective_update_remote_psn, tc.cmd == QP_SET_REMOTE_PSN);
                 expect("state: remote_psn", r.remote_psn, tc.remote_psn);
-                if (tc.cmd == CMD_SETUP) {
-                    expect("state: newState", r.newState, tc.newState);
+                if (tc.cmd == QP_SETUP) {
+                    expect("state: newState", r.newState, READY_SEND);
                     expect("state: local_psn", r.local_psn, tc.local_psn);
                 }
             }
@@ -263,8 +269,8 @@ namespace
         if (expMsn && !tb.qp_ctrl_2_msn_table.empty()) {
             const ifMsnReq r = tb.qp_ctrl_2_msn_table.read();
             expect("msn: qpn", r.qpn, tc.qpn);
-            expect("msn: r_key", r.r_key, tc.r_key);
-            expect("msn: init", r.init, tc.cmd == CMD_SETUP);
+            expect("msn: r_key", r.r_key, tc.value);
+            expect("msn: init", r.init, tc.cmd == QP_SETUP);
         }
         for (int t = 0; t < 2; ++t) {
             const bool exp = t == 0 ? expMr : expLmr;
@@ -273,15 +279,15 @@ namespace
             if (!exp || s.empty()) continue;
             const ifMrReq r = s.read();
             expect(p + "qpn", r.qpn, tc.qpn);
-            if (tc.cmd == CMD_SETUP) {
+            if (tc.cmd == QP_SETUP) {
                 expect(p + "op", r.op, MR_CLEAR);
-            } else if (tc.cmd == CMD_MR_KEY) {
+            } else if (tc.cmd == QP_MR_SET_KEY) {
                 expect(p + "op", r.op, MR_SET_KEY);
-                expect(p + "key", r.value, tc.r_key);
+                expect(p + "key", r.value, tc.value);
             } else {
                 expect(p + "op", r.op, MR_SET_REGION);
                 expect(p + "base", r.base, tc.exp_base);
-                expect(p + "len", r.value, tc.r_key);
+                expect(p + "len", r.value, tc.value);
             }
         }
 
@@ -290,6 +296,35 @@ namespace
         if (!tb.outputsEmpty()) fail("stray output");
         tb.drain();
         return ok ? 0 : 1;
+    }
+
+    // QP_SET_ACK_TIMEOUT: only the timer is told, with the three values of the command
+    int runQpiAckTimeout(QpiTestBench& tb)
+    {
+        const char* name = "QP CTRL 43 ack timeout";
+        int failures = 0;
+        auto check = [&](const std::string& what, bool ok) {
+            if (!ok) { std::cerr << "[FAIL " << name << "] " << what << std::endl; ++failures; }
+        };
+        std::cout << "\n" << name << "\n" << std::endl;
+
+        qpCmd c = command(QP_SET_ACK_TIMEOUT, 12, 0x123, 0x456, 0);
+        c.ackTimeout = 9; c.linearRetries = 5; c.expRetries = 17;
+        tb.s_axis_qp_interface.write(c);
+        tb.tickOneCycle();
+        tb.qp_ctrl_2_state_table.read(); // the state read
+        tb.state_table_2_qp_ctrl.write(qpiResponse(0));
+        tb.tickOneCycle();
+        check("output to a table", tb.outputsEmpty());
+        check("one timer request", tb.qp_ctrl_2_transport_timer.size() == 1);
+        if (!tb.qp_ctrl_2_transport_timer.empty()) {
+            const timerCfgReq r = tb.qp_ctrl_2_transport_timer.read();
+            check("qpn", r.qpn == 12);
+            check("configuration", r.cfg.timeout == 9 && r.cfg.linear == 5 && r.cfg.exponential == 17);
+            check("the timer must not be reset", !r.reset);
+        }
+        tb.drain();
+        return failures;
     }
 
     // Commands queued back to back, the testbench answers every state read with a model of resp_recvs_posted.
@@ -305,19 +340,19 @@ namespace
         };
         std::cout << "\n" << name << "\n" << std::endl;
 
-        const qpContext cmds[] = {
-            qpContext(READY_RECV, 9, 0x100, 0x200, 0x11, 0x70000),           // setup
-            qpContext(READY_RECV, 9, 0, 0, 4, 0xCAFEBEEF),                   // post 4  -> 4
-            qpContext(READY_RECV, 9, 0, 0, 6, 0xCAFEBEEF),                   // post 6  -> 10
-            qpContext(READY_RECV, 9, 0, 0, 0x22, 0xDEADBEEF),                // r_key
-            qpContext(READY_RECV, 9, 0x300, 0, 0, 0xFEEDBEEF),               // remote psn
-            qpContext(READY_RECV, 9, 0, 0, 0x33, QP_CMD_MR_SET_KEY),            // MR key
-            qpContext(READY_RECV, 9, 0xAB, 0xCD, 0x44, QP_CMD_MR_SET_REGION),   // MR region
-            qpContext(READY_RECV, 9, 0xEF, 0x12, 0x55, QP_CMD_LMR_SET_REGION),  // LMR region
-            qpContext(READY_RECV, 9, 0, 0, 0xFFFF, 0xCAFEBEEF),              // post 0xFFFF -> 9 (wrap)
+        const qpCmd cmds[] = {
+            command(QP_SETUP, 9, 0x100, 0x200, 0x11),           // setup
+            command(QP_POST_RECV, 9, 0, 0, 4),                   // post 4  -> 4
+            command(QP_POST_RECV, 9, 0, 0, 6),                   // post 6  -> 10
+            command(QP_SET_RKEY, 9, 0, 0, 0x22),                // r_key
+            command(QP_SET_REMOTE_PSN, 9, 0x300, 0, 0),               // remote psn
+            command(QP_MR_SET_KEY, 9, 0, 0, 0x33),            // MR key
+            command(QP_MR_SET_REGION, 9, 0xAB, 0xCD, 0x44),   // MR region
+            command(QP_LMR_SET_REGION, 9, 0xEF, 0x12, 0x55),  // LMR region
+            command(QP_POST_RECV, 9, 0, 0, 0xFFFF),              // post 0xFFFF -> 9 (wrap)
         };
         const size_t n = sizeof(cmds) / sizeof(cmds[0]);
-        for (const qpContext& c : cmds) tb.s_axis_qp_interface.write(c);
+        for (const qpCmd& c : cmds) tb.s_axis_qp_interface.write(c);
 
         uint16_t posted = 7; // whatever the QP had: the setup does not reset it in the model, qp_ctrl only adds
         size_t reads = 0, pendingReads = 0;
@@ -372,7 +407,7 @@ namespace
 
     // qpn >= MAX_QPS: qp_ctrl has no table, either it drops the command or it forwards it with the same qpn (the table
     // must then ignore it). What it must not do is send a write for a valid QP. Not asserted here: which of the two it does
-    int runQpiInvalidQpn(QpiTestBench& tb, const char* name, uint32_t qpn, uint64_t vaddr)
+    int runQpiInvalidQpn(QpiTestBench& tb, const char* name, uint32_t qpn, qpCmdType type)
     {
         bool ok = true;
         auto fail = [&](const std::string& msg) {
@@ -380,7 +415,7 @@ namespace
             ok = false;
         };
         std::cout << "\n" << name << "\n" << std::endl;
-        tb.s_axis_qp_interface.write(qpContext(READY_RECV, qpn, 0x123, 0x456, 3, vaddr));
+        tb.s_axis_qp_interface.write(command(type, qpn, 0x123, 0x456, 3));
         for (int cycle = 0; cycle < 6; ++cycle) {
             tb.tickOneCycle();
             while (!tb.qp_ctrl_2_state_table.empty()) {
@@ -413,7 +448,7 @@ namespace
     struct QpConfigTestBench
     {
         // host
-        hls::stream<qpContext>       s_axis_qp_interface;
+        hls::stream<qpCmd>           s_axis_qp_interface;
         // qp_ctrl <-> tables, like mrc_transport_protocol.cpp
         hls::stream<stateTableEntry> state_table_2_qp_ctrl;
         hls::stream<ifStateReq>      qp_ctrl_2_state_table;
@@ -660,10 +695,10 @@ namespace
         tb.rx_req_fsm_2_state_table.write(reqStateReq(q, 0x600000 + q, 5, false));
         tb.tx_hdr_bth_2_state_table.write(txStateReq(q, 0x700000 + q));
         tb.rx_rsp_fsm_2_msn_table.write(rxMsnReq(q, 0x800000 + q, 0x123400000000ULL + q, 0x9000 + q, 1));
-        tb.s_axis_qp_interface.write(qpContext(READY_RECV, q, 0, 0, 0x60 + q, 0xCAFEBEEF));
-        tb.s_axis_qp_interface.write(qpContext(READY_RECV, q, 0, 0, 0xC0DE0000 + q, QP_CMD_MR_SET_KEY));
-        tb.s_axis_qp_interface.write(qpContext(READY_RECV, q, 0x00AB00 + q, 0x00CD00 + q, 0x10000 + q, QP_CMD_MR_SET_REGION));
-        tb.s_axis_qp_interface.write(qpContext(READY_RECV, q, 0x00EF00 + q, 0x001200 + q, 0x20000 + q, QP_CMD_LMR_SET_REGION));
+        tb.s_axis_qp_interface.write(command(QP_POST_RECV, q, 0, 0, 0x60 + q));
+        tb.s_axis_qp_interface.write(command(QP_MR_SET_KEY, q, 0, 0, 0xC0DE0000 + q));
+        tb.s_axis_qp_interface.write(command(QP_MR_SET_REGION, q, 0x00AB00 + q, 0x00CD00 + q, 0x10000 + q));
+        tb.s_axis_qp_interface.write(command(QP_LMR_SET_REGION, q, 0x00EF00 + q, 0x001200 + q, 0x20000 + q));
         tb.settle(40);
     }
 
@@ -678,7 +713,7 @@ namespace
     {
         std::vector<qpStateEvent> exp;
         for (uint16_t q : PIPE_QPS) {
-            tb.s_axis_qp_interface.write(qpContext(READY_RECV, q, setupRpsn(q), setupLpsn(q), 0xAA000000 + q, 0x70000 + q));
+            tb.s_axis_qp_interface.write(command(QP_SETUP, q, setupRpsn(q), setupLpsn(q), 0xAA000000 + q));
             exp.push_back(qpStateEvent(q, false));
         }
         tb.settle(40);
@@ -700,7 +735,7 @@ namespace
     {
         std::vector<QpView> before;
         for (uint16_t q : PIPE_QPS) before.push_back(readView(tb, q));
-        tb.s_axis_qp_interface.write(qpContext(READY_RECV, QP_X, 0x0F0F0F, 0x0E0E0E, 0xBB000007, 0x123456789ABCULL));
+        tb.s_axis_qp_interface.write(command(QP_SETUP, QP_X, 0x0F0F0F, 0x0E0E0E, 0xBB000007));
         tb.settle(20);
         expectEvents(fail, tb, {qpStateEvent(QP_X, false)});
         for (size_t i = 0; i < sizeof(PIPE_QPS) / sizeof(PIPE_QPS[0]); ++i) {
@@ -718,7 +753,7 @@ namespace
         for (uint16_t q : {(uint16_t) 255, (uint16_t) 0}) {
             std::vector<QpView> before;
             for (uint16_t o : PIPE_QPS) before.push_back(readView(tb, o));
-            tb.s_axis_qp_interface.write(qpContext(READY_RECV, q, 0xFFFFFF, 0, 0xFFFFFFFF, 0));
+            tb.s_axis_qp_interface.write(command(QP_SETUP, q, 0xFFFFFF, 0, 0xFFFFFFFF));
             tb.settle(20);
             expectEvents(fail, tb, {qpStateEvent(q, false)});
             for (size_t i = 0; i < sizeof(PIPE_QPS) / sizeof(PIPE_QPS[0]); ++i) {
@@ -739,12 +774,12 @@ namespace
     {
         std::vector<QpView> before;
         for (uint16_t q : PIPE_QPS) before.push_back(readView(tb, q));
-        tb.s_axis_qp_interface.write(qpContext(READY_RECV, QP_X, 0, 0, 5, 0xCAFEBEEF));
-        tb.s_axis_qp_interface.write(qpContext(READY_RECV, QP_X, 0, 0, 7, 0xCAFEBEEF));
-        tb.s_axis_qp_interface.write(qpContext(READY_RECV, 0, 0, 0, 3, 0xCAFEBEEF));
-        tb.s_axis_qp_interface.write(qpContext(READY_RECV, QP_X, 0, 0, 1, 0xCAFEBEEF));
-        tb.s_axis_qp_interface.write(qpContext(READY_RECV, 255, 0, 0, 0xFFFF, 0xCAFEBEEF)); // -1 in 16 bits
-        tb.s_axis_qp_interface.write(qpContext(READY_RECV, 0, 0, 0, 4, 0xCAFEBEEF));
+        tb.s_axis_qp_interface.write(command(QP_POST_RECV, QP_X, 0, 0, 5));
+        tb.s_axis_qp_interface.write(command(QP_POST_RECV, QP_X, 0, 0, 7));
+        tb.s_axis_qp_interface.write(command(QP_POST_RECV, 0, 0, 0, 3));
+        tb.s_axis_qp_interface.write(command(QP_POST_RECV, QP_X, 0, 0, 1));
+        tb.s_axis_qp_interface.write(command(QP_POST_RECV, 255, 0, 0, 0xFFFF)); // -1 in 16 bits
+        tb.s_axis_qp_interface.write(command(QP_POST_RECV, 0, 0, 0, 4));
         tb.settle(60);
         expectEvents(fail, tb, {});
         for (size_t i = 0; i < sizeof(PIPE_QPS) / sizeof(PIPE_QPS[0]); ++i) {
@@ -764,7 +799,7 @@ namespace
     {
         const QpView before = readView(tb, QP_X);
         tb.rx_rsp_check_2_state_table.write(rxStateReq(QP_X, false)); // RX read
-        tb.s_axis_qp_interface.write(qpContext(READY_RECV, QP_X, 0, 0, 2, 0xCAFEBEEF));
+        tb.s_axis_qp_interface.write(command(QP_POST_RECV, QP_X, 0, 0, 2));
         tb.settle(10);
         rxStateRsp r;
         if (tb.state_table_2_rx_rsp_check.empty()) fail("no RX answer");
@@ -788,7 +823,7 @@ namespace
     {
         std::vector<QpView> before;
         for (uint16_t q : PIPE_QPS) before.push_back(readView(tb, q));
-        tb.s_axis_qp_interface.write(qpContext(READY_RECV, QP_X, 0x777777, 0x111111, 0x22222222, 0xFEEDBEEF));
+        tb.s_axis_qp_interface.write(command(QP_SET_REMOTE_PSN, QP_X, 0x777777, 0x111111, 0x22222222));
         tb.settle(20);
         expectEvents(fail, tb, {});
         for (size_t i = 0; i < sizeof(PIPE_QPS) / sizeof(PIPE_QPS[0]); ++i) {
@@ -810,7 +845,7 @@ namespace
     {
         std::vector<QpView> before;
         for (uint16_t q : PIPE_QPS) before.push_back(readView(tb, q));
-        tb.s_axis_qp_interface.write(qpContext(READY_RECV, QP_X, 0x777777, 0x111111, 0x5EC0FFEE, 0xDEADBEEF));
+        tb.s_axis_qp_interface.write(command(QP_SET_RKEY, QP_X, 0x777777, 0x111111, 0x5EC0FFEE));
         tb.settle(20);
         expectEvents(fail, tb, {});
         for (size_t i = 0; i < sizeof(PIPE_QPS) / sizeof(PIPE_QPS[0]); ++i) {
@@ -831,7 +866,7 @@ namespace
         return 0;
     }
 
-    // Dynamic MPR: only the bit of that QP changes (r_key[0]), both readers see it, a full setup turns it off
+    // Dynamic MPR: only the bit of that QP changes (dynMpr), both readers see it, a full setup turns it off
     int pipeDynamicMpr(QpConfigTestBench& tb, const std::function<void(const std::string&)>& fail)
     {
         auto readers = [&](uint16_t q, bool exp, const std::string& label) {
@@ -844,19 +879,21 @@ namespace
         };
         std::vector<QpView> before;
         for (uint16_t q : PIPE_QPS) before.push_back(readView(tb, q));
-        for (uint32_t key : {1u, 0xFFFFFFFEu, 0xFFFFFFFFu}) { // on, off, on: only bit 0 counts
-            tb.s_axis_qp_interface.write(qpContext(READY_RECV, QP_X, 0x123456, 0x654321, key, QP_CMD_SET_DYNAMIC_MPR));
+        for (bool on : {true, false, true}) {
+            qpCmd c = command(QP_SET_DYNAMIC_MPR, QP_X, 0x123456, 0x654321, 0);
+            c.dynMpr = on;
+            tb.s_axis_qp_interface.write(c);
             tb.settle(20);
             for (size_t i = 0; i < sizeof(PIPE_QPS) / sizeof(PIPE_QPS[0]); ++i) {
                 const uint16_t q = PIPE_QPS[i];
                 QpView exp = before[i];
-                if (q == QP_X) exp.st.dyn_mpr = key & 1;
-                expectView(fail, "QP " + std::to_string(q) + " r_key " + hex(key), readView(tb, q), exp);
-                readers(q, q == QP_X && (key & 1), "QP " + std::to_string(q) + " r_key " + hex(key));
+                if (q == QP_X) exp.st.dyn_mpr = on;
+                expectView(fail, "QP " + std::to_string(q) + (on ? " on" : " off"), readView(tb, q), exp);
+                readers(q, q == QP_X && on, "QP " + std::to_string(q) + (on ? " on" : " off"));
             }
         }
         expectEvents(fail, tb, {});
-        tb.s_axis_qp_interface.write(qpContext(READY_RECV, QP_X, 0x0F0F0F, 0x0E0E0E, 0xBB000007, 0x70000));
+        tb.s_axis_qp_interface.write(command(QP_SETUP, QP_X, 0x0F0F0F, 0x0E0E0E, 0xBB000007));
         tb.settle(20);
         expectEvents(fail, tb, {qpStateEvent(QP_X, false)});
         readers(QP_X, false, "QP X after a full setup");
@@ -870,8 +907,8 @@ namespace
         std::vector<QpView> before;
         for (uint16_t q : PIPE_QPS) before.push_back(readView(tb, q));
         // a setup first: both MRs cleared
-        tb.s_axis_qp_interface.write(qpContext(READY_RECV, QP_X, 0x0F0F0F, 0x0E0E0E, 0xBB000007, 0x70000));
-        tb.s_axis_qp_interface.write(qpContext(READY_RECV, QP_X, 0, 0, 0x0000C0DE, QP_CMD_MR_SET_KEY));
+        tb.s_axis_qp_interface.write(command(QP_SETUP, QP_X, 0x0F0F0F, 0x0E0E0E, 0xBB000007));
+        tb.s_axis_qp_interface.write(command(QP_MR_SET_KEY, QP_X, 0, 0, 0x0000C0DE));
         tb.settle(20);
         expectEvents(fail, tb, {qpStateEvent(QP_X, false)});
         QpView v = readView(tb, QP_X);
@@ -880,7 +917,7 @@ namespace
         if (v.lmr.valid)        fail("LMR valid after setup + MR key");
         if (v.lmr.key != 0)     fail("LMR key changed by the MR key");
 
-        tb.s_axis_qp_interface.write(qpContext(READY_RECV, QP_X, 0xFFFFFF, 0xFFFFFF, 0xFFFFFFFF, QP_CMD_MR_SET_REGION));
+        tb.s_axis_qp_interface.write(command(QP_MR_SET_REGION, QP_X, 0xFFFFFF, 0xFFFFFF, 0xFFFFFFFF));
         tb.settle(20);
         QpView exp = readView(tb, QP_X);
         v = exp;
@@ -888,7 +925,7 @@ namespace
             fail("MR region max: valid " + std::to_string(v.mr.valid) + " base " + v.mr.base.to_string(16) + " len " + v.mr.len.to_string(16));
         if (v.lmr.valid) fail("LMR valid after an MR region");
 
-        tb.s_axis_qp_interface.write(qpContext(READY_RECV, QP_X, 0x000012, 0x345678, 0, QP_CMD_LMR_SET_REGION));
+        tb.s_axis_qp_interface.write(command(QP_LMR_SET_REGION, QP_X, 0x000012, 0x345678, 0));
         tb.settle(20);
         exp.lmr.valid = true;
         exp.lmr.base = 0x000012345678ULL;
@@ -910,8 +947,8 @@ namespace
         QpView v = readView(tb, QP_X);
         if (v.rxValid || v.ctrlValid) fail("QP X valid in ERROR");
         // the receive WQE post and the MR commands on a QP in ERROR change their field and do not leave ERROR
-        tb.s_axis_qp_interface.write(qpContext(READY_RECV, QP_X, 0, 0, 1, 0xCAFEBEEF));
-        tb.s_axis_qp_interface.write(qpContext(READY_RECV, QP_X, 0x123123, 0, 0, 0xFEEDBEEF));
+        tb.s_axis_qp_interface.write(command(QP_POST_RECV, QP_X, 0, 0, 1));
+        tb.s_axis_qp_interface.write(command(QP_SET_REMOTE_PSN, QP_X, 0x123123, 0, 0));
         tb.settle(20);
         expectEvents(fail, tb, {});
         v = readView(tb, QP_X);
@@ -919,7 +956,7 @@ namespace
 
         std::vector<QpView> before;
         for (uint16_t q : PIPE_QPS) before.push_back(readView(tb, q));
-        tb.s_axis_qp_interface.write(qpContext(READY_RECV, QP_X, 0x0A0B0C, 0x0D0E0F, 0x77, 0x70000));
+        tb.s_axis_qp_interface.write(command(QP_SETUP, QP_X, 0x0A0B0C, 0x0D0E0F, 0x77));
         tb.settle(20);
         expectEvents(fail, tb, {qpStateEvent(QP_X, false)});
         for (size_t i = 0; i < sizeof(PIPE_QPS) / sizeof(PIPE_QPS[0]); ++i) {
@@ -940,7 +977,7 @@ namespace
         std::vector<qpStateEvent> exp;
         for (int q = 0; q < MAX_QPS; ++q) {
             if (std::find(done.begin(), done.end(), q) == done.end()) {
-                tb.s_axis_qp_interface.write(qpContext(READY_RECV, q, setupRpsn(q), setupLpsn(q), 0xAA000000 + q, 0x70000 + q));
+                tb.s_axis_qp_interface.write(command(QP_SETUP, q, setupRpsn(q), setupLpsn(q), 0xAA000000 + q));
                 exp.push_back(qpStateEvent(q, false));
                 tb.settle(4);
             }
@@ -980,25 +1017,25 @@ namespace
     struct InvalidQpnTestCase
     {
         const char* name;
-        uint32_t    qpn;   // 24 bits, like qpContext.qp_num
+        uint32_t    qpn;   // 24 bits, like qpCmd.qpn
         uint16_t    alias; // the QP the low bits select
         uint32_t    r_key;
-        uint64_t    vaddr;
+        qpCmdType   cmd;
     };
 
     const InvalidQpnTestCase invalidQpnTestCases[] = {
-        {.name = "QPCFG 11 qpn 0x105 remote psn",         .qpn = 0x105,    .alias = 5,   .r_key = 3,          .vaddr = 0xFEEDBEEF},
-        {.name = "QPCFG 12 qpn 0x105 post",               .qpn = 0x105,    .alias = 5,   .r_key = 3,          .vaddr = 0xCAFEBEEF},
-        {.name = "QPCFG 13 qpn 0x105 full setup",         .qpn = 0x105,    .alias = 5,   .r_key = 0x12345678, .vaddr = 0x70000},
-        {.name = "QPCFG 14 qpn 0x105 r_key update",       .qpn = 0x105,    .alias = 5,   .r_key = 0x12345678, .vaddr = 0xDEADBEEF},
-        {.name = "QPCFG 15 qpn 0x105 MR key",             .qpn = 0x105,    .alias = 5,   .r_key = 0x12345678, .vaddr = QP_CMD_MR_SET_KEY},
-        {.name = "QPCFG 16 qpn 0x105 MR region",          .qpn = 0x105,    .alias = 5,   .r_key = 0x1000,     .vaddr = QP_CMD_MR_SET_REGION},
-        {.name = "QPCFG 17 qpn 0x105 LMR region",         .qpn = 0x105,    .alias = 5,   .r_key = 0x1000,     .vaddr = QP_CMD_LMR_SET_REGION},
-        {.name = "QPCFG 18 qpn 0x100 full setup (QP0)",   .qpn = 0x100,    .alias = 0,   .r_key = 0x12345678, .vaddr = 0x70000},
-        {.name = "QPCFG 19 qpn 0xFFFF full setup",        .qpn = 0xFFFF,   .alias = 255, .r_key = 0x12345678, .vaddr = 0x70000},
-        {.name = "QPCFG 20 qpn 0x010005 full setup",      .qpn = 0x010005, .alias = 5,   .r_key = 0x12345678, .vaddr = 0x70000},
-        {.name = "QPCFG 21 qpn 0x010005 post",            .qpn = 0x010005, .alias = 5,   .r_key = 3,          .vaddr = 0xCAFEBEEF},
-        {.name = "QPCFG 22 qpn 0x010005 MR region",       .qpn = 0x010005, .alias = 5,   .r_key = 0x1000,     .vaddr = QP_CMD_MR_SET_REGION},
+        {.name = "QPCFG 11 qpn 0x105 remote psn",         .qpn = 0x105,    .alias = 5,   .r_key = 3,          .cmd = QP_SET_REMOTE_PSN},
+        {.name = "QPCFG 12 qpn 0x105 post",               .qpn = 0x105,    .alias = 5,   .r_key = 3,          .cmd = QP_POST_RECV},
+        {.name = "QPCFG 13 qpn 0x105 full setup",         .qpn = 0x105,    .alias = 5,   .r_key = 0x12345678, .cmd = QP_SETUP},
+        {.name = "QPCFG 14 qpn 0x105 r_key update",       .qpn = 0x105,    .alias = 5,   .r_key = 0x12345678, .cmd = QP_SET_RKEY},
+        {.name = "QPCFG 15 qpn 0x105 MR key",             .qpn = 0x105,    .alias = 5,   .r_key = 0x12345678, .cmd = QP_MR_SET_KEY},
+        {.name = "QPCFG 16 qpn 0x105 MR region",          .qpn = 0x105,    .alias = 5,   .r_key = 0x1000,     .cmd = QP_MR_SET_REGION},
+        {.name = "QPCFG 17 qpn 0x105 LMR region",         .qpn = 0x105,    .alias = 5,   .r_key = 0x1000,     .cmd = QP_LMR_SET_REGION},
+        {.name = "QPCFG 18 qpn 0x100 full setup (QP0)",   .qpn = 0x100,    .alias = 0,   .r_key = 0x12345678, .cmd = QP_SETUP},
+        {.name = "QPCFG 19 qpn 0xFFFF full setup",        .qpn = 0xFFFF,   .alias = 255, .r_key = 0x12345678, .cmd = QP_SETUP},
+        {.name = "QPCFG 20 qpn 0x010005 full setup",      .qpn = 0x010005, .alias = 5,   .r_key = 0x12345678, .cmd = QP_SETUP},
+        {.name = "QPCFG 21 qpn 0x010005 post",            .qpn = 0x010005, .alias = 5,   .r_key = 3,          .cmd = QP_POST_RECV},
+        {.name = "QPCFG 22 qpn 0x010005 MR region",       .qpn = 0x010005, .alias = 5,   .r_key = 0x1000,     .cmd = QP_MR_SET_REGION},
     };
 
     int runInvalidQpnCase(QpConfigTestBench& tb, const InvalidQpnTestCase& tc)
@@ -1012,7 +1049,7 @@ namespace
         // every QP of every table: in C-sim an out-of-bounds write lands wherever the memory after the array is
         std::vector<QpView> before;
         for (int q = 0; q < MAX_QPS; ++q) before.push_back(readView(tb, q));
-        tb.s_axis_qp_interface.write(qpContext(READY_RECV, tc.qpn, 0x0ABCDE, 0x012345, tc.r_key, tc.vaddr));
+        tb.s_axis_qp_interface.write(command(tc.cmd, tc.qpn, 0x0ABCDE, 0x012345, tc.r_key));
         tb.settle(20);
         // DUT BUG?: msn_table / mr_table index with an unchecked qpn (C-sim: out of bounds, hardware: aliases QP qpn % 256),
         // qp_ctrl cuts a 24-bit qp_num to 16 bits (0x010005 is QP 5)
@@ -1043,11 +1080,13 @@ int runQpCtrlTest()
     failures += runQpiBackToBack(tb);
 
     // qpn >= MAX_QPS: no write may target a valid QP
-    failures += runQpiInvalidQpn(tb, "QP CTRL 38 qpn 0x105 setup",           0x105,    0x70000);
-    failures += runQpiInvalidQpn(tb, "QP CTRL 39 qpn 0x105 post",            0x105,    0xCAFEBEEF);
-    failures += runQpiInvalidQpn(tb, "QP CTRL 40 qpn 0xFFFF MR region",      0xFFFF,   QP_CMD_MR_SET_REGION);
-    failures += runQpiInvalidQpn(tb, "QP CTRL 41 qpn 0x010005 setup",        0x010005, 0x70000);
-    failures += runQpiInvalidQpn(tb, "QP CTRL 42 qpn 0x010005 r_key update", 0x010005, 0xDEADBEEF);
+    failures += runQpiInvalidQpn(tb, "QP CTRL 38 qpn 0x105 setup",           0x105,    QP_SETUP);
+    failures += runQpiInvalidQpn(tb, "QP CTRL 39 qpn 0x105 post",            0x105,    QP_POST_RECV);
+    failures += runQpiInvalidQpn(tb, "QP CTRL 40 qpn 0xFFFF MR region",      0xFFFF,   QP_MR_SET_REGION);
+    failures += runQpiInvalidQpn(tb, "QP CTRL 41 qpn 0x010005 setup",        0x010005, QP_SETUP);
+    failures += runQpiInvalidQpn(tb, "QP CTRL 42 qpn 0x010005 r_key update", 0x010005, QP_SET_RKEY);
+
+    failures += runQpiAckTimeout(tb);
 
     // after all of it the FSM still serves a plain command
     failures += runQpiRow(tb, qpiTestCases[0]);

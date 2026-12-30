@@ -376,7 +376,7 @@ void state_table(
 				state_table[ifRequest.qpn].req_retries = 0;
 				state_table[ifRequest.qpn].req_rtxmap  = 0;
 				state_table[ifRequest.qpn].req_mpr     = MRC_MPR; // with Dynamic MPR, until a SACK carries the responder's max_psn_range
-				state_table[ifRequest.qpn].dyn_mpr     = false;   // QP_CMD_SET_DYNAMIC_MPR after the setup turns it on
+				state_table[ifRequest.qpn].dyn_mpr     = false;   // QP_SET_DYNAMIC_MPR after the setup turns it on
 				state_table[ifRequest.qpn].retryCounter = 0xF;
 
 				state_table[ifRequest.qpn].resp_bitmap  = 0;
@@ -391,7 +391,7 @@ void state_table(
 				state_table[ifRequest.qpn].resp_rqmsn               = 1; // like msn_table: the first WriteIMM has RQMSN 1
 				state_table[ifRequest.qpn].resp_recvs_posted = 0;
 				state_table[ifRequest.qpn].resp_recvs_used   = 0;
-				state_table[ifRequest.qpn].state = READY_SEND; // Coyote always sends new_state = 0: a full setup is the move to RTS
+				state_table[ifRequest.qpn].state = READY_SEND; // a full setup is the move to RTS
 				state_table_2_tx_req_gate.write(qpStateEvent(ifRequest.qpn, false)); // what is left of the old connection is flushed
 				m_axis_qp_state.write(qpStateEvent(ifRequest.qpn, false));
 			} else {

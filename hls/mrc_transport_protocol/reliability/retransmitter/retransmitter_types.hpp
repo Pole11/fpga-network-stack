@@ -52,14 +52,12 @@ struct retransRdInit
 {
 	ap_uint<16> qpn;
 	ap_uint<24> psn;
-	ap_uint<64> laddr;
 	ap_uint<1>  lst;
-	ap_uint<1>  host;
 	ap_uint<1>  err;  // completed in error
-	ap_uint<1>  rd;   // a READ work request (only from tx_req_wqe: MRC never sends one)
+	userTag     user;
 	retransRdInit() {}
-	retransRdInit(ap_uint<16> qpn, ap_uint<24> psn, ap_uint<64> laddr, ap_uint<1> lst, ap_uint<1> host, ap_uint<1> err = 0, ap_uint<1> rd = 0)
-		:qpn(qpn), psn(psn), laddr(laddr), lst(lst), host(host), err(err), rd(rd) {}
+	retransRdInit(ap_uint<16> qpn, ap_uint<24> psn, ap_uint<1> lst, ap_uint<1> err, userTag user)
+		:qpn(qpn), psn(psn), lst(lst), err(err), user(user) {}
 };
 
 struct retransmission
@@ -96,12 +94,11 @@ struct retransAddrLen
 	ap_uint<64> remoteAddr;
 	ap_uint<32> length;
     ap_uint<1>  lst;
-    ap_uint<4>  offs;
-    ap_uint<1>  host;
+	userTag     user;
 	mrcReqInfo  req;
 	retransAddrLen() {}
-	retransAddrLen(ap_uint<64> laddr, ap_uint<64> raddr, ap_uint<32> len, ap_uint<1> lst, ap_uint<4> offs, ap_uint<1> host, mrcReqInfo req)
-		:localAddr(laddr), remoteAddr(raddr), length(len), lst(lst), offs(offs), host(host), req(req) {}
+	retransAddrLen(ap_uint<64> laddr, ap_uint<64> raddr, ap_uint<32> len, ap_uint<1> lst, userTag user, mrcReqInfo req)
+		:localAddr(laddr), remoteAddr(raddr), length(len), lst(lst), user(user), req(req) {}
 };
 
 struct retransEntry
@@ -113,14 +110,13 @@ struct retransEntry
 	ap_uint<64> remoteAddr;
 	ap_uint<32> length;
     ap_uint<1>  lst;
-    ap_uint<4>  offs;
-    ap_uint<1>  host;
+	userTag     user;
 	mrcReqInfo  req;
 	retransEntry() {}
-	retransEntry(ap_uint<16> qpn, ap_uint<24> psn, mrcOpCode op, ap_uint<64> laddr, ap_uint<64> raddr, ap_uint<32> len, ap_uint<1> lst, ap_uint<4> offs, ap_uint<1> host, mrcReqInfo req)
-		:qpn(qpn), psn(psn), opCode(op), localAddr(laddr), remoteAddr(raddr), length(len), lst(lst), offs(offs), host(host), req(req) {}
+	retransEntry(ap_uint<16> qpn, ap_uint<24> psn, mrcOpCode op, ap_uint<64> laddr, ap_uint<64> raddr, ap_uint<32> len, ap_uint<1> lst, userTag user, mrcReqInfo req)
+		:qpn(qpn), psn(psn), opCode(op), localAddr(laddr), remoteAddr(raddr), length(len), lst(lst), user(user), req(req) {}
 	retransEntry(retransMeta meta, retransAddrLen addrlen)
-		:qpn(meta.qpn), psn(meta.psn), opCode(meta.opCode), localAddr(addrlen.localAddr), remoteAddr(addrlen.remoteAddr), length(addrlen.length), lst(addrlen.lst), offs(addrlen.offs), host(addrlen.host), req(addrlen.req) {}
+		:qpn(meta.qpn), psn(meta.psn), opCode(meta.opCode), localAddr(addrlen.localAddr), remoteAddr(addrlen.remoteAddr), length(addrlen.length), lst(addrlen.lst), user(addrlen.user), req(addrlen.req) {}
 };
 
 struct retransPointerEntry
@@ -160,14 +156,13 @@ struct retransMetaEntry
 	ap_uint<64> remoteAddr;
 	ap_uint<32> length;
     ap_uint<1>  lst;
-    ap_uint<4>  offs;
-    ap_uint<1>  host;
+	userTag     user;
 	mrcReqInfo  req;
 	bool valid;
 	bool isTail;
 	retransMetaEntry() {}
 	retransMetaEntry(retransEntry& e)
-		:psn(e.psn), next(0), opCode(e.opCode), localAddr(e.localAddr), remoteAddr(e.remoteAddr), length(e.length), lst(e.lst), offs(e.offs), host(e.host), req(e.req), valid(true), isTail(true) {}
+		:psn(e.psn), next(0), opCode(e.opCode), localAddr(e.localAddr), remoteAddr(e.remoteAddr), length(e.length), lst(e.lst), user(e.user), req(e.req), valid(true), isTail(true) {}
 	retransMetaEntry(ap_uint<16> next)
 		:next(next) {}
 };

@@ -33,7 +33,8 @@ EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "mrc_interface.hpp"
 #include "mrc_types.hpp"
 
-// The MRC transport engine. README.md describes every stream
+// The MRC transport engine. README.md describes every stream.
+// It knows no shell: shells/ has the porting layers, one folder per shell
 template <int WIDTH, int INSTID>
 void mrc_transport_protocol(
 	// network: UDP payload and its IP/UDP meta
@@ -43,19 +44,19 @@ void mrc_transport_protocol(
 	hls::stream<net_axis<WIDTH> >& m_axis_tx_data,
 
 	// host: work requests and completions
-	hls::stream<txMeta>& s_axis_sq_meta,
-	hls::stream<ackMeta>& m_axis_rx_ack_meta,
+	hls::stream<workReq>& s_axis_sq_meta,
+	hls::stream<workCpl>& m_axis_rx_ack_meta,
 	hls::stream<immMeta>& m_axis_rx_imm_meta,
 	hls::stream<qpStateEvent>& m_axis_qp_state,
 
 	// memory
-	hls::stream<memCmd>& m_axis_mem_write_cmd,
-	hls::stream<memCmd>& m_axis_mem_read_cmd,
+	hls::stream<memWriteCmd>& m_axis_mem_write_cmd,
+	hls::stream<memReadCmd>& m_axis_mem_read_cmd,
 	hls::stream<net_axis<WIDTH> >& m_axis_mem_write_data,
 	hls::stream<net_axis<WIDTH> >& s_axis_mem_read_data,
 
 	// host: QP configuration
-	hls::stream<qpContext>&	s_axis_qp_interface,
+	hls::stream<qpCmd>&	s_axis_qp_interface,
 	hls::stream<ifConnReq>&	s_axis_qp_conn_interface,
 
 	// debug
