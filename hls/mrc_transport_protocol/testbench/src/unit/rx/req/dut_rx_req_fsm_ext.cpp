@@ -22,7 +22,7 @@
 // priority rx_req_dispatch_2_rx_req_fsm > transport_timer_2_rx_req_fsm > tx_req_wqe_2_rx_req_fsm, one event in flight at a time (read, then at most one write)
 // it outputs
 // 1. rx_req_fsm_2_state_table  read, then at most one write of (unack, retries, error)
-// 2. rx_req_fsm_2_transport_timer  restart when unack advances with PSNs still outstanding, stop when all acked or on ERROR
+// 2. rx_req_fsm_2_transport_timer  restart when unack advances with PSNs still outstanding, stop on the transport ACK of max_psn_sent or on ERROR
 // 3. rx_req_fsm_2_retransmitter_upd  release up to cack_psn: transport ACK only, also when stale (never for SACK)
 // 4. rx_req_fsm_2_retransmitter_req  single retransmission of a NACKed PSN (retriable reasons, Table 7-3)
 // 5. rx_req_fsm_2_rx_req_out          QP to ERROR, with the PSN and the reason
@@ -192,7 +192,7 @@ namespace
             {SACK, 20, 0x101, 0, NO, NO, NO,      NO, NO, false, 0x104, 0, false}, // stale, reordered SACK
             {SACK, 20, 0x106, 0, NO, NO, NO,      NO, NO, false, 0x104, 0, false}, // max_psn_sent + 1: never sent
             {SACK, 20, 0x800104, 0, NO, NO, NO,   NO, NO, false, 0x104, 0, false}, // half the PSN space away
-            {SACK, 20, 0x105, 0, NO, NO, STOP,    NO, NO, true,  0x106, 0, false}, // cack = max_psn_sent: all acked, stop
+            {SACK, 20, 0x105, 0, NO, NO, RESTART, NO, NO, true,  0x106, 0, false}, // cack = max_psn_sent: the transport ACK is still missing, restart
             {SACK, 20, 0x105, 0, NO, NO, NO,      NO, NO, false, 0x106, 0, false}, // nothing outstanding any more
         }},
         {"EXT S02 SACK across the 24-bit wrap", {{21, 0xFFFFFD, 0x000002, 0, true}}, {
@@ -201,7 +201,7 @@ namespace
             {SACK, 21, 0xFFFFFC, 0, NO, NO, NO,      NO, NO, false, 0x000000, 0, false}, // stale, before the wrap
             {SACK, 21, 0x000003, 0, NO, NO, NO,      NO, NO, false, 0x000000, 0, false}, // never sent
             {SACK, 21, 0x000001, 0, NO, NO, RESTART, NO, NO, true,  0x000002, 0, false},
-            {SACK, 21, 0x000002, 0, NO, NO, STOP,    NO, NO, true,  0x000003, 0, false},
+            {SACK, 21, 0x000002, 0, NO, NO, RESTART, NO, NO, true,  0x000003, 0, false},
             {SACK, 21, 0xFFFFFF, 0, NO, NO, NO,      NO, NO, false, 0x000003, 0, false},
         }},
         // SETH.cack_psn decides, BTH.psn is reserved in probe responses (7.4.6)
@@ -220,7 +220,7 @@ namespace
             {ACK, 24, 0x0FF, A1F, NO, 0x0FF, NO,      NO, NO, false, 0x102, 0, false}, // stale: released (nothing left), no write
             {ACK, 24, 0x106, A1F, NO, NO,    NO,      NO, NO, false, 0x102, 0, false}, // acknowledges a PSN never sent
             {ACK, 24, 0x105, A1F, NO, 0x105, STOP,    NO, NO, true,  0x106, 0, false},
-            {ACK, 24, 0x105, A1F, NO, 0x105, NO,      NO, NO, false, 0x106, 0, false}, // duplicate
+            {ACK, 24, 0x105, A1F, NO, 0x105, STOP,    NO, NO, false, 0x106, 0, false}, // duplicate: stops a timer re-armed by a retransmission
         }},
         // a SACK already moved unack_psn: the ACKs still release (only the transport ACK completes, 7.2) but write nothing
         {"EXT A02 ACK after SACK moved unack", {{25, 0x100, 0x105, 0, true}}, {
@@ -228,6 +228,12 @@ namespace
             {ACK,  25, 0x102, A1F, NO, 0x102, NO,     NO, NO, false, 0x105, 0, false},
             {ACK,  25, 0x104, A1F, NO, 0x104, NO,     NO, NO, false, 0x105, 0, false},
             {ACK,  25, 0x105, A1F, NO, 0x105, STOP,   NO, NO, true,  0x106, 0, false},
+        }},
+        // a SACK acknowledges everything: the timer runs until the transport ACK of the last packet, in case that ACK is lost (7.4.1)
+        {"EXT A02b SACK of everything before its ACK", {{28, 0x100, 0x105, 0, true}}, {
+            {SACK, 28, 0x105, 0,  NO, NO,    RESTART, NO, NO, true,  0x106, 0, false},
+            {ACK,  28, 0x103, A1F, NO, 0x103, NO,     NO, NO, false, 0x106, 0, false}, // the last WRITE is not complete yet
+            {ACK,  28, 0x105, A1F, NO, 0x105, STOP,   NO, NO, false, 0x106, 0, false},
         }},
         {"EXT A03 ACK across the 24-bit wrap", {{26, 0xFFFFFE, 0x000001, 2, true}}, {
             {ACK, 26, 0xFFFFFF, A1F, NO, 0xFFFFFF, RESTART, NO, NO, true,  0x000000, 0, false},
@@ -350,7 +356,7 @@ namespace
         // a fresh connection: unack = initial PSN, max_psn_sent = initial - 1 (nothing sent)
         {"EXT L04 nothing sent yet", {{42, 0x000000, 0xFFFFFF, 0, true}}, {
             {SACK, 42, 0xFFFFFF, 0,            NO, NO,       NO, NO, NO, false, 0, 0, false},
-            {ACK,  42, 0xFFFFFF, A1F,          NO, 0xFFFFFF, NO, NO, NO, false, 0, 0, false},
+            {ACK,  42, 0xFFFFFF, A1F,          NO, 0xFFFFFF, STOP, NO, NO, false, 0, 0, false},
             {ACK,  42, 0x000000, A1F,          NO, NO,       NO, NO, NO, false, 0, 0, false},
             {NACK, 42, 0x000000, NACK_TRIMMED, NO, NO,       NO, NO, NO, false, 0, 0, false},
             {NACK, 42, 0xFFFFFF, NACK_TRIMMED, NO, NO,       NO, NO, NO, false, 0, 0, false},
@@ -369,7 +375,7 @@ namespace
             {TMO,  0x0105,   0,     0,                NO, NO, NO, NO, NO, false, 0, 0, false},
             {WQE,  0xFFFF,   0,     0,                NO, NO, NO, NO, NO, false, 0, 0, false},
             {SACK, 5,        0x102, 0,                NO, NO, RESTART, NO, NO, true, 0x103, 0, false}, // QP 5 untouched
-            {SACK, 0,        0x105, 0,                NO, NO, STOP,    NO, NO, true, 0x106, 0, false}, // lowest QPN
+            {SACK, 0,        0x105, 0,                NO, NO, RESTART, NO, NO, true, 0x106, 0, false}, // lowest QPN
             {SACK, 255,      0x101, 0,                NO, NO, RESTART, NO, NO, true, 0x102, 0, false}, // highest QPN
         }},
         // two QPs, one in ERROR: the other keeps working, the ERROR one never changes
@@ -652,12 +658,12 @@ namespace
         if (tb.table[72] != QpState{0x101, 0x105, 1, true, false}) fail("final state");
         tb.drainAll();
 
-        // d) 6 SACKs, one PSN each, back to back up to max_psn_sent: 5 restarts and a stop
+        // d) 6 SACKs, one PSN each, back to back up to max_psn_sent: 6 restarts, only a transport ACK stops
         name = "EXT R04 SACK train back to back";
         tb.reset({{73, 0x100, 0x105, 0, true}});
         for (uint32_t p = 0x100; p <= 0x105; ++p) tb.push(SACK, 73, p, 0);
         tb.settle(); tr.clear(); collect(tb, tr, nullptr);
-        if (tr[73].timer != std::vector<std::string>{hex(0), hex(0), hex(0), hex(0), hex(0), hex(1)}) fail("timer updates");
+        if (tr[73].timer != std::vector<std::string>{hex(0), hex(0), hex(0), hex(0), hex(0), hex(0)}) fail("timer updates");
         if (tr[73].writes.size() != 6) fail("writes " + std::to_string(tr[73].writes.size()) + " != 6");
         if (tb.table[73] != QpState{0x106, 0x105, 0, true, false}) fail("final state");
         if (!tr[73].rel.empty()) fail("a SACK released retransmitter entries");
@@ -672,7 +678,7 @@ namespace
         if (tr[74].rel.size() != 7) fail("every ACK releases: " + std::to_string(tr[74].rel.size()) + " != 7");
         if (tr[74].writes != std::vector<std::string>{hex(0x102) + "/" + hex(0) + "/" + hex(0), hex(0x104) + "/" + hex(0) + "/" + hex(0),
                                                       hex(0x106) + "/" + hex(0) + "/" + hex(0)}) fail("writes only on progress");
-        if (tr[74].timer != std::vector<std::string>{hex(0), hex(0), hex(1)}) fail("timer updates");
+        if (tr[74].timer != std::vector<std::string>{hex(0), hex(0), hex(1), hex(1)}) fail("timer updates");
         tb.drainAll();
         return failures;
     }

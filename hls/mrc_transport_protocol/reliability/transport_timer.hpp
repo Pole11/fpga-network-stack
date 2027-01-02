@@ -102,7 +102,7 @@ inline mrcTimerTicks mrcTimerValue(const mrcAckTimeoutCfg& cfg, ap_uint<6> retri
 }
 
 // rx_req_fsm -> transport_timer
-//   stop = true:  nothing outstanding (or QP in ERROR), stop and clear the retries
+//   stop = true:  the transport ACK of the last packet sent arrived (or QP in ERROR), stop and clear the retries
 //   stop = false, keepRetries = false: unack_psn advanced, restart at linear_ack_to and clear the retries (7.4.2)
 //   stop = false, keepRetries = true:  the oldest outstanding packet was retransmitted after a NACK or SACK loss
 //       detection: its timer goes back to the default value, not the exponential one (7.4.4), the retries stay
@@ -120,8 +120,8 @@ struct rxTimerUpdate
 
 /*
  * Local ACK Timeout (7.4.1, 7.4.2), one timer per QP
- * Started when a Write is sent (tx_hdr_ext), restarted when unack_psn advances and stopped when nothing is outstanding
- * (rx_req_fsm). On expiry: go-back-N retransmission from unack_psn and one more retry, or, once linear + exponential
+ * Started when a Write is sent (tx_hdr_ext), restarted when unack_psn advances and stopped by the transport ACK
+ * of the last packet sent (rx_req_fsm). On expiry: go-back-N retransmission from unack_psn and one more retry, or, once linear + exponential
  * retries are used up (and exponential is not 25 = infinite), the QP goes to ERROR (rx_req_fsm, same as RC, Table 6-11)
  */
 template <int INSTID = 0>

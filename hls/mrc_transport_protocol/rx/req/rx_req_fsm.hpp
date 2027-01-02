@@ -405,11 +405,13 @@ void rx_req_fsm(
 			}
 
 #ifdef RETRANS_EN
-			if (advanced)
+			// Only a transport ACK of the last packet sent stops the timer: a SACK does not complete the WRITEs (7.2), so if
+			// their ACK is lost the timeout must resend the packets to get another one (7.4.1). The ACK often comes after a
+			// SACK that already moved unack_psn, so it stops the timer even without progress
+			bool lastAcked = m.op_code == MRC_ACK && hasCack && cack == qp.max_psn_sent;
+			if (advanced || lastAcked)
 			{
-				// everything sent is acknowledged -> stop, otherwise restart (7.2)
-				bool allAcked = (unack == (ap_uint<24>) (qp.max_psn_sent + 1));
-				rx_req_fsm_2_transport_timer.write(rxTimerUpdate(qpn, allAcked));
+				rx_req_fsm_2_transport_timer.write(rxTimerUpdate(qpn, lastAcked));
 			}
 			else if (error)
 			{

@@ -115,6 +115,7 @@ ACK, NACK, SACK (from rx_rsp_check, rx_rsp_fsm) and WRITE (from tx_req_wqe)
   `1.024 us * 2^24`). Every expiry resends from the oldest unacknowledged PSN (go-back-N). After `linear + exponential`
   expiries without progress the QP goes to ERROR, unless `exponential = 25`. Progress clears the retries, a NACK or SACK
   retransmission of the oldest PSN puts the timer back to the default value and keeps the retries (7.4.4).
+  Only the transport ACK of the last packet sent stops the timer. A SACK restarts it, so a lost ACK is recovered by a timeout.
 - **SACK loss detection** (`rx/req/rx_req_fsm.hpp`, 6.2.3, 7.4.5): a clear bit of the SACK bitmap is a lost PSN when it
   is outstanding and at least `MRC_SACK_LOSS_THRESH` (16) PSNs below the highest PSN known to be received; a smaller gap is
   taken as reordering. The per-QP `req_rtxmap` of `state_table` (bit i = `unack_psn + i`) records the PSNs already resent

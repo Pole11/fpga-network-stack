@@ -209,10 +209,10 @@ int runRxReqFsmSackTest()
     tb.sack(qpn, 0x133, 0, 1, 0, 0);
     check("S10 mpr 0 keeps 256", tb.windows.size() == 1 && tb.windows[0].mpr == 256);
 
-    // S11: everything acknowledged: no loss, timer stopped
+    // S11: everything acknowledged: no loss, the timer runs until the transport ACK (7.4.1)
     tb.clear();
     tb.sack(qpn, 0x13B, 0, 1, 0);
-    check("S11 all acked", tb.requests.empty() && tb.timers.size() == 1 && tb.timers[0].stop);
+    check("S11 all acked", tb.requests.empty() && tb.timers.size() == 1 && !tb.timers[0].stop);
 
     // S12: the head itself lost, without progress: the timer goes back to the default value, retries kept (7.4.4)
     const int q3 = 5;
